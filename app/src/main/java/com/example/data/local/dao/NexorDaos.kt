@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Update
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
+import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.VoiceProfileEntity
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,33 @@ interface MemoryDao {
 
     @Query("DELETE FROM personal_memories")
     suspend fun clearAllMemories()
+}
+
+@Dao
+interface NoteDao {
+    @Query("SELECT * FROM personal_notes ORDER BY isPinned DESC, timestamp DESC")
+    fun getAllNotesFlow(): Flow<List<NoteEntity>>
+
+    @Query("SELECT * FROM personal_notes ORDER BY isPinned DESC, timestamp DESC")
+    suspend fun getAllNotes(): List<NoteEntity>
+
+    @Query("SELECT * FROM personal_notes WHERE title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%'")
+    suspend fun searchNotes(query: String): List<NoteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertNote(note: NoteEntity): Long
+
+    @Update
+    suspend fun updateNote(note: NoteEntity)
+
+    @Delete
+    suspend fun deleteNote(note: NoteEntity)
+
+    @Query("DELETE FROM personal_notes WHERE id = :id")
+    suspend fun deleteNoteById(id: Long)
+
+    @Query("DELETE FROM personal_notes")
+    suspend fun clearAllNotes()
 }
 
 @Dao

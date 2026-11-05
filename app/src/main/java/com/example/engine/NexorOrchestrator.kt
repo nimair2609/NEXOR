@@ -35,6 +35,7 @@ class NexorOrchestrator(
     private val scope: CoroutineScope,
     private val preferencesRepository: NexorPreferencesRepository,
     private val memoryRepository: MemoryRepository,
+    private val noteRepository: com.example.data.repository.NoteRepository,
     private val chatRepository: ChatRepository,
     private val notificationRepository: NotificationRepository,
     private val voiceAuthRepository: VoiceAuthRepository
@@ -44,8 +45,8 @@ class NexorOrchestrator(
     val phoneControl = PhoneControlEngine(context)
     val whatsAppController = WhatsAppController(context, notificationRepository)
     private val speakerVerifier = SpeakerVerifier()
-    private val geminiEngine = GeminiAiEngine()
-    private val localIntentEngine = LocalIntentFallbackEngine(phoneControl, whatsAppController)
+    private val multiProviderAiEngine = com.example.engine.ai.MultiProviderAiEngine()
+    private val localIntentEngine = LocalIntentFallbackEngine(phoneControl, whatsAppController, noteRepository)
 
     private val _assistantStatus = MutableStateFlow(AssistantStatus())
     val assistantStatus: StateFlow<AssistantStatus> = _assistantStatus.asStateFlow()
@@ -246,25 +247,21 @@ class NexorOrchestrator(
                 return@launch
             }
 
-            // 3. Fallback to Gemini AI Engine for general knowledge, reasoning, Hinglish chat
+            // 3. Multi-Provider AI Engine (Offline Smart by default, Local Server, or Cloud)
             val settings = preferencesRepository.settingsFlow.first()
             try {
                 val chatHistory = chatRepository.getRecentMessagesList(6)
-                val aiResponse = geminiEngine.generateResponse(
+                val aiResponse = multiProviderAiEngine.generateResponse(
                     userPrompt = text,
                     conversationHistory = chatHistory,
                     personalMemories = memories,
-                    customApiKey = settings.customApiKey
+                    settings = settings
                 )
                 speakAndDisplayResponse(aiResponse, "AI_CONVERSATION")
             } catch (e: Exception) {
-                Log.w(TAG, "Gemini AI call failed: ${e.message}")
-                val fallbackResponse = if (e.message == "API_KEY_MISSING") {
-                    "I am ready. To enable deep AI conversations, please add your free Gemini API key in NEXOR Settings."
-                } else {
-                    "I am currently offline from the AI cloud, but all your phone controls, WhatsApp, and voice alarms are active."
-                }
-                speakAndDisplayResponse(fallbackResponse, "FALLBACK")
+                Log.w(TAG, "AI processing failed: ${e.message}")
+                val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(text, memories)
+                speakAndDisplayResponse(fallbackResponse, "OFFLINE_RESPONSE")
             }
         }
     }

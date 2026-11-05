@@ -13,7 +13,11 @@ private val Context.dataStore by preferencesDataStore(name = "nexor_user_prefere
 
 data class NexorSettings(
     val customApiKey: String = "",
-    val aiProvider: String = "GEMINI",
+    val aiProvider: String = "OFFLINE_SMART", // OFFLINE_SMART, LOCAL_SERVER, GEMINI, OPENAI_COMPATIBLE
+    val localServerUrl: String = "http://192.168.1.100:11434/v1",
+    val localServerModel: String = "llama3",
+    val openAiBaseUrl: String = "https://api.openai.com/v1",
+    val openAiModel: String = "gpt-4o-mini",
     val wakeWordEnabled: Boolean = true,
     val wakeWordPhrase: String = "Hey NR",
     val wakeWordSensitivity: Float = 0.75f,
@@ -35,6 +39,10 @@ class NexorPreferencesRepository(private val context: Context) {
     private object Keys {
         val CUSTOM_API_KEY = stringPreferencesKey("custom_api_key")
         val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val LOCAL_SERVER_URL = stringPreferencesKey("local_server_url")
+        val LOCAL_SERVER_MODEL = stringPreferencesKey("local_server_model")
+        val OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")
+        val OPENAI_MODEL = stringPreferencesKey("openai_model")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val WAKE_WORD_PHRASE = stringPreferencesKey("wake_word_phrase")
         val WAKE_WORD_SENSITIVITY = floatPreferencesKey("wake_word_sensitivity")
@@ -54,7 +62,11 @@ class NexorPreferencesRepository(private val context: Context) {
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
         NexorSettings(
             customApiKey = prefs[Keys.CUSTOM_API_KEY] ?: "",
-            aiProvider = prefs[Keys.AI_PROVIDER] ?: "GEMINI",
+            aiProvider = prefs[Keys.AI_PROVIDER] ?: "OFFLINE_SMART",
+            localServerUrl = prefs[Keys.LOCAL_SERVER_URL] ?: "http://192.168.1.100:11434/v1",
+            localServerModel = prefs[Keys.LOCAL_SERVER_MODEL] ?: "llama3",
+            openAiBaseUrl = prefs[Keys.OPENAI_BASE_URL] ?: "https://api.openai.com/v1",
+            openAiModel = prefs[Keys.OPENAI_MODEL] ?: "gpt-4o-mini",
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: true,
             wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "Hey NR",
             wakeWordSensitivity = prefs[Keys.WAKE_WORD_SENSITIVITY] ?: 0.75f,
@@ -74,6 +86,24 @@ class NexorPreferencesRepository(private val context: Context) {
 
     suspend fun updateCustomApiKey(key: String) {
         context.dataStore.edit { it[Keys.CUSTOM_API_KEY] = key }
+    }
+
+    suspend fun updateAiProvider(provider: String) {
+        context.dataStore.edit { it[Keys.AI_PROVIDER] = provider }
+    }
+
+    suspend fun updateLocalServerConfig(url: String, model: String) {
+        context.dataStore.edit {
+            it[Keys.LOCAL_SERVER_URL] = url
+            it[Keys.LOCAL_SERVER_MODEL] = model
+        }
+    }
+
+    suspend fun updateOpenAiConfig(baseUrl: String, model: String) {
+        context.dataStore.edit {
+            it[Keys.OPENAI_BASE_URL] = baseUrl
+            it[Keys.OPENAI_MODEL] = model
+        }
     }
 
     suspend fun updateWakeWordEnabled(enabled: Boolean) {

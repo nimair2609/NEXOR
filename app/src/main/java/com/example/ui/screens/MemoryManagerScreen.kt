@@ -2,24 +2,34 @@ package com.example.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,16 +42,23 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -50,16 +67,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.MemoryEntity
+import com.example.data.local.entity.NoteEntity
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorCyan
 import com.example.ui.theme.NexorCyanGlow
+import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.theme.NexorObsidian
 import com.example.ui.theme.NexorSurfaceCard
 import com.example.ui.theme.NexorSurfaceCardBorder
+import com.example.ui.theme.NexorSurfaceDark
 import com.example.ui.theme.NexorTextMuted
 import com.example.ui.theme.NexorTextPrimary
 import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun MemoryManagerScreen(
@@ -68,20 +91,33 @@ fun MemoryManagerScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val memories by viewModel.personalMemories.collectAsState()
 
-    var showAddDialog by remember { mutableStateOf(false) }
-    var newTitle by remember { mutableStateOf("") }
-    var newContent by remember { mutableStateOf("") }
-    var newCategory by remember { mutableStateOf("PROJECT") }
+    val memories by viewModel.personalMemories.collectAsState()
+    val notes by viewModel.allNotes.collectAsState()
+    val backupRestoreStatus by viewModel.backupRestoreStatus.collectAsState()
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Memories, 1: Notes, 2: Backup & Restore
+
+    var showAddMemoryDialog by remember { mutableStateOf(false) }
+    var newMemoryTitle by remember { mutableStateOf("") }
+    var newMemoryContent by remember { mutableStateOf("") }
+    var newMemoryCategory by remember { mutableStateOf("PROJECT") }
+
+    var showAddNoteDialog by remember { mutableStateOf(false) }
+    var newNoteTitle by remember { mutableStateOf("") }
+    var newNoteContent by remember { mutableStateOf("") }
+    var newNoteTag by remember { mutableStateOf("GENERAL") }
+
+    var importJsonInput by remember { mutableStateOf("") }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(NexorObsidian)
             .padding(16.dp)
+            .imePadding()
     ) {
-        // Header
+        // Top Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -97,152 +133,412 @@ fun MemoryManagerScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "PERSONAL MEMORY",
+                        text = "DATA & MEMORY",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = NexorTextPrimary,
                         letterSpacing = 1.sp
                     )
                     Text(
-                        text = "Encrypted local assistant memory",
+                        text = "Encrypted local memories, notes & backups",
                         fontSize = 12.sp,
                         color = NexorTextMuted
                     )
                 }
             }
-
-            Button(
-                onClick = { showAddDialog = true },
-                colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("add_memory_button")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add", fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Actions Row (Export & Clear)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedButton(
-                onClick = {
-                    val summary = memories.joinToString("\n\n") { "[${it.category}] ${it.title}:\n${it.content}" }
-                    clipboardManager.setText(AnnotatedString(summary))
-                    Toast.makeText(context, "Memory exported to clipboard", Toast.LENGTH_SHORT).show()
-                },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan),
-                modifier = Modifier.weight(1f).testTag("export_memory_button")
-            ) {
-                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Export Memory", fontSize = 12.sp)
-            }
-
-            OutlinedButton(
-                onClick = { viewModel.clearAllMemories() },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                modifier = Modifier.weight(1f).testTag("clear_all_memory_button")
-            ) {
-                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Clear All", fontSize = 12.sp)
-            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Memory List
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            items(memories) { mem ->
-                MemoryItemCard(
-                    memory = mem,
-                    onDelete = { viewModel.deleteMemory(mem) }
+        // Navigation Tabs (Memories / Notes / Backup & Restore)
+        TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = NexorSurfaceDark,
+            contentColor = NexorCyan,
+            indicator = { tabPositions ->
+                TabRowDefaults.SecondaryIndicator(
+                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                    color = NexorCyan
                 )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .border(1.dp, NexorSurfaceCardBorder, RoundedCornerShape(12.dp))
+        ) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("Memories (${memories.size})", fontSize = 13.sp, fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("Notes (${notes.size})", fontSize = 13.sp, fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+            Tab(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                text = { Text("Backup", fontSize = 13.sp, fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Tab Content
+        when (selectedTab) {
+            0 -> {
+                // TAB 0: MEMORIES
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Assistant Context",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NexorCyanGlow
+                    )
+                    Button(
+                        onClick = { showAddMemoryDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("add_memory_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Add Memory", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (memories.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No personal memories stored.\nAdd memories to teach NEXOR personal facts.",
+                            color = NexorTextMuted,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(memories) { mem ->
+                            MemoryItemCard(
+                                memory = mem,
+                                onDelete = { viewModel.deleteMemory(mem) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                // TAB 1: NOTES & REMINDERS
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Offline Voice & Text Notes",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NexorCyanGlow
+                    )
+                    Button(
+                        onClick = { showAddNoteDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("add_note_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("New Note", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (notes.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No notes saved yet.\nSay \"Hey NR, take a note: buy groceries\" or tap New Note.",
+                            color = NexorTextMuted,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(notes) { note ->
+                            NoteItemCard(
+                                note = note,
+                                onDelete = { viewModel.deleteNote(note) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            2 -> {
+                // TAB 2: BACKUP & RESTORE
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Backup, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "SECURE JSON EXPORT",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NexorCyanGlow,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Export all personal memories, notes, and assistant records into a portable, schema-validated JSON format for offline safe keeping or phone migration.",
+                                fontSize = 12.sp,
+                                color = NexorTextSecondary,
+                                lineHeight = 18.sp
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(
+                                onClick = {
+                                    viewModel.exportBackupJson { jsonString ->
+                                        clipboardManager.setText(AnnotatedString(jsonString))
+                                        Toast.makeText(context, "Full Backup copied to clipboard!", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                                modifier = Modifier.fillMaxWidth().testTag("export_backup_button")
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Export & Copy Backup JSON", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Restore, contentDescription = null, tint = NexorNeonGreen, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "RESTORE FROM JSON BACKUP",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NexorNeonGreen,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Paste a previously exported NEXOR backup JSON to restore memories and notes onto this device without erasing other existing records.",
+                                fontSize = 12.sp,
+                                color = NexorTextSecondary,
+                                lineHeight = 18.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = importJsonInput,
+                                onValueChange = { importJsonInput = it },
+                                placeholder = { Text("Paste {\"app\": \"NEXOR\", ...} JSON here", fontSize = 12.sp, color = NexorTextMuted) },
+                                minLines = 4,
+                                maxLines = 8,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NexorCyan,
+                                    unfocusedBorderColor = NexorSurfaceCardBorder,
+                                    focusedTextColor = NexorTextPrimary,
+                                    unfocusedTextColor = NexorTextPrimary,
+                                    focusedContainerColor = NexorSurfaceDark,
+                                    unfocusedContainerColor = NexorSurfaceDark
+                                ),
+                                modifier = Modifier.fillMaxWidth().testTag("import_json_input")
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    if (importJsonInput.isNotBlank()) {
+                                        viewModel.importBackupJson(importJsonInput) { success, msg ->
+                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                            if (success) importJsonInput = ""
+                                        }
+                                    } else {
+                                        Toast.makeText(context, "Please paste JSON backup first", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = NexorObsidian),
+                                modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
+                            ) {
+                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Verify & Restore Data", fontWeight = FontWeight.Bold)
+                            }
+                            if (backupRestoreStatus != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = backupRestoreStatus ?: "",
+                                    fontSize = 12.sp,
+                                    color = NexorCyanGlow
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     // Add Memory Dialog
-    if (showAddDialog) {
+    if (showAddMemoryDialog) {
         AlertDialog(
-            onDismissRequest = { showAddDialog = false },
+            onDismissRequest = { showAddMemoryDialog = false },
             containerColor = NexorSurfaceCard,
-            title = { Text("Add Personal Memory", color = NexorTextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Add Personal Memory", color = NexorCyan, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     OutlinedTextField(
-                        value = newTitle,
-                        onValueChange = { newTitle = it },
-                        label = { Text("Memory Title", fontSize = 12.sp) },
-                        placeholder = { Text("e.g. Project VYBE, Office Address") },
+                        value = newMemoryTitle,
+                        onValueChange = { newMemoryTitle = it },
+                        label = { Text("Title") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NexorCyan,
-                            unfocusedBorderColor = NexorSurfaceCardBorder,
-                            focusedTextColor = NexorTextPrimary,
-                            unfocusedTextColor = NexorTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("memory_title_input")
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = newCategory,
-                        onValueChange = { newCategory = it },
-                        label = { Text("Category", fontSize = 12.sp) },
-                        placeholder = { Text("PROJECT, CONTACT, INSTRUCTION") },
+                        value = newMemoryCategory,
+                        onValueChange = { newMemoryCategory = it },
+                        label = { Text("Category (e.g. PROJECT, OWNER, HABIT)") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NexorCyan,
-                            unfocusedBorderColor = NexorSurfaceCardBorder,
-                            focusedTextColor = NexorTextPrimary,
-                            unfocusedTextColor = NexorTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("memory_category_input")
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
-                        value = newContent,
-                        onValueChange = { newContent = it },
-                        label = { Text("Details / Instructions", fontSize = 12.sp) },
-                        placeholder = { Text("Information NEXOR should know") },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = NexorCyan,
-                            unfocusedBorderColor = NexorSurfaceCardBorder,
-                            focusedTextColor = NexorTextPrimary,
-                            unfocusedTextColor = NexorTextPrimary
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("memory_content_input")
+                        value = newMemoryContent,
+                        onValueChange = { newMemoryContent = it },
+                        label = { Text("Content / Knowledge") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (newTitle.isNotBlank() && newContent.isNotBlank()) {
-                            viewModel.addMemory(newCategory, newTitle, newContent)
-                            newTitle = ""
-                            newContent = ""
-                            showAddDialog = false
+                        if (newMemoryTitle.isNotBlank() && newMemoryContent.isNotBlank()) {
+                            viewModel.addMemory(newMemoryCategory, newMemoryTitle, newMemoryContent)
+                            newMemoryTitle = ""
+                            newMemoryContent = ""
+                            showAddMemoryDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
-                    modifier = Modifier.testTag("save_memory_button")
+                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian)
                 ) {
-                    Text("Save Memory", fontWeight = FontWeight.Bold)
+                    Text("Save")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) {
-                    Text("Cancel", color = NexorTextSecondary)
+                TextButton(onClick = { showAddMemoryDialog = false }) {
+                    Text("Cancel", color = NexorTextMuted)
+                }
+            }
+        )
+    }
+
+    // Add Note Dialog
+    if (showAddNoteDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddNoteDialog = false },
+            containerColor = NexorSurfaceCard,
+            title = { Text("Create Note or Reminder", color = NexorCyan, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = newNoteTitle,
+                        onValueChange = { newNoteTitle = it },
+                        label = { Text("Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newNoteTag,
+                        onValueChange = { newNoteTag = it },
+                        label = { Text("Tag (e.g. GENERAL, WORK, REMINDER)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newNoteContent,
+                        onValueChange = { newNoteContent = it },
+                        label = { Text("Note Content") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newNoteContent.isNotBlank()) {
+                            val title = if (newNoteTitle.isBlank()) newNoteContent.take(25) else newNoteTitle
+                            viewModel.addNote(title, newNoteContent, newNoteTag)
+                            newNoteTitle = ""
+                            newNoteContent = ""
+                            showAddNoteDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian)
+                ) {
+                    Text("Save Note")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddNoteDialog = false }) {
+                    Text("Cancel", color = NexorTextMuted)
                 }
             }
         )
@@ -250,7 +546,7 @@ fun MemoryManagerScreen(
 }
 
 @Composable
-private fun MemoryItemCard(
+fun MemoryItemCard(
     memory: MemoryEntity,
     onDelete: () -> Unit
 ) {
@@ -260,55 +556,119 @@ private fun MemoryItemCard(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Surface(
                     color = NexorCyan.copy(alpha = 0.15f),
-                    shape = RoundedCornerShape(6.dp),
-                    border = androidx.compose.foundation.BorderStroke(0.8.dp, NexorCyan.copy(alpha = 0.4f))
+                    shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = memory.category,
+                        text = memory.category.uppercase(),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyanGlow,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = NexorCyan
                     )
                 }
-
-                if (!memory.isProtected) {
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(28.dp).testTag("delete_memory_${memory.id}")
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = NexorTextMuted, modifier = Modifier.size(16.dp))
-                    }
-                } else {
-                    Icon(Icons.Default.Lock, contentDescription = "Protected", tint = NexorCyan, modifier = Modifier.size(16.dp))
-                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = memory.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NexorTextPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = memory.content,
+                    fontSize = 13.sp,
+                    color = NexorTextSecondary,
+                    lineHeight = 18.sp
+                )
             }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete",
+                    tint = NexorCrimson.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.height(6.dp))
+@Composable
+fun NoteItemCard(
+    note: NoteEntity,
+    onDelete: () -> Unit
+) {
+    val dateStr = remember(note.timestamp) {
+        SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(note.timestamp))
+    }
 
-            Text(
-                text = memory.title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                color = NexorTextPrimary
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = memory.content,
-                fontSize = 13.sp,
-                color = NexorTextSecondary,
-                lineHeight = 18.sp
-            )
+    Card(
+        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        color = NexorNeonGreen.copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = note.tag.uppercase(),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexorNeonGreen
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = dateStr,
+                        fontSize = 11.sp,
+                        color = NexorTextMuted
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = note.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NexorTextPrimary
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = note.content,
+                    fontSize = 13.sp,
+                    color = NexorTextSecondary,
+                    lineHeight = 18.sp
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete Note",
+                    tint = NexorCrimson.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

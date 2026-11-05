@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,11 +60,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
 import com.example.ui.components.AnimatedVoiceOrb
@@ -102,6 +106,9 @@ fun AssistantScreen(
     }
 
     val quickCommands = listOf(
+        "Take a note: Buy groceries",
+        "4500 * 18%",
+        "Read my notes",
         "What's my battery?",
         "Check my WhatsApp",
         "What time is it?",
@@ -115,10 +122,11 @@ fun AssistantScreen(
         modifier = modifier
             .fillMaxSize()
             .background(NexorObsidian)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .imePadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // 1. Top Bar with NEXOR Brand & Status Badges
+        // 1. Top Bar with NEXORA Official Logo, Brand & Engine Indicator
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -126,44 +134,88 @@ fun AssistantScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "NEXOR",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Black,
-                        color = NexorCyan,
-                        letterSpacing = 2.sp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = NexorSurfaceCard,
-                        shape = RoundedCornerShape(6.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder)
-                    ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Official Logo
+                Image(
+                    painter = painterResource(id = R.drawable.nexor_logo),
+                    contentDescription = "NEXOR Logo",
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "NR GROUP",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            text = "NEXORA",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black,
+                            color = NexorCyan,
+                            letterSpacing = 2.sp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            color = NexorSurfaceCard,
+                            shape = RoundedCornerShape(6.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder)
+                        ) {
+                            Text(
+                                text = "NR GROUP",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NexorCyanGlow
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Your Voice. Your Phone. Your Assistant.",
+                        fontSize = 10.sp,
+                        color = NexorTextMuted
+                    )
+                }
+            }
+
+            // Top Status Badges (Active Engine & Mic Mute)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Active Engine Chip
+                Surface(
+                    color = NexorSurfaceCard,
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(if (settings.aiProvider == "OFFLINE_SMART") NexorNeonGreen else NexorCyan)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = when (settings.aiProvider) {
+                                "LOCAL_SERVER" -> "Local AI"
+                                "GEMINI" -> "Gemini"
+                                "OPENAI_COMPATIBLE" -> "OpenAI"
+                                else -> "Offline"
+                            },
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NexorCyanGlow
+                            fontWeight = FontWeight.SemiBold,
+                            color = NexorTextPrimary
                         )
                     }
                 }
-                Text(
-                    text = "Your Voice. Your Phone. Your Assistant.",
-                    fontSize = 11.sp,
-                    color = NexorTextMuted
-                )
-            }
 
-            // Top Control Action Badges
-            Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(modifier = Modifier.width(6.dp))
+
                 // Mic Status / Kill Switch Button
                 IconButton(
                     onClick = { viewModel.onEmergencyMuteTapped() },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(if (settings.emergencyMicMute) NexorCrimson.copy(alpha = 0.2f) else NexorSurfaceCard)
                         .border(1.dp, if (settings.emergencyMicMute) NexorCrimson else NexorSurfaceCardBorder, CircleShape)
@@ -179,13 +231,13 @@ fun AssistantScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // 2. Central Animated Voice Orb
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
+                .padding(vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             AnimatedVoiceOrb(
@@ -204,7 +256,7 @@ fun AssistantScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -232,7 +284,7 @@ fun AssistantScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // 4. Audio Waveform Activity
         AudioWaveformVisualizer(
@@ -254,7 +306,7 @@ fun AssistantScreen(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = 4.dp)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
@@ -300,7 +352,7 @@ fun AssistantScreen(
                             ) {
                                 Icon(Icons.Default.Check, contentDescription = "Confirm", modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Confirm & Send", fontWeight = FontWeight.Bold)
+                                Text("Confirm & Execute", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -340,7 +392,7 @@ fun AssistantScreen(
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = if (isUser) "You" else "NEXOR",
+                                text = if (isUser) "You" else "NEXORA",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isUser) NexorCyan else NexorCyanGlow
@@ -395,7 +447,7 @@ fun AssistantScreen(
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text("Ask anything or type command…", fontSize = 13.sp, color = NexorTextMuted) },
+                placeholder = { Text("Ask anything, calculate, note or command…", fontSize = 13.sp, color = NexorTextMuted) },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(

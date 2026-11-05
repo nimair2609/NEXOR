@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/nexor_icon"
+        android:drawable="@drawable/nexor_logo"
         android:gravity="center" />
 </layer-list>

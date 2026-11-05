@@ -60,6 +60,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = app.preferencesRepository
     private val speakerVerifier = SpeakerVerifier()
 
+    private val noteRepo = app.noteRepository
+    private val backupMgr = app.backupManager
+    private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine()
+
     val assistantStatus: StateFlow<AssistantStatus> = orchestrator.assistantStatus
     val audioWaveRms: StateFlow<Float> = orchestrator.audioWaveRms
 
@@ -67,6 +71,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val personalMemories: StateFlow<List<MemoryEntity>> = memoryRepo.allMemories
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allNotes: StateFlow<List<com.example.data.local.entity.NoteEntity>> = noteRepo.allNotes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val whatsAppNotifications: StateFlow<List<NotificationRecordEntity>> = notifRepo.whatsAppNotifications
@@ -83,6 +90,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _diagnostics = MutableStateFlow(DiagnosticsReport())
     val diagnostics: StateFlow<DiagnosticsReport> = _diagnostics.asStateFlow()
+
+    val connectionTestStatus = MutableStateFlow<String?>(null)
+    val isTestingConnection = MutableStateFlow(false)
+    val backupRestoreStatus = MutableStateFlow<String?>(null)
 
     // Temporary enrollment storage
     private val enrollmentPitchSamples = mutableListOf<Float>()
@@ -298,6 +309,91 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     fun updateFilterOtp(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.updateFilterOtpNotifications(enabled)
+        }
+    }
+
+    // AI Provider Configuration
+    fun updateAiProvider(provider: String) {
+        viewModelScope.launch {
+            prefsRepo.updateAiProvider(provider)
+        }
+    }
+
+    fun updateLocalServerConfig(url: String, model: String) {
+        viewModelScope.launch {
+            prefsRepo.updateLocalServerConfig(url, model)
+        }
+    }
+
+    fun updateOpenAiConfig(baseUrl: String, model: String) {
+        viewModelScope.launch {
+            prefsRepo.updateOpenAiConfig(baseUrl, model)
+        }
+    }
+
+    fun testAiConnection() {
+        val currentSettings = settings.value
+        isTestingConnection.value = true
+        connectionTestStatus.value = "Testing ${currentSettings.aiProvider} connection…"
+
+        viewModelScope.launch {
+            val url = if (currentSettings.aiProvider == "LOCAL_SERVER") currentSettings.localServerUrl else currentSettings.openAiBaseUrl
+            val model = if (currentSettings.aiProvider == "LOCAL_SERVER") currentSettings.localServerModel else currentSettings.openAiModel
+            val apiKey = currentSettings.customApiKey
+
+            val (success, message) = multiProviderEngine.testConnection(
+                provider = currentSettings.aiProvider,
+                url = url,
+                model = model,
+                apiKey = apiKey
+            )
+            isTestingConnection.value = false
+            connectionTestStatus.value = message
+        }
+    }
+
+    fun clearConnectionTestStatus() {
+        connectionTestStatus.value = null
+    }
+
+    // Notes Management
+    fun addNote(title: String, content: String, tag: String = "GENERAL") {
+        viewModelScope.launch {
+            noteRepo.saveNote(title = title, content = content, tag = tag)
+        }
+    }
+
+    fun updateNote(note: com.example.data.local.entity.NoteEntity) {
+        viewModelScope.launch {
+            noteRepo.updateNote(note)
+        }
+    }
+
+    fun deleteNote(note: com.example.data.local.entity.NoteEntity) {
+        viewModelScope.launch {
+            noteRepo.deleteNote(note)
+        }
+    }
+
+    fun clearAllNotes() {
+        viewModelScope.launch {
+            noteRepo.clearAll()
+        }
+    }
+
+    // Backup & Restore
+    fun exportBackupJson(onResult: (String) -> Unit) {
+        viewModelScope.launch {
+            val json = backupMgr.generateBackupJson()
+            onResult(json)
+        }
+    }
+
+    fun importBackupJson(jsonString: String, onResult: (Boolean, String) -> Unit) {
+        viewModelScope.launch {
+            val res = backupMgr.restoreFromJson(jsonString)
+            backupRestoreStatus.value = res.message
+            onResult(res.success, res.message)
         }
     }
 

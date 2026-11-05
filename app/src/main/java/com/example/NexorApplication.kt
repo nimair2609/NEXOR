@@ -19,6 +19,8 @@ class NexorApplication : Application() {
     val database by lazy { NexorDatabase.getDatabase(this) }
     val preferencesRepository by lazy { NexorPreferencesRepository(this) }
     val memoryRepository by lazy { MemoryRepository(database.memoryDao()) }
+    val noteRepository by lazy { com.example.data.repository.NoteRepository(database.noteDao()) }
+    val backupManager by lazy { com.example.data.repository.BackupManager(memoryRepository, noteRepository) }
     val chatRepository by lazy { ChatRepository(database.chatDao()) }
     val notificationRepository by lazy { NotificationRepository(database.notificationDao()) }
     val voiceAuthRepository by lazy { VoiceAuthRepository(database.voiceProfileDao()) }
@@ -29,6 +31,7 @@ class NexorApplication : Application() {
             scope = applicationScope,
             preferencesRepository = preferencesRepository,
             memoryRepository = memoryRepository,
+            noteRepository = noteRepository,
             chatRepository = chatRepository,
             notificationRepository = notificationRepository,
             voiceAuthRepository = voiceAuthRepository

@@ -3,6 +3,7 @@ package com.example.engine.ai
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.model.CommandResult
 import com.example.data.model.PendingConfirmationAction
+import com.example.data.repository.NoteRepository
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
 import java.util.Locale
@@ -10,7 +11,8 @@ import java.util.regex.Pattern
 
 class LocalIntentFallbackEngine(
     private val phoneControlEngine: PhoneControlEngine,
-    private val whatsAppController: WhatsAppController
+    private val whatsAppController: WhatsAppController,
+    private val noteRepository: NoteRepository
 ) {
 
     suspend fun processIntent(
@@ -20,7 +22,7 @@ class LocalIntentFallbackEngine(
         val prompt = rawPrompt.lowercase(Locale.ROOT).trim()
 
         // 1. Identity & Creators
-        if (prompt.contains("who are you") || prompt.contains("tum kaun ho") || prompt.contains("what is your name")) {
+        if (prompt.contains("who are you") || prompt.contains("tum kaun ho") || prompt.contains("what is your name") || prompt == "nexor" || prompt == "nexora") {
             return CommandResult(
                 handled = true,
                 speechResponse = "I am NEXOR, your personal AI assistant developed by NR Group."
@@ -44,7 +46,58 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 3. Time queries (English, Hindi, Hinglish)
+        // 3. Offline Math Calculations (Instant local arithmetic, percentages, powers)
+        val mathResult = MathEngine.evaluate(rawPrompt)
+        if (mathResult != null) {
+            return CommandResult(
+                handled = true,
+                speechResponse = mathResult,
+                actionType = "CALCULATION"
+            )
+        }
+
+        // 4. Notes & Reminders creation ("take a note ...", "note down ...", "save note ...", "remind me to ...")
+        val noteSavePatterns = listOf(
+            Pattern.compile("^(?:take|write|make|add|save)(?:\\s+a)?\\s+note(?:\\s+that|\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^note\\s+down(?:\\s+that|\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^remind\\s+me\\s+to\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^ek\\s+note\\s+likho(?:\\s+ki)?\\s+(.+)", Pattern.CASE_INSENSITIVE)
+        )
+
+        for (pattern in noteSavePatterns) {
+            val matcher = pattern.matcher(rawPrompt)
+            if (matcher.find()) {
+                val content = matcher.group(1)?.trim() ?: ""
+                if (content.isNotBlank()) {
+                    val title = if (content.length > 25) content.take(25) + "…" else content
+                    val tag = if (rawPrompt.lowercase().contains("remind")) "REMINDER" else "VOICE_NOTE"
+                    noteRepository.saveNote(title = title, content = content, tag = tag)
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = "Note saved: \"$content\". You can view it anytime in the Notes tab.",
+                        actionType = "NOTE_SAVED"
+                    )
+                }
+            }
+        }
+
+        // 5. Notes Retrieval ("read my notes", "show my notes", "what are my notes", "mere notes padho")
+        if (prompt.contains("notes") && (prompt.contains("read") || prompt.contains("show") || prompt.contains("what") || prompt.contains("padho") || prompt.contains("batao") || prompt.contains("get"))) {
+            val notes = noteRepository.getNotesSnapshot()
+            val speech = if (notes.isEmpty()) {
+                "You have no saved notes right now. Say \"take a note\" to create one."
+            } else {
+                val topNotes = notes.take(3).joinToString("; ") { it.content }
+                "You have ${notes.size} saved note${if (notes.size > 1) "s" else ""}. Latest: $topNotes"
+            }
+            return CommandResult(
+                handled = true,
+                speechResponse = speech,
+                actionType = "NOTES_RETRIEVAL"
+            )
+        }
+
+        // 6. Time queries (English, Hindi, Hinglish)
         if (prompt.contains("time") || prompt.contains("kya time") || prompt.contains("kitna baje")) {
             return CommandResult(
                 handled = true,
@@ -52,7 +105,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 4. Date queries
+        // 7. Date queries
         if (prompt.contains("date") || prompt.contains("aaj kaun sa din") || prompt.contains("today's date") || prompt.contains("aaj ki date")) {
             return CommandResult(
                 handled = true,
@@ -60,7 +113,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 5. Battery queries
+        // 8. Battery queries
         if (prompt.contains("battery") || prompt.contains("charge") || prompt.contains("kitni charging")) {
             return CommandResult(
                 handled = true,
@@ -68,7 +121,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 6. Internet / Network queries
+        // 9. Internet / Network queries
         if (prompt.contains("internet") || prompt.contains("wifi") || prompt.contains("network") || prompt.contains("connectivity")) {
             return CommandResult(
                 handled = true,
@@ -76,7 +129,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 7. Volume controls
+        // 10. Volume controls
         if (prompt.contains("volume up") || prompt.contains("increase volume") || prompt.contains("volume badhao")) {
             return CommandResult(
                 handled = true,
@@ -90,7 +143,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 8. WhatsApp checks & unread messages
+        // 11. WhatsApp checks & unread messages
         if ((prompt.contains("whatsapp") && (prompt.contains("check") || prompt.contains("unread") || prompt.contains("notification") || prompt.contains("message") || prompt.contains("padho") || prompt.contains("dekh"))) ||
             prompt.contains("read my notifications") || prompt.contains("anything important")) {
             val summary = whatsAppController.getWhatsAppSummary()
@@ -100,7 +153,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 9. WhatsApp message composition ("send message to X saying Y" / "tell X that Y")
+        // 12. WhatsApp message composition ("send message to X saying Y" / "tell X that Y")
         val sendPattern1 = Pattern.compile("(?:send\\s+(?:a\\s+)?message\\s+to|tell|text)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|that)\\s+)(.+)", Pattern.CASE_INSENSITIVE)
         val matcher1 = sendPattern1.matcher(rawPrompt)
         if (matcher1.find()) {
@@ -142,7 +195,7 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        // 10. Open app ("open whatsapp", "open camera", "open youtube", "open settings", "open vybe")
+        // 13. Open app ("open whatsapp", "open camera", "open youtube", "open settings", "open vybe")
         if (prompt.startsWith("open ") || prompt.startsWith("launch ") || prompt.endsWith(" kholo")) {
             val appQuery = prompt.removePrefix("open ")
                 .removePrefix("launch ")
@@ -156,7 +209,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 11. Phone Call ("call Rahul", "Rahul ko call karo")
+        // 14. Phone Call ("call Rahul", "Rahul ko call karo")
         if (prompt.startsWith("call ") || prompt.endsWith(" ko call karo") || prompt.endsWith(" ko phone lagao")) {
             val contactQuery = prompt.removePrefix("call ")
                 .removeSuffix(" ko call karo")
@@ -175,7 +228,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 12. Alarm ("wake me up at 6 am", "set alarm for 7:30")
+        // 15. Alarm ("wake me up at 6 am", "set alarm for 7:30")
         if (prompt.contains("alarm") || prompt.contains("wake me up")) {
             val timeMatcher = Pattern.compile("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?", Pattern.CASE_INSENSITIVE).matcher(prompt)
             if (timeMatcher.find()) {
@@ -190,7 +243,7 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        // 13. Timer ("set timer for 5 minutes")
+        // 16. Timer ("set timer for 5 minutes")
         if (prompt.contains("timer")) {
             val minMatcher = Pattern.compile("(\\d+)\\s*(?:min|minute)", Pattern.CASE_INSENSITIVE).matcher(prompt)
             val secMatcher = Pattern.compile("(\\d+)\\s*(?:sec|second)", Pattern.CASE_INSENSITIVE).matcher(prompt)
@@ -204,7 +257,7 @@ class LocalIntentFallbackEngine(
             return CommandResult(handled = true, speechResponse = response, success = success)
         }
 
-        // Not a direct hardware command
+        // Not a direct local command
         return CommandResult(
             handled = false,
             speechResponse = ""

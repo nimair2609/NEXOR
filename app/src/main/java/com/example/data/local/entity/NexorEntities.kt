@@ -14,6 +14,17 @@ data class MemoryEntity(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "personal_notes")
+data class NoteEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val title: String,
+    val content: String,
+    val tag: String = "GENERAL",
+    val timestamp: Long = System.currentTimeMillis(),
+    val isPinned: Boolean = false
+)
+
 @Entity(tableName = "chat_messages")
 data class ChatMessageEntity(
     @PrimaryKey(autoGenerate = true)
