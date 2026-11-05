@@ -59,8 +59,6 @@ class GeminiAiEngine {
             - If asked who you are, identify proudly as NEXOR, personal AI assistant developed by NR Group.
         """.trimIndent()
 
-        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
-
         val contentsArray = JSONArray()
 
         // Include recent conversation turns for context
@@ -94,36 +92,46 @@ class GeminiAiEngine {
             })
         }
 
+        val models = listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-1.5-flash")
+        var lastError: Exception? = null
+
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val body = rootJson.toString().toRequestBody(mediaType)
-        val request = Request.Builder()
-            .url(endpoint)
-            .post(body)
-            .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                val responseBody = response.body?.string() ?: ""
-                if (!response.isSuccessful) {
-                    Log.e(TAG, "Gemini API error: ${response.code} $responseBody")
-                    throw Exception("API Error: ${response.code}")
-                }
+        for (modelName in models) {
+            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$apiKey"
+            val request = Request.Builder()
+                .url(endpoint)
+                .post(body)
+                .build()
 
-                val jsonResponse = JSONObject(responseBody)
-                val candidates = jsonResponse.optJSONArray("candidates")
-                if (candidates != null && candidates.length() > 0) {
-                    val firstCandidate = candidates.getJSONObject(0)
-                    val content = firstCandidate.optJSONObject("content")
-                    val parts = content?.optJSONArray("parts")
-                    if (parts != null && parts.length() > 0) {
-                        return@withContext parts.getJSONObject(0).optString("text", "I'm here.")
+            try {
+                client.newCall(request).execute().use { response ->
+                    val responseBody = response.body?.string() ?: ""
+                    if (!response.isSuccessful) {
+                        Log.w(TAG, "Gemini model $modelName returned error: ${response.code} $responseBody")
+                        lastError = Exception("API Error: ${response.code}")
+                        return@use // Try next model in list
                     }
+
+                    val jsonResponse = JSONObject(responseBody)
+                    val candidates = jsonResponse.optJSONArray("candidates")
+                    if (candidates != null && candidates.length() > 0) {
+                        val firstCandidate = candidates.getJSONObject(0)
+                        val content = firstCandidate.optJSONObject("content")
+                        val parts = content?.optJSONArray("parts")
+                        if (parts != null && parts.length() > 0) {
+                            return@withContext parts.getJSONObject(0).optString("text", "I'm here.")
+                        }
+                    }
+                    return@withContext "I'm ready for your command."
                 }
-                return@withContext "I'm ready for your command."
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed calling model $modelName: ${e.message}")
+                lastError = e
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to call Gemini API", e)
-            throw e
         }
+
+        throw lastError ?: Exception("Unable to reach Gemini AI service.")
     }
 }
