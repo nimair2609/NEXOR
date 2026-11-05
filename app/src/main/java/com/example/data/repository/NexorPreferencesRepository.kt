@@ -1,0 +1,118 @@
+package com.example.data.repository
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore by preferencesDataStore(name = "nexor_user_preferences")
+
+data class NexorSettings(
+    val customApiKey: String = "",
+    val aiProvider: String = "GEMINI",
+    val wakeWordEnabled: Boolean = true,
+    val wakeWordPhrase: String = "Hey NR",
+    val wakeWordSensitivity: Float = 0.75f,
+    val voiceAuthEnabled: Boolean = false,
+    val voiceAuthStrictness: Float = 0.70f,
+    val speechRate: Float = 1.05f,
+    val speechPitch: Float = 1.0f,
+    val ttsLanguage: String = "en-IN",
+    val emergencyMicMute: Boolean = false,
+    val screenOffListening: Boolean = true,
+    val readWhatsAppNotifications: Boolean = true,
+    val filterOtpNotifications: Boolean = true,
+    val darkTheme: Boolean = true,
+    val fallbackPin: String = "1234"
+)
+
+class NexorPreferencesRepository(private val context: Context) {
+
+    private object Keys {
+        val CUSTOM_API_KEY = stringPreferencesKey("custom_api_key")
+        val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
+        val WAKE_WORD_PHRASE = stringPreferencesKey("wake_word_phrase")
+        val WAKE_WORD_SENSITIVITY = floatPreferencesKey("wake_word_sensitivity")
+        val VOICE_AUTH_ENABLED = booleanPreferencesKey("voice_auth_enabled")
+        val VOICE_AUTH_STRICTNESS = floatPreferencesKey("voice_auth_strictness")
+        val SPEECH_RATE = floatPreferencesKey("speech_rate")
+        val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
+        val TTS_LANGUAGE = stringPreferencesKey("tts_language")
+        val EMERGENCY_MIC_MUTE = booleanPreferencesKey("emergency_mic_mute")
+        val SCREEN_OFF_LISTENING = booleanPreferencesKey("screen_off_listening")
+        val READ_WHATSAPP_NOTIF = booleanPreferencesKey("read_whatsapp_notif")
+        val FILTER_OTP_NOTIF = booleanPreferencesKey("filter_otp_notif")
+        val DARK_THEME = booleanPreferencesKey("dark_theme")
+        val FALLBACK_PIN = stringPreferencesKey("fallback_pin")
+    }
+
+    val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
+        NexorSettings(
+            customApiKey = prefs[Keys.CUSTOM_API_KEY] ?: "",
+            aiProvider = prefs[Keys.AI_PROVIDER] ?: "GEMINI",
+            wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: true,
+            wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "Hey NR",
+            wakeWordSensitivity = prefs[Keys.WAKE_WORD_SENSITIVITY] ?: 0.75f,
+            voiceAuthEnabled = prefs[Keys.VOICE_AUTH_ENABLED] ?: false,
+            voiceAuthStrictness = prefs[Keys.VOICE_AUTH_STRICTNESS] ?: 0.70f,
+            speechRate = prefs[Keys.SPEECH_RATE] ?: 1.05f,
+            speechPitch = prefs[Keys.SPEECH_PITCH] ?: 1.0f,
+            ttsLanguage = prefs[Keys.TTS_LANGUAGE] ?: "en-IN",
+            emergencyMicMute = prefs[Keys.EMERGENCY_MIC_MUTE] ?: false,
+            screenOffListening = prefs[Keys.SCREEN_OFF_LISTENING] ?: true,
+            readWhatsAppNotifications = prefs[Keys.READ_WHATSAPP_NOTIF] ?: true,
+            filterOtpNotifications = prefs[Keys.FILTER_OTP_NOTIF] ?: true,
+            darkTheme = prefs[Keys.DARK_THEME] ?: true,
+            fallbackPin = prefs[Keys.FALLBACK_PIN] ?: "1234"
+        )
+    }
+
+    suspend fun updateCustomApiKey(key: String) {
+        context.dataStore.edit { it[Keys.CUSTOM_API_KEY] = key }
+    }
+
+    suspend fun updateWakeWordEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.WAKE_WORD_ENABLED] = enabled }
+    }
+
+    suspend fun updateEmergencyMicMute(muted: Boolean) {
+        context.dataStore.edit { it[Keys.EMERGENCY_MIC_MUTE] = muted }
+    }
+
+    suspend fun updateVoiceAuthEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOICE_AUTH_ENABLED] = enabled }
+    }
+
+    suspend fun updateSpeechRate(rate: Float) {
+        context.dataStore.edit { it[Keys.SPEECH_RATE] = rate }
+    }
+
+    suspend fun updateSpeechPitch(pitch: Float) {
+        context.dataStore.edit { it[Keys.SPEECH_PITCH] = pitch }
+    }
+
+    suspend fun updateTtsLanguage(lang: String) {
+        context.dataStore.edit { it[Keys.TTS_LANGUAGE] = lang }
+    }
+
+    suspend fun updateScreenOffListening(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SCREEN_OFF_LISTENING] = enabled }
+    }
+
+    suspend fun updateReadWhatsAppNotifications(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.READ_WHATSAPP_NOTIF] = enabled }
+    }
+
+    suspend fun updateFilterOtpNotifications(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.FILTER_OTP_NOTIF] = enabled }
+    }
+
+    suspend fun updateFallbackPin(pin: String) {
+        context.dataStore.edit { it[Keys.FALLBACK_PIN] = pin }
+    }
+}

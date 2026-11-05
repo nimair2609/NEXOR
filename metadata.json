@@ -1,0 +1,6 @@
+{
+  "name": "NEXOR",
+  "description": "Personal Voice-Controlled Android Assistant by NR Group with offline wake word detection, Gemini AI conversations, speaker verification, and phone control.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

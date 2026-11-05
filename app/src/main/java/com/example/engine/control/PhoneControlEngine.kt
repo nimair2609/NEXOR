@@ -1,0 +1,237 @@
+package com.example.engine.control
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.BatteryManager
+import android.provider.AlarmClock
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.util.Log
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class PhoneControlEngine(private val context: Context) {
+    private val TAG = "PhoneControlEngine"
+
+    fun getBatteryInfo(): String {
+        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+
+        val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
+        val chargingStatus = if (isCharging) "and currently charging" else "on battery power"
+
+        return "Your battery is at $batteryPct% $chargingStatus."
+    }
+
+    fun getNetworkInfo(): String {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val capabilities = cm?.getNetworkCapabilities(activeNetwork)
+
+        return when {
+            capabilities == null -> "You are currently offline. Wi-Fi and mobile data are disconnected."
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "You are connected to high-speed Wi-Fi."
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "You are connected via mobile cellular data."
+            else -> "Internet connection is active."
+        }
+    }
+
+    fun getCurrentTime(): String {
+        val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
+        return "It's ${timeFormat.format(Date())}."
+    }
+
+    fun getCurrentDate(): String {
+        val dateFormat = SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault())
+        return "Today is ${dateFormat.format(Date())}."
+    }
+
+    fun openApp(appNameOrKeyword: String): Pair<Boolean, String> {
+        val pm = context.packageManager
+        val cleanName = appNameOrKeyword.lowercase().trim()
+
+        // Shortcut aliases
+        val targetPackage = when {
+            cleanName.contains("whatsapp") -> "com.whatsapp"
+            cleanName.contains("youtube") -> "com.google.android.youtube"
+            cleanName.contains("setting") -> "com.android.settings"
+            cleanName.contains("camera") -> {
+                val cameraIntent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (cameraIntent.resolveActivity(pm) != null) {
+                    context.startActivity(cameraIntent)
+                    return Pair(true, "Opening Camera.")
+                }
+                null
+            }
+            cleanName.contains("contact") -> {
+                val contactsIntent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(contactsIntent)
+                return Pair(true, "Opening Contacts.")
+            }
+            else -> null
+        }
+
+        if (targetPackage != null) {
+            val launchIntent = pm.getLaunchIntentForPackage(targetPackage)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(launchIntent)
+                return Pair(true, "Opening ${cleanName.replaceFirstChar { it.uppercase() }}.")
+            }
+        }
+
+        // Search through all installed applications
+        try {
+            val installedApps = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            for (appInfo in installedApps) {
+                val label = pm.getApplicationLabel(appInfo).toString().lowercase()
+                if (label.contains(cleanName) || cleanName.contains(label)) {
+                    val launchIntent = pm.getLaunchIntentForPackage(appInfo.packageName)
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launchIntent)
+                        return Pair(true, "Opening ${pm.getApplicationLabel(appInfo)}.")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error looking up installed apps", e)
+        }
+
+        return Pair(false, "Could not find an application named $appNameOrKeyword installed on your device.")
+    }
+
+    @SuppressLint("Range")
+    fun findContactPhoneNumber(contactName: String): Pair<String?, String> {
+        val cleanName = contactName.lowercase().trim()
+        val resolver = context.contentResolver
+        val cursor = resolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            ),
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+            arrayOf("%$cleanName%"),
+            null
+        )
+
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val displayName = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME))
+                val number = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER))
+                return Pair(number, displayName)
+            }
+        }
+
+        return Pair(null, contactName)
+    }
+
+    fun makeCall(contactNameOrNumber: String): Pair<Boolean, String> {
+        val (number, resolvedName) = if (contactNameOrNumber.any { it.isDigit() }) {
+            Pair(contactNameOrNumber, contactNameOrNumber)
+        } else {
+            findContactPhoneNumber(contactNameOrNumber)
+        }
+
+        if (number.isNullOrBlank()) {
+            return Pair(false, "I couldn't find a phone number for $contactNameOrNumber in your contacts.")
+        }
+
+        try {
+            val callIntent = Intent(Intent.ACTION_CALL).apply {
+                data = Uri.parse("tel:${Uri.encode(number)}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(callIntent)
+            return Pair(true, "Calling $resolvedName.")
+        } catch (e: SecurityException) {
+            // Fallback to dialer if CALL_PHONE runtime permission isn't granted
+            val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                data = Uri.parse("tel:${Uri.encode(number)}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(dialIntent)
+            return Pair(true, "Opening phone dialer for $resolvedName.")
+        } catch (e: Exception) {
+            return Pair(false, "Failed to initiate call to $resolvedName.")
+        }
+    }
+
+    fun setAlarm(hour: Int, minute: Int, message: String = "NEXOR Alarm"): Pair<Boolean, String> {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                putExtra(AlarmClock.EXTRA_HOUR, hour)
+                putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                putExtra(AlarmClock.EXTRA_MESSAGE, message)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            val timeStr = String.format(Locale.getDefault(), "%02d:%02d", hour, minute)
+            Pair(true, "Setting alarm for $timeStr.")
+        } catch (e: Exception) {
+            Pair(false, "Could not set alarm on this device.")
+        }
+    }
+
+    fun setTimer(seconds: Int, message: String = "NEXOR Timer"): Pair<Boolean, String> {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                putExtra(AlarmClock.EXTRA_MESSAGE, message)
+                putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            val mins = seconds / 60
+            val secs = seconds % 60
+            val timeDesc = if (mins > 0) "$mins minutes ${if (secs > 0) "$secs seconds" else ""}" else "$secs seconds"
+            Pair(true, "Timer set for $timeDesc.")
+        } catch (e: Exception) {
+            Pair(false, "Could not set timer on this device.")
+        }
+    }
+
+    fun adjustVolume(increase: Boolean): String {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "Unable to adjust volume."
+        val direction = if (increase) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        return if (increase) "Volume increased." else "Volume decreased."
+    }
+
+    fun openDeviceSettings(type: String = "MAIN"): Pair<Boolean, String> {
+        val intent = when (type.uppercase()) {
+            "WIFI" -> Intent(Settings.ACTION_WIFI_SETTINGS)
+            "BLUETOOTH" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+            "BATTERY" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            "ACCESSIBILITY" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            "NOTIFICATION" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            else -> Intent(Settings.ACTION_SETTINGS)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+        return try {
+            context.startActivity(intent)
+            Pair(true, "Opening device settings.")
+        } catch (e: Exception) {
+            Pair(false, "Could not open settings.")
+        }
+    }
+}

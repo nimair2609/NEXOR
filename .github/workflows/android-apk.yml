@@ -1,0 +1,169 @@
+name: NEXOR Android APK Build & Release
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+    inputs:
+      build_variant:
+        description: "Select APK Build Variant"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Build NEXOR APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 2. Set up Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+          cache: "gradle"
+
+      - name: 3. Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 4. Configure Environment & Keys
+        id: prep
+        run: |
+          echo "=== Configuring NEXOR Build Environment ==="
+
+          # Restore or generate debug.keystore if missing
+          if [ ! -f "debug.keystore" ]; then
+            if [ -f "debug.keystore.base64" ]; then
+              echo "Decoding debug.keystore from base64..."
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              echo "Generating standard debug.keystore..."
+              keytool -genkey -v -keystore debug.keystore -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
+          # Setup .env file for Secrets Gradle Plugin
+          if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
+            echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" > .env
+          elif [ -f ".env.example" ]; then
+            cp .env.example .env
+          else
+            echo "GEMINI_API_KEY=MY_GEMINI_API_KEY" > .env
+          fi
+
+          # Check for Release Signing Credentials
+          CAN_SIGN_RELEASE=false
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ] && [ -n "${{ secrets.STORE_PASSWORD }}" ] && [ -n "${{ secrets.KEY_PASSWORD }}" ]; then
+            echo "Decoding release keystore..."
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$GITHUB_WORKSPACE/my-upload-key.jks"
+            CAN_SIGN_RELEASE=true
+          fi
+          echo "can_sign_release=$CAN_SIGN_RELEASE" >> $GITHUB_OUTPUT
+
+          # Determine whether to build Release or Debug
+          IS_TAG="${{ startsWith(github.ref, 'refs/tags/v') }}"
+          MANUAL_RELEASE="${{ github.event.inputs.build_variant == 'release' }}"
+
+          if [ "$IS_TAG" = "true" ] || [ "$MANUAL_RELEASE" = "true" ]; then
+            if [ "$CAN_SIGN_RELEASE" = "true" ]; then
+              echo "BUILD_TASK=assembleRelease" >> $GITHUB_ENV
+              echo "APK_DIR=app/build/outputs/apk/release" >> $GITHUB_ENV
+              echo "BUILD_VARIANT=release" >> $GITHUB_ENV
+            else
+              echo "::warning::Release requested but release signing secrets not found. Falling back to debug APK."
+              echo "BUILD_TASK=assembleDebug" >> $GITHUB_ENV
+              echo "APK_DIR=app/build/outputs/apk/debug" >> $GITHUB_ENV
+              echo "BUILD_VARIANT=debug" >> $GITHUB_ENV
+            fi
+          else
+            echo "BUILD_TASK=assembleDebug" >> $GITHUB_ENV
+            echo "APK_DIR=app/build/outputs/apk/debug" >> $GITHUB_ENV
+            echo "BUILD_VARIANT=debug" >> $GITHUB_ENV
+          fi
+
+      - name: 5. Grant Execute Permissions to Gradle
+        run: chmod +x gradlew
+
+      - name: 6. Run Unit & Robolectric Tests
+        run: ./gradlew :app:testDebugUnitTest --continue
+
+      - name: 7. Build NEXOR APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || 'upload' }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "Running Gradle task: :app:$BUILD_TASK..."
+          ./gradlew :app:$BUILD_TASK --stacktrace
+
+      - name: 8. Verify Generated APK
+        id: verify_apk
+        run: |
+          echo "=== Verifying APK Output ==="
+          APK_FILE=$(find "$APK_DIR" -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
+            echo "::error::No APK file found in $APK_DIR!"
+            ls -la "$APK_DIR" || ls -la app/build/outputs/apk/
+            exit 1
+          fi
+
+          FILE_SIZE=$(du -h "$APK_FILE" | cut -f1)
+          SHA256=$(sha256sum "$APK_FILE" | cut -d' ' -f1)
+
+          echo "APK_PATH=$APK_FILE" >> $GITHUB_OUTPUT
+          echo "APK_FILENAME=$(basename "$APK_FILE")" >> $GITHUB_OUTPUT
+          echo "APK_SIZE=$FILE_SIZE" >> $GITHUB_OUTPUT
+
+          echo "### NEXOR APK Build Success" >> $GITHUB_STEP_SUMMARY
+          echo "- **Variant:** $BUILD_VARIANT" >> $GITHUB_STEP_SUMMARY
+          echo "- **File:** \`$(basename "$APK_FILE")\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Size:** $FILE_SIZE" >> $GITHUB_STEP_SUMMARY
+          echo "- **Target Device:** OPPO CPH2639" >> $GITHUB_STEP_SUMMARY
+          echo "- **SHA-256:** \`$SHA256\`" >> $GITHUB_STEP_SUMMARY
+
+      - name: 9. Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXOR-APK-${{ env.BUILD_VARIANT }}
+          path: ${{ steps.verify_apk.outputs.APK_PATH }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: 10. Publish GitHub Release (On Version Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.verify_apk.outputs.APK_PATH }}
+          name: "NEXOR Assistant ${{ github.ref_name }}"
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+
+      - name: 11. Build Failure Diagnostics
+        if: failure()
+        run: |
+          echo "::error::NEXOR build failed. Inspect the Gradle output above for details."
+          echo "### Build Failure Diagnostics" >> $GITHUB_STEP_SUMMARY
+          echo "- Check JDK 17 compatibility." >> $GITHUB_STEP_SUMMARY
+          echo "- Check if all required Gradle dependencies downloaded successfully." >> $GITHUB_STEP_SUMMARY
+          echo "- If release signing failed, verify KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets." >> $GITHUB_STEP_SUMMARY

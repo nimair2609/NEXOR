@@ -1,0 +1,440 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.AssistantVisualState
+import com.example.data.model.PendingConfirmationAction
+import com.example.ui.components.AnimatedVoiceOrb
+import com.example.ui.components.AudioWaveformVisualizer
+import com.example.ui.theme.NexorAmber
+import com.example.ui.theme.NexorCrimson
+import com.example.ui.theme.NexorCyan
+import com.example.ui.theme.NexorCyanGlow
+import com.example.ui.theme.NexorElectricBlue
+import com.example.ui.theme.NexorNeonGreen
+import com.example.ui.theme.NexorObsidian
+import com.example.ui.theme.NexorSurfaceCard
+import com.example.ui.theme.NexorSurfaceCardBorder
+import com.example.ui.theme.NexorSurfaceDark
+import com.example.ui.theme.NexorTextMuted
+import com.example.ui.theme.NexorTextPrimary
+import com.example.ui.theme.NexorTextSecondary
+import com.example.ui.viewmodel.NexorViewModel
+
+@Composable
+fun AssistantScreen(
+    viewModel: NexorViewModel,
+    modifier: Modifier = Modifier
+) {
+    val status by viewModel.assistantStatus.collectAsState()
+    val audioRms by viewModel.audioWaveRms.collectAsState()
+    val recentMessages by viewModel.recentMessages.collectAsState()
+    val settings by viewModel.settings.collectAsState()
+
+    var inputText by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(recentMessages.size) {
+        if (recentMessages.isNotEmpty()) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    val quickCommands = listOf(
+        "What's my battery?",
+        "Check my WhatsApp",
+        "What time is it?",
+        "Who created you?",
+        "What is VYBE?",
+        "Open Camera",
+        "Set alarm for 6 AM"
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(NexorObsidian)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // 1. Top Bar with NEXOR Brand & Status Badges
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "NEXOR",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Black,
+                        color = NexorCyan,
+                        letterSpacing = 2.sp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        color = NexorSurfaceCard,
+                        shape = RoundedCornerShape(6.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder)
+                    ) {
+                        Text(
+                            text = "NR GROUP",
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexorCyanGlow
+                        )
+                    }
+                }
+                Text(
+                    text = "Your Voice. Your Phone. Your Assistant.",
+                    fontSize = 11.sp,
+                    color = NexorTextMuted
+                )
+            }
+
+            // Top Control Action Badges
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Mic Status / Kill Switch Button
+                IconButton(
+                    onClick = { viewModel.onEmergencyMuteTapped() },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(if (settings.emergencyMicMute) NexorCrimson.copy(alpha = 0.2f) else NexorSurfaceCard)
+                        .border(1.dp, if (settings.emergencyMicMute) NexorCrimson else NexorSurfaceCardBorder, CircleShape)
+                        .testTag("emergency_mic_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (settings.emergencyMicMute) Icons.Default.MicOff else Icons.Default.Mic,
+                        contentDescription = "Emergency Mic Mute",
+                        tint = if (settings.emergencyMicMute) NexorCrimson else NexorNeonGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 2. Central Animated Voice Orb
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedVoiceOrb(
+                visualState = status.visualState,
+                audioRms = audioRms,
+                onClick = { viewModel.onOrbTapped() }
+            )
+        }
+
+        // 3. State Status Banner
+        Surface(
+            color = NexorSurfaceCard.copy(alpha = 0.85f),
+            shape = RoundedCornerShape(16.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            modifier = Modifier.padding(horizontal = 8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when (status.visualState) {
+                                AssistantVisualState.IDLE -> NexorNeonGreen
+                                AssistantVisualState.LISTENING -> NexorCyanGlow
+                                AssistantVisualState.PROCESSING -> NexorAmber
+                                AssistantVisualState.SPEAKING -> NexorElectricBlue
+                                AssistantVisualState.ERROR -> NexorCrimson
+                            }
+                        )
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = status.statusMessage,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = NexorTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // 4. Audio Waveform Activity
+        AudioWaveformVisualizer(
+            audioRms = audioRms,
+            isSpeakingOrListening = status.visualState == AssistantVisualState.LISTENING || status.visualState == AssistantVisualState.SPEAKING
+        )
+
+        // 5. Pending Action Confirmation Card (e.g. WhatsApp Send / Call)
+        AnimatedVisibility(
+            visible = status.pendingAction != null,
+            enter = fadeIn() + slideInVertically(),
+            exit = fadeOut() + slideOutVertically()
+        ) {
+            val pending = status.pendingAction
+            if (pending != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, NexorCyan),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = when (pending) {
+                                is PendingConfirmationAction.SendWhatsAppMessage -> "CONFIRM WHATSAPP MESSAGE"
+                                is PendingConfirmationAction.CallContact -> "CONFIRM PHONE CALL"
+                                is PendingConfirmationAction.ClearMemory -> "CONFIRM MEMORY ERASE"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexorCyan,
+                            letterSpacing = 1.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = when (pending) {
+                                is PendingConfirmationAction.SendWhatsAppMessage -> "Send to ${pending.recipientOrGroup}: \"${pending.message}\""
+                                is PendingConfirmationAction.CallContact -> "Place call to ${pending.contactName} (${pending.phoneNumber ?: "Contact"})?"
+                                is PendingConfirmationAction.ClearMemory -> "Erase all personal memory records from local storage?"
+                            },
+                            fontSize = 14.sp,
+                            color = NexorTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.cancelPendingAction() },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                                modifier = Modifier.testTag("cancel_pending_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { viewModel.confirmPendingAction() },
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                                modifier = Modifier.testTag("confirm_pending_button")
+                            ) {
+                                Icon(Icons.Default.Check, contentDescription = "Confirm", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Confirm & Send", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Transcript Area (Recent conversation exchanges)
+        LazyColumn(
+            state = listState,
+            reverseLayout = true,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(recentMessages) { msg ->
+                val isUser = msg.sender == "USER"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                ) {
+                    Surface(
+                        color = if (isUser) NexorElectricBlue.copy(alpha = 0.25f) else NexorSurfaceCard,
+                        shape = RoundedCornerShape(
+                            topStart = 16.dp,
+                            topEnd = 16.dp,
+                            bottomStart = if (isUser) 16.dp else 4.dp,
+                            bottomEnd = if (isUser) 4.dp else 16.dp
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isUser) NexorElectricBlue.copy(alpha = 0.6f) else NexorSurfaceCardBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth(0.85f)
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = if (isUser) "You" else "NEXOR",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isUser) NexorCyan else NexorCyanGlow
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = msg.message,
+                                fontSize = 14.sp,
+                                color = NexorTextPrimary,
+                                lineHeight = 20.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Quick Suggestion Command Chips
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp)
+        ) {
+            items(quickCommands) { cmd ->
+                Surface(
+                    color = NexorSurfaceCard,
+                    shape = RoundedCornerShape(20.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                    modifier = Modifier
+                        .clickable { viewModel.submitTextCommand(cmd) }
+                        .testTag("quick_command_${cmd.take(8)}")
+                ) {
+                    Text(
+                        text = cmd,
+                        fontSize = 12.sp,
+                        color = NexorCyan,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // 8. Text & Voice Input Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = { Text("Ask anything or type command…", fontSize = 13.sp, color = NexorTextMuted) },
+                singleLine = true,
+                shape = RoundedCornerShape(24.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = NexorCyan,
+                    unfocusedBorderColor = NexorSurfaceCardBorder,
+                    focusedTextColor = NexorTextPrimary,
+                    unfocusedTextColor = NexorTextPrimary,
+                    focusedContainerColor = NexorSurfaceCard,
+                    unfocusedContainerColor = NexorSurfaceCard
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("chat_input_field")
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            IconButton(
+                onClick = {
+                    if (inputText.isNotBlank()) {
+                        viewModel.submitTextCommand(inputText)
+                        inputText = ""
+                    } else {
+                        viewModel.onOrbTapped()
+                    }
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(NexorCyan)
+                    .testTag("send_command_button")
+            ) {
+                Icon(
+                    imageVector = if (inputText.isNotBlank()) Icons.AutoMirrored.Filled.Send else Icons.Default.Mic,
+                    contentDescription = "Send or Speak",
+                    tint = NexorObsidian,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}

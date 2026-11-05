@@ -1,0 +1,37 @@
+<resources>
+    <string name="app_name">NEXOR</string>
+    <string name="company_name">NR Group</string>
+    <string name="tagline">Your Voice. Your Phone. Your Assistant.</string>
+    <string name="wake_phrase">Hey NR</string>
+    <string name="wake_phrase_short">NR</string>
+
+    <!-- Navigation & Tabs -->
+    <string name="nav_assistant">Assistant</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_whatsapp">WhatsApp</string>
+    <string name="nav_actions">Controls</string>
+    <string name="nav_voice_id">Voice Auth</string>
+    <string name="nav_diagnostics">Device</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Voice states -->
+    <string name="state_idle">Ready • Say \"Hey NR\" or tap orb</string>
+    <string name="state_listening">Listening to your command…</string>
+    <string name="state_processing">NEXOR Neural Engine processing…</string>
+    <string name="state_speaking">Speaking response…</string>
+    <string name="state_error">Speech / Command error occurred</string>
+
+    <!-- Permissions and service -->
+    <string name="voice_service_title">NEXOR Voice Guard Active</string>
+    <string name="voice_service_desc">Listening for \"Hey NR\" wake phrase in background</string>
+    <string name="mic_active_indicator">Microphone Active (NR Wake Guard)</string>
+    <string name="emergency_mic_kill">Mic Shutdown</string>
+
+    <!-- Accessibility / Actions -->
+    <string name="action_open_app">Open Application</string>
+    <string name="action_call_contact">Make Call</string>
+    <string name="action_set_alarm">Set Alarm</string>
+    <string name="action_set_timer">Set Timer</string>
+    <string name="action_read_notifications">Read Notifications</string>
+    <string name="action_whatsapp_msg">Send WhatsApp Message</string>
+</resources>
