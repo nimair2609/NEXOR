@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -215,11 +217,60 @@ class PhoneControlEngine(private val context: Context) {
         return if (increase) "Volume increased." else "Volume decreased."
     }
 
+    fun setVolumeMute(mute: Boolean): String {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return "Unable to adjust volume."
+        val flag = if (mute) AudioManager.ADJUST_MUTE else AudioManager.ADJUST_UNMUTE
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, flag, AudioManager.FLAG_SHOW_UI)
+        return if (mute) "Audio muted." else "Audio unmuted."
+    }
+
+    fun controlFlashlight(enable: Boolean): Pair<Boolean, String> {
+        val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return Pair(false, "Camera manager unavailable.")
+        return try {
+            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+                val chars = cameraManager.getCameraCharacteristics(id)
+                chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return Pair(false, "No flashlight hardware found on this device.")
+            cameraManager.setTorchMode(cameraId, enable)
+            Pair(true, if (enable) "Flashlight turned on." else "Flashlight turned off.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error controlling flashlight", e)
+            Pair(false, "Flashlight control unavailable: ${e.localizedMessage}")
+        }
+    }
+
+    fun isAirplaneModeActive(): Boolean {
+        return Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) != 0
+    }
+
+    fun getAirplaneModeInfo(): String {
+        val isOn = isAirplaneModeActive()
+        return if (isOn) {
+            "Airplane mode is ON. NEXOR is operating in 100% offline local autonomy mode with zero network requests."
+        } else {
+            "Airplane mode is OFF. Device connectivity is available."
+        }
+    }
+
+    fun openAirplaneModeSettings(): Pair<Boolean, String> {
+        return try {
+            val intent = Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Pair(true, "Opening Airplane Mode settings.")
+        } catch (e: Exception) {
+            Pair(false, "Could not open Airplane Mode settings.")
+        }
+    }
+
     fun openDeviceSettings(type: String = "MAIN"): Pair<Boolean, String> {
         val intent = when (type.uppercase()) {
             "WIFI" -> Intent(Settings.ACTION_WIFI_SETTINGS)
             "BLUETOOTH" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
             "BATTERY" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+            "AIRPLANE" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
             "ACCESSIBILITY" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             "NOTIFICATION" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             else -> Intent(Settings.ACTION_SETTINGS)

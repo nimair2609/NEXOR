@@ -192,11 +192,12 @@ fun AssistantScreen(
                             modifier = Modifier
                                 .size(7.dp)
                                 .clip(CircleShape)
-                                .background(if (settings.aiProvider == "OFFLINE_SMART") NexorNeonGreen else NexorCyan)
+                                .background(if (settings.aiProvider == "OFFLINE_SMART" || settings.aiProvider == "OFFLINE_GEMMA") NexorNeonGreen else NexorCyan)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = when (settings.aiProvider) {
+                                "OFFLINE_GEMMA" -> "Gemma 3 1B"
                                 "LOCAL_SERVER" -> "Local AI"
                                 "GEMINI" -> "Gemini"
                                 "OPENAI_COMPATIBLE" -> "OpenAI"
@@ -226,6 +227,41 @@ fun AssistantScreen(
                         contentDescription = "Emergency Mic Mute",
                         tint = if (settings.emergencyMicMute) NexorCrimson else NexorNeonGreen,
                         modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Explicit Offline Mode Indicator Pill
+        if (settings.aiProvider == "OFFLINE_GEMMA" || settings.aiProvider == "OFFLINE_SMART") {
+            Surface(
+                color = NexorNeonGreen.copy(alpha = 0.1f),
+                shape = RoundedCornerShape(20.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.35f)),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(NexorNeonGreen)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (settings.aiProvider == "OFFLINE_GEMMA")
+                            "⚡ OFFLINE AI • Gemma 3 1B LiteRT-LM Engine • 100% On-Device"
+                        else
+                            "⚡ OFFLINE AI • Local Intent & Memory Engine • Zero Cloud",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = NexorNeonGreen,
+                        letterSpacing = 0.5.sp
                     )
                 }
             }

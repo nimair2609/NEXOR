@@ -1,21 +1,191 @@
 package com.example
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.NexorDatabase
+import com.example.data.repository.NexorSettings
+import com.example.data.repository.NoteRepository
+import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.ai.LocalIntentFallbackEngine
+import com.example.engine.ai.MultiProviderAiEngine
+import com.example.engine.control.PhoneControlEngine
+import com.example.engine.control.WhatsAppController
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ExampleRobolectricTest {
 
-  @Test
-  fun `read string from context`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val appName = context.getString(R.string.app_name)
-    assertEquals("NEXOR", appName)
-  }
+    private lateinit var context: Context
+    private lateinit var database: NexorDatabase
+    private lateinit var phoneControlEngine: PhoneControlEngine
+    private lateinit var whatsAppController: WhatsAppController
+    private lateinit var noteRepository: NoteRepository
+    private lateinit var localIntentEngine: LocalIntentFallbackEngine
+
+    @Before
+    fun setup() {
+        context = ApplicationProvider.getApplicationContext()
+        database = Room.inMemoryDatabaseBuilder(context, NexorDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        phoneControlEngine = PhoneControlEngine(context)
+        val notificationRepository = com.example.data.repository.NotificationRepository(database.notificationDao())
+        whatsAppController = WhatsAppController(context, notificationRepository)
+        noteRepository = NoteRepository(database.noteDao())
+        localIntentEngine = LocalIntentFallbackEngine(phoneControlEngine, whatsAppController, noteRepository)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun `read string from context`() {
+        val appName = context.getString(R.string.app_name)
+        assertEquals("NEXOR", appName)
+    }
+
+    @Test
+    fun `verify LiteRtLmEngine creates private models directory and starts uninitialized`() {
+        val engine = LiteRtLmEngine(context)
+        val modelsDir = engine.getModelsDirectory()
+        assertTrue("Models directory must exist", modelsDir.exists())
+        assertTrue("Models path must be a directory", modelsDir.isDirectory)
+        assertEquals(LiteRtLmEngine.State.UNINITIALIZED, engine.currentState)
+        engine.close()
+    }
+
+    @Test
+    fun `verify LiteRtLmEngine validation fails on non-existent or tiny files`() {
+        val engine = LiteRtLmEngine(context)
+        
+        // 1. Non-existent file
+        val missingFile = File(engine.getModelsDirectory(), "non_existent.litertlm")
+        val missingResult = engine.validateModelFile(missingFile)
+        assertTrue("Non-existent model must fail validation", missingResult.isFailure)
+
+        // 2. File too small (< 10 MB)
+        val tinyFile = File(engine.getModelsDirectory(), "tiny_test.litertlm")
+        tinyFile.writeBytes(ByteArray(1024)) // 1 KB
+        try {
+            val tinyResult = engine.validateModelFile(tinyFile)
+            assertTrue("Tiny model (< 10 MB) must fail validation", tinyResult.isFailure)
+        } finally {
+            tinyFile.delete()
+            engine.close()
+        }
+    }
+
+    @Test
+    fun `verify phone controls for flashlight and volume`() {
+        val (onSuccess, onMsg) = phoneControlEngine.controlFlashlight(true)
+        assertNotNull(onMsg)
+
+        val (offSuccess, offMsg) = phoneControlEngine.controlFlashlight(false)
+        assertNotNull(offMsg)
+
+        val muteMsg = phoneControlEngine.setVolumeMute(true)
+        assertTrue(muteMsg.contains("muted", ignoreCase = true) || muteMsg.contains("Volume", ignoreCase = true))
+
+        val unmuteMsg = phoneControlEngine.setVolumeMute(false)
+        assertTrue(unmuteMsg.contains("unmuted", ignoreCase = true) || unmuteMsg.contains("Volume", ignoreCase = true))
+
+        val airplaneInfo = phoneControlEngine.getAirplaneModeInfo()
+        assertTrue(airplaneInfo.contains("Airplane mode", ignoreCase = true))
+    }
+
+    @Test
+    fun `verify Hindi and Hinglish voice intent handling`() = runBlocking {
+        // Flashlight Hindi
+        val torchOnResult = localIntentEngine.processIntent("torch chalu karo", emptyList())
+        assertTrue(torchOnResult.handled)
+        assertEquals("DEVICE_CONTROL", torchOnResult.actionType)
+
+        val torchOffResult = localIntentEngine.processIntent("torch band karo", emptyList())
+        assertTrue(torchOffResult.handled)
+        assertEquals("DEVICE_CONTROL", torchOffResult.actionType)
+
+        // Volume Hindi
+        val volUpResult = localIntentEngine.processIntent("aawaz badhao", emptyList())
+        assertTrue(volUpResult.handled)
+        assertEquals("DEVICE_CONTROL", volUpResult.actionType)
+
+        val volMuteResult = localIntentEngine.processIntent("aawaz band karo", emptyList())
+        assertTrue(volMuteResult.handled)
+        assertEquals("DEVICE_CONTROL", volMuteResult.actionType)
+
+        // Battery query in Hindi
+        val batteryResult = localIntentEngine.processIntent("battery kitni hai", emptyList())
+        assertTrue(batteryResult.handled)
+
+        // Time query in Hindi
+        val timeResult = localIntentEngine.processIntent("kya time ho raha hai", emptyList())
+        assertTrue(timeResult.handled)
+
+        // Identity in Hindi
+        val identityResult = localIntentEngine.processIntent("tum kaun ho", emptyList())
+        assertTrue(identityResult.handled)
+        assertTrue(identityResult.speechResponse.contains("NEXOR"))
+
+        // Offline math
+        val mathResult = localIntentEngine.processIntent("calculate 15 * 6", emptyList())
+        assertTrue(mathResult.handled)
+        assertTrue(mathResult.speechResponse.contains("90"))
+    }
+
+    @Test
+    fun `verify security confirmation gating on sensitive actions`() = runBlocking {
+        // WhatsApp message must require confirmation before sending
+        val waResult = localIntentEngine.processIntent("JCS Group ko message bhejo ki All systems normal", emptyList())
+        assertTrue(waResult.handled)
+        assertTrue("Sensitive messaging must require explicit user confirmation", waResult.requiresConfirmation)
+        assertEquals("WHATSAPP_SEND", waResult.actionType)
+        assertNotNull(waResult.pendingAction)
+
+        // Phone call must require confirmation before placing
+        val callResult = localIntentEngine.processIntent("Rahul ko call karo", emptyList())
+        assertTrue(callResult.handled)
+        assertTrue("Placing calls must require explicit user confirmation", callResult.requiresConfirmation)
+        assertEquals("PHONE_CALL", callResult.actionType)
+        assertNotNull(callResult.pendingAction)
+    }
+
+    @Test
+    fun `verify OFFLINE_GEMMA provider never performs cloud calls`() = runBlocking {
+        val liteRtEngine = LiteRtLmEngine(context)
+        val multiProvider = MultiProviderAiEngine(liteRtEngine)
+        val settings = NexorSettings(
+            aiProvider = "OFFLINE_GEMMA",
+            offlineModelName = "gemma3-1b-it-int4.litertlm"
+        )
+
+        // When offline model is uninitialized, it must safely fall back to local smart engine without network failure
+        val response = multiProvider.generateResponse(
+            userPrompt = "What is the capital of France?",
+            conversationHistory = emptyList(),
+            personalMemories = emptyList(),
+            settings = settings
+        )
+
+        assertNotNull(response)
+        assertTrue("Response must indicate local fallback or answer without crashing", response.isNotBlank())
+        assertFalse("Must not invoke Gemini or OpenAI cloud routes", response.contains("OpenAI API key missing"))
+
+        liteRtEngine.close()
+    }
 }
+

@@ -129,17 +129,56 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 10. Volume controls
-        if (prompt.contains("volume up") || prompt.contains("increase volume") || prompt.contains("volume badhao")) {
+        // 10. Flashlight / Torch Controls (English, Hindi, Hinglish)
+        if (prompt.contains("flashlight on") || prompt.contains("torch on") || prompt.contains("turn on flashlight") ||
+            prompt.contains("turn on torch") || prompt.contains("torch chalu karo") || prompt.contains("torch jalao") ||
+            prompt.contains("torch on karo") || prompt.contains("flashlight chalu karo")) {
+            val (success, speech) = phoneControlEngine.controlFlashlight(true)
+            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_CONTROL", success = success)
+        }
+        if (prompt.contains("flashlight off") || prompt.contains("torch off") || prompt.contains("turn off flashlight") ||
+            prompt.contains("turn off torch") || prompt.contains("torch band karo") || prompt.contains("torch bujhao") ||
+            prompt.contains("torch off karo") || prompt.contains("flashlight band karo")) {
+            val (success, speech) = phoneControlEngine.controlFlashlight(false)
+            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_CONTROL", success = success)
+        }
+
+        // 11. Airplane Mode Status & Settings
+        if (prompt.contains("airplane mode") || prompt.contains("flight mode") || prompt.contains("hawai mode")) {
+            if (prompt.contains("setting") || prompt.contains("open") || prompt.contains("kholo")) {
+                val (success, speech) = phoneControlEngine.openAirplaneModeSettings()
+                return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", success = success)
+            }
+            return CommandResult(handled = true, speechResponse = phoneControlEngine.getAirplaneModeInfo(), actionType = "DEVICE_STATUS")
+        }
+
+        // 12. Volume controls (English & Hindi)
+        if (prompt.contains("volume up") || prompt.contains("increase volume") || prompt.contains("volume badhao") || prompt.contains("aawaz badhao")) {
             return CommandResult(
                 handled = true,
-                speechResponse = phoneControlEngine.adjustVolume(true)
+                speechResponse = phoneControlEngine.adjustVolume(true),
+                actionType = "DEVICE_CONTROL"
             )
         }
-        if (prompt.contains("volume down") || prompt.contains("decrease volume") || prompt.contains("volume kam karo")) {
+        if (prompt.contains("volume down") || prompt.contains("decrease volume") || prompt.contains("volume kam karo") || prompt.contains("aawaz kam karo")) {
             return CommandResult(
                 handled = true,
-                speechResponse = phoneControlEngine.adjustVolume(false)
+                speechResponse = phoneControlEngine.adjustVolume(false),
+                actionType = "DEVICE_CONTROL"
+            )
+        }
+        if (prompt == "mute" || prompt == "mute audio" || prompt.contains("mute volume") || prompt.contains("aawaz band karo") || prompt.contains("chup raho")) {
+            return CommandResult(
+                handled = true,
+                speechResponse = phoneControlEngine.setVolumeMute(true),
+                actionType = "DEVICE_CONTROL"
+            )
+        }
+        if (prompt == "unmute" || prompt.contains("unmute audio") || prompt.contains("unmute volume") || prompt.contains("aawaz chalu karo")) {
+            return CommandResult(
+                handled = true,
+                speechResponse = phoneControlEngine.setVolumeMute(false),
+                actionType = "DEVICE_CONTROL"
             )
         }
 

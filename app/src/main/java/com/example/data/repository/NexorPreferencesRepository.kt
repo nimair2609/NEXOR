@@ -31,7 +31,9 @@ data class NexorSettings(
     val readWhatsAppNotifications: Boolean = true,
     val filterOtpNotifications: Boolean = true,
     val darkTheme: Boolean = true,
-    val fallbackPin: String = "1234"
+    val fallbackPin: String = "1234",
+    val offlineModelName: String = "gemma3-1b-it-int4.litertlm",
+    val offlineModelPath: String = ""
 )
 
 class NexorPreferencesRepository(private val context: Context) {
@@ -57,6 +59,8 @@ class NexorPreferencesRepository(private val context: Context) {
         val FILTER_OTP_NOTIF = booleanPreferencesKey("filter_otp_notif")
         val DARK_THEME = booleanPreferencesKey("dark_theme")
         val FALLBACK_PIN = stringPreferencesKey("fallback_pin")
+        val OFFLINE_MODEL_NAME = stringPreferencesKey("offline_model_name")
+        val OFFLINE_MODEL_PATH = stringPreferencesKey("offline_model_path")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -80,8 +84,17 @@ class NexorPreferencesRepository(private val context: Context) {
             readWhatsAppNotifications = prefs[Keys.READ_WHATSAPP_NOTIF] ?: true,
             filterOtpNotifications = prefs[Keys.FILTER_OTP_NOTIF] ?: true,
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
-            fallbackPin = prefs[Keys.FALLBACK_PIN] ?: "1234"
+            fallbackPin = prefs[Keys.FALLBACK_PIN] ?: "1234",
+            offlineModelName = prefs[Keys.OFFLINE_MODEL_NAME] ?: "gemma3-1b-it-int4.litertlm",
+            offlineModelPath = prefs[Keys.OFFLINE_MODEL_PATH] ?: ""
         )
+    }
+
+    suspend fun updateOfflineModelConfig(name: String, path: String) {
+        context.dataStore.edit {
+            it[Keys.OFFLINE_MODEL_NAME] = name
+            it[Keys.OFFLINE_MODEL_PATH] = path
+        }
     }
 
     suspend fun updateCustomApiKey(key: String) {

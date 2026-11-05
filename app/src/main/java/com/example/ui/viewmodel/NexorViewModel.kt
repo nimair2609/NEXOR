@@ -22,6 +22,12 @@ import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
 import com.example.data.repository.NexorSettings
 import com.example.engine.voice.SpeakerVerifier
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import com.example.engine.ai.LiteRtLmEngine
+import java.io.File
+import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,6 +36,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+data class ModelImportUiState(
+    val isImporting: Boolean = false,
+    val importProgress: Float = 0f,
+    val bytesCopied: Long = 0L,
+    val totalBytes: Long = 0L,
+    val statusMessage: String = "",
+    val modelState: LiteRtLmEngine.State = LiteRtLmEngine.State.UNINITIALIZED,
+    val modelFileName: String? = null,
+    val modelFileSizeBytes: Long = 0L,
+    val modelFilePath: String? = null,
+    val errorMessage: String? = null,
+    val isTesting: Boolean = false,
+    val testResponse: String? = null
+)
 
 data class EnrollmentState(
     val step: Int = 0, // 0 = not started, 1..3 = recording sample, 4 = enrolled
@@ -62,7 +83,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val noteRepo = app.noteRepository
     private val backupMgr = app.backupManager
-    private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine()
+    val liteRtLmEngine = app.liteRtLmEngine
+    private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine(liteRtLmEngine)
 
     val assistantStatus: StateFlow<AssistantStatus> = orchestrator.assistantStatus
     val audioWaveRms: StateFlow<Float> = orchestrator.audioWaveRms
@@ -91,6 +113,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val _diagnostics = MutableStateFlow(DiagnosticsReport())
     val diagnostics: StateFlow<DiagnosticsReport> = _diagnostics.asStateFlow()
 
+    private val _modelImportState = MutableStateFlow(ModelImportUiState())
+    val modelImportState: StateFlow<ModelImportUiState> = _modelImportState.asStateFlow()
+
     val connectionTestStatus = MutableStateFlow<String?>(null)
     val isTestingConnection = MutableStateFlow(false)
     val backupRestoreStatus = MutableStateFlow<String?>(null)
@@ -102,6 +127,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshDiagnostics()
+        refreshModelStatus()
     }
 
     fun onOrbTapped() {
@@ -417,5 +443,238 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             hasNotificationListenerAccess = hasNotifListener,
             isBatteryOptimizedIgnored = isIgnoringBattery
         )
+    }
+
+    // ==========================================
+    // Gemma 3 1B LiteRT-LM Model Operations
+    // ==========================================
+
+    fun refreshModelStatus() {
+        val existing = liteRtLmEngine.findExistingModelFile()
+        _modelImportState.value = _modelImportState.value.copy(
+            modelState = liteRtLmEngine.currentState,
+            modelFileName = existing?.name,
+            modelFileSizeBytes = existing?.length() ?: 0L,
+            modelFilePath = existing?.absolutePath,
+            errorMessage = liteRtLmEngine.lastError
+        )
+    }
+
+    fun initializeLocalModel(file: File? = null) {
+        val target = file ?: liteRtLmEngine.findExistingModelFile()
+        if (target == null) {
+            _modelImportState.value = _modelImportState.value.copy(
+                errorMessage = "No .litertlm model file found in private storage. Please import a model first."
+            )
+            return
+        }
+        viewModelScope.launch {
+            _modelImportState.value = _modelImportState.value.copy(
+                modelState = LiteRtLmEngine.State.INITIALIZING,
+                statusMessage = "Loading ${target.name} weights into LiteRT-LM runtime...",
+                errorMessage = null
+            )
+            val result = liteRtLmEngine.initialize(target)
+            if (result.isSuccess) {
+                _modelImportState.value = _modelImportState.value.copy(
+                    modelState = LiteRtLmEngine.State.READY,
+                    modelFileName = target.name,
+                    modelFileSizeBytes = target.length(),
+                    modelFilePath = target.absolutePath,
+                    statusMessage = "Gemma 3 model loaded and ready for 100% on-device inference.",
+                    errorMessage = null
+                )
+            } else {
+                _modelImportState.value = _modelImportState.value.copy(
+                    modelState = LiteRtLmEngine.State.ERROR,
+                    statusMessage = "Failed to load model",
+                    errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Unknown load error"
+                )
+            }
+        }
+    }
+
+    fun importModelFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val contentResolver = app.contentResolver
+            var displayName = "gemma3-1b-it-int4.litertlm"
+            var fileSize = 0L
+
+            try {
+                contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (nameIndex != -1) {
+                            displayName = cursor.getString(nameIndex) ?: displayName
+                        }
+                        if (sizeIndex != -1) {
+                            fileSize = cursor.getLong(sizeIndex)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("NexorViewModel", "Could not query URI metadata: ${e.message}")
+            }
+
+            // Validate extension
+            if (!displayName.endsWith(".litertlm", ignoreCase = true)) {
+                withContext(Dispatchers.Main) {
+                    _modelImportState.value = _modelImportState.value.copy(
+                        errorMessage = "Selected file \"$displayName\" is not a valid LiteRT-LM model. Please select a .litertlm file (e.g., gemma3-1b-it-int4.litertlm)."
+                    )
+                }
+                return@launch
+            }
+
+            // Check storage capacity before starting copy
+            if (fileSize > 0) {
+                val storageCheck = liteRtLmEngine.checkStorageAvailable(fileSize + (50 * 1024 * 1024L))
+                if (storageCheck.isFailure) {
+                    val err = storageCheck.exceptionOrNull()?.localizedMessage ?: "Insufficient storage on device"
+                    withContext(Dispatchers.Main) {
+                        _modelImportState.value = _modelImportState.value.copy(
+                            isImporting = false,
+                            errorMessage = err,
+                            statusMessage = "Import failed: Insufficient storage"
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            withContext(Dispatchers.Main) {
+                _modelImportState.value = _modelImportState.value.copy(
+                    isImporting = true,
+                    importProgress = 0f,
+                    bytesCopied = 0L,
+                    totalBytes = fileSize,
+                    statusMessage = "Importing $displayName into NEXOR private storage...",
+                    errorMessage = null
+                )
+            }
+
+            val modelsDir = liteRtLmEngine.getModelsDirectory()
+            val targetFile = File(modelsDir, displayName)
+            val tempFile = File(modelsDir, "$displayName.tmp")
+
+            try {
+                contentResolver.openInputStream(uri)?.use { inputStream ->
+                    FileOutputStream(tempFile).use { outputStream ->
+                        val buffer = ByteArray(256 * 1024) // 256 KB buffer for high copy throughput
+                        var bytesRead: Int
+                        var totalCopied = 0L
+                        var lastReportTime = System.currentTimeMillis()
+
+                        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                            outputStream.write(buffer, 0, bytesRead)
+                            totalCopied += bytesRead
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportTime > 150) {
+                                lastReportTime = now
+                                val progress = if (fileSize > 0) totalCopied.toFloat() / fileSize else 0f
+                                withContext(Dispatchers.Main) {
+                                    _modelImportState.value = _modelImportState.value.copy(
+                                        importProgress = progress.coerceIn(0f, 1f),
+                                        bytesCopied = totalCopied,
+                                        totalBytes = fileSize,
+                                        statusMessage = "Copying: ${totalCopied / (1024 * 1024)} MB" +
+                                                if (fileSize > 0) " / ${fileSize / (1024 * 1024)} MB (${(progress * 100).toInt()}%)" else ""
+                                    )
+                                }
+                            }
+                        }
+                        outputStream.flush()
+                    }
+                } ?: throw IllegalStateException("Could not open input stream from selected storage URI.")
+
+                if (targetFile.exists()) {
+                    targetFile.delete()
+                }
+                if (!tempFile.renameTo(targetFile)) {
+                    throw IllegalStateException("Failed to move imported model file to private storage destination.")
+                }
+
+                // Update settings to remember model name & path and switch to OFFLINE_GEMMA
+                prefsRepo.updateOfflineModelConfig(targetFile.name, targetFile.absolutePath)
+                prefsRepo.updateAiProvider("OFFLINE_GEMMA")
+
+                withContext(Dispatchers.Main) {
+                    _modelImportState.value = _modelImportState.value.copy(
+                        isImporting = false,
+                        importProgress = 1f,
+                        bytesCopied = targetFile.length(),
+                        totalBytes = targetFile.length(),
+                        modelFileName = targetFile.name,
+                        modelFileSizeBytes = targetFile.length(),
+                        modelFilePath = targetFile.absolutePath,
+                        statusMessage = "Import complete! Initializing Gemma 3 model..."
+                    )
+                }
+
+                // Initialize model asynchronously
+                initializeLocalModel(targetFile)
+
+            } catch (e: Exception) {
+                tempFile.delete()
+                withContext(Dispatchers.Main) {
+                    _modelImportState.value = _modelImportState.value.copy(
+                        isImporting = false,
+                        errorMessage = "Import failed: ${e.localizedMessage ?: "Unknown I/O error"}",
+                        statusMessage = "Import failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun testLocalModel(testPrompt: String = "Hello Gemma! In two concise sentences, who are you and what makes you special?") {
+        if (liteRtLmEngine.currentState != LiteRtLmEngine.State.READY) {
+            _modelImportState.value = _modelImportState.value.copy(
+                errorMessage = "Gemma 3 engine is not ready. Please initialize the model first."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _modelImportState.value = _modelImportState.value.copy(
+                isTesting = true,
+                testResponse = null,
+                errorMessage = null
+            )
+            val startTime = System.currentTimeMillis()
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    liteRtLmEngine.generateResponse(testPrompt)
+                }
+                val durationMs = System.currentTimeMillis() - startTime
+                _modelImportState.value = _modelImportState.value.copy(
+                    isTesting = false,
+                    testResponse = "$response\n\n⚡ Generated 100% on-device via LiteRT-LM in ${durationMs}ms (Zero cloud network calls)"
+                )
+            } catch (e: Exception) {
+                _modelImportState.value = _modelImportState.value.copy(
+                    isTesting = false,
+                    errorMessage = "Inference test error: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                )
+            }
+        }
+    }
+
+    fun deleteLocalModel() {
+        viewModelScope.launch(Dispatchers.IO) {
+            liteRtLmEngine.close()
+            val file = liteRtLmEngine.findExistingModelFile()
+            if (file != null && file.exists()) {
+                file.delete()
+            }
+            prefsRepo.updateOfflineModelConfig("gemma3-1b-it-int4.litertlm", "")
+            withContext(Dispatchers.Main) {
+                _modelImportState.value = ModelImportUiState(
+                    statusMessage = "Model deleted from private storage."
+                )
+            }
+        }
     }
 }

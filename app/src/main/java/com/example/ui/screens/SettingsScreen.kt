@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,12 +25,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Wifi
@@ -37,7 +44,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import com.example.engine.ai.LiteRtLmEngine
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
@@ -84,12 +93,22 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsState()
     val isTesting by viewModel.isTestingConnection.collectAsState()
     val testStatus by viewModel.connectionTestStatus.collectAsState()
+    val modelImportState by viewModel.modelImportState.collectAsState()
 
     var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
     var localServerUrlInput by remember(settings.localServerUrl) { mutableStateOf(settings.localServerUrl) }
     var localServerModelInput by remember(settings.localServerModel) { mutableStateOf(settings.localServerModel) }
     var openAiBaseUrlInput by remember(settings.openAiBaseUrl) { mutableStateOf(settings.openAiBaseUrl) }
     var openAiModelInput by remember(settings.openAiModel) { mutableStateOf(settings.openAiModel) }
+    var testModelPromptInput by remember { mutableStateOf("Explain what makes Gemma 3 1B special in 2 sentences.") }
+
+    val modelPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            viewModel.importModelFromUri(uri)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -158,7 +177,8 @@ fun SettingsScreen(
 
                 // Provider Options
                 val providers = listOf(
-                    Triple("OFFLINE_SMART", "Offline Smart (Recommended)", "Zero cloud or API key. 100% on-device commands & math."),
+                    Triple("OFFLINE_GEMMA", "Offline Gemma 3 1B (LiteRT-LM On-Device)", "Compatible with gemma3-1b-it-int4.litertlm. 100% local neural model with zero cloud fallback."),
+                    Triple("OFFLINE_SMART", "Offline Smart (Rules & Memory)", "Zero cloud or API key. 100% on-device commands & math."),
                     Triple("LOCAL_SERVER", "Self-Hosted Local Server", "Connect to Ollama, LM Studio, or vLLM at your local IP."),
                     Triple("GEMINI", "Google Gemini Flash", "Cloud intelligence using Gemini 3.8/2.5 Flash API."),
                     Triple("OPENAI_COMPATIBLE", "OpenAI Compatible Endpoint", "Custom cloud endpoint (OpenRouter, Groq, DeepSeek).")
@@ -309,13 +329,372 @@ fun SettingsScreen(
                         }
                     }
 
-                    else -> {
-                        // OFFLINE_SMART
-                        Text(
-                            text = "✓ Offline mode active. All calculations, notes, phone commands, and personal memory reasoning run completely on your device with 0 network calls.",
-                            fontSize = 12.sp,
-                            color = NexorNeonGreen
-                        )
+                    "OFFLINE_GEMMA", "OFFLINE_SMART" -> {
+                        // OFFLINE_GEMMA & OFFLINE_SMART - 100% On-Device Intelligence
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(NexorSurfaceDark)
+                                .border(1.dp, NexorSurfaceCardBorder, RoundedCornerShape(12.dp))
+                                .padding(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.Computer,
+                                        contentDescription = null,
+                                        tint = NexorCyan,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "GEMMA 3 1B INT4 (LITERT-LM)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NexorCyanGlow
+                                    )
+                                }
+
+                                // Status Badge
+                                val badgeColor = when (modelImportState.modelState) {
+                                    LiteRtLmEngine.State.READY -> NexorNeonGreen
+                                    LiteRtLmEngine.State.INITIALIZING -> NexorCyan
+                                    LiteRtLmEngine.State.ERROR -> NexorCrimson
+                                    LiteRtLmEngine.State.UNINITIALIZED -> if (modelImportState.modelFileName != null) NexorCyan else NexorTextMuted
+                                }
+                                val badgeText = when (modelImportState.modelState) {
+                                    LiteRtLmEngine.State.READY -> "✓ Ready"
+                                    LiteRtLmEngine.State.INITIALIZING -> "Initializing…"
+                                    LiteRtLmEngine.State.ERROR -> "Load Error"
+                                    LiteRtLmEngine.State.UNINITIALIZED -> if (modelImportState.modelFileName != null) "In Storage" else "Not Imported"
+                                }
+
+                                Surface(
+                                    color = badgeColor.copy(alpha = 0.15f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, badgeColor.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = badgeColor,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Model Details
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NexorObsidian.copy(alpha = 0.6f))
+                                    .padding(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Model File:", fontSize = 11.sp, color = NexorTextMuted)
+                                    Text(
+                                        text = modelImportState.modelFileName ?: "gemma3-1b-it-int4.litertlm (Not imported)",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (modelImportState.modelFileName != null) NexorTextPrimary else NexorCrimson
+                                    )
+                                }
+
+                                if (modelImportState.modelFileSizeBytes > 0L) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("File Size:", fontSize = 11.sp, color = NexorTextMuted)
+                                        Text(
+                                            text = String.format(java.util.Locale.US, "%.1f MB", modelImportState.modelFileSizeBytes / (1024.0 * 1024.0)),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = NexorTextPrimary
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Storage Scope:", fontSize = 11.sp, color = NexorTextMuted)
+                                    Text(
+                                        text = "NEXOR Private Storage",
+                                        fontSize = 11.sp,
+                                        color = NexorCyan
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Inference Runtime:", fontSize = 11.sp, color = NexorTextMuted)
+                                    Text(
+                                        text = "Official LiteRT-LM (Edge)",
+                                        fontSize = 11.sp,
+                                        color = NexorNeonGreen
+                                    )
+                                }
+                            }
+
+                            // Import Progress Indicator
+                            if (modelImportState.isImporting) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = modelImportState.statusMessage.ifBlank { "Copying model file to private storage..." },
+                                    fontSize = 11.sp,
+                                    color = NexorCyan
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    progress = { modelImportState.importProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp)),
+                                    color = NexorCyan,
+                                    trackColor = NexorSurfaceCard
+                                )
+                            }
+
+                            // Error Display
+                            if (modelImportState.errorMessage != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = NexorCrimson.copy(alpha = 0.12f)),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.5f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Info,
+                                            contentDescription = null,
+                                            tint = NexorCrimson,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = modelImportState.errorMessage ?: "",
+                                            fontSize = 11.sp,
+                                            color = NexorTextPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Import Model Action Button (SAF File Picker)
+                            Button(
+                                onClick = {
+                                    modelPickerLauncher.launch(arrayOf("*/*"))
+                                },
+                                enabled = !modelImportState.isImporting,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = NexorCyan,
+                                    contentColor = NexorObsidian
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("import_model_button")
+                            ) {
+                                if (modelImportState.isImporting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = NexorObsidian,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Importing Model…", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(
+                                        Icons.Default.Folder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (modelImportState.modelFileName != null) "Import New Model (.litertlm)" else "Import Model (.litertlm)",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Select your downloaded gemma3-1b-it-int4.litertlm file via Android Storage Access Framework. It will be copied into NEXOR's private application storage.",
+                                fontSize = 10.sp,
+                                color = NexorTextMuted,
+                                modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+                                lineHeight = 14.sp
+                            )
+
+                            // Initialize & Management actions if model exists
+                            if (modelImportState.modelFileName != null && !modelImportState.isImporting) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.initializeLocalModel() },
+                                        enabled = modelImportState.modelState != LiteRtLmEngine.State.INITIALIZING,
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        if (modelImportState.modelState == LiteRtLmEngine.State.INITIALIZING) {
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), color = NexorCyan, strokeWidth = 2.dp)
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Loading…", fontSize = 11.sp)
+                                        } else {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Reload Model", fontSize = 11.sp)
+                                        }
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { viewModel.deleteLocalModel() },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Delete Model", fontSize = 11.sp)
+                                    }
+                                }
+                            }
+
+                            // Interactive Test Model Section
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "TEST LOCAL MODEL INFERENCE",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NexorCyan,
+                                letterSpacing = 0.5.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedTextField(
+                                value = testModelPromptInput,
+                                onValueChange = { testModelPromptInput = it },
+                                label = { Text("Test Prompt") },
+                                singleLine = false,
+                                maxLines = 3,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NexorCyan,
+                                    unfocusedBorderColor = NexorSurfaceCardBorder,
+                                    focusedTextColor = NexorTextPrimary,
+                                    unfocusedTextColor = NexorTextPrimary,
+                                    focusedContainerColor = NexorSurfaceDark,
+                                    unfocusedContainerColor = NexorSurfaceDark
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("test_model_prompt_input")
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Button(
+                                onClick = {
+                                    viewModel.testLocalModel(testModelPromptInput)
+                                },
+                                enabled = !modelImportState.isTesting && modelImportState.modelState == LiteRtLmEngine.State.READY,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (modelImportState.modelState == LiteRtLmEngine.State.READY) NexorNeonGreen else NexorSurfaceCard,
+                                    contentColor = NexorObsidian,
+                                    disabledContainerColor = NexorSurfaceCard,
+                                    disabledContentColor = NexorTextMuted
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("test_model_button")
+                            ) {
+                                if (modelImportState.isTesting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = NexorObsidian,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Generating on-device…", fontWeight = FontWeight.Bold)
+                                } else {
+                                    Icon(
+                                        Icons.Default.PlayArrow,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (modelImportState.modelState == LiteRtLmEngine.State.READY) "Test Model (Local Inference)" else "Import & Load Model to Test",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            // Test Response Output Card
+                            if (modelImportState.testResponse != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = NexorObsidian),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.5f)),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = NexorNeonGreen,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "100% On-Device LiteRT-LM Response",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = NexorNeonGreen
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = modelImportState.testResponse ?: "",
+                                            fontSize = 12.sp,
+                                            color = NexorTextPrimary,
+                                            lineHeight = 18.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -551,7 +930,7 @@ fun SettingsScreen(
                 Text(text = "Target Device: OPPO CPH2639", fontSize = 12.sp, color = NexorTextMuted)
                 Text(text = "Package ID: com.aistudio.nexor.nrgp", fontSize = 12.sp, color = NexorTextMuted)
                 Text(text = "Database Version: 2 (Room with MIGRATION_1_2)", fontSize = 12.sp, color = NexorTextMuted)
-                Text(text = "Engine: Multi-Provider (Offline Smart / Ollama / Gemini / OpenAI)", fontSize = 12.sp, color = NexorNeonGreen)
+                Text(text = "Engine: Multi-Provider (LiteRT-LM Gemma 3 1B / Offline Smart / Ollama / Gemini / OpenAI)", fontSize = 12.sp, color = NexorNeonGreen)
             }
         }
 

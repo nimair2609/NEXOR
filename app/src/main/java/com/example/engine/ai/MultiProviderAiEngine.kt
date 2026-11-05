@@ -19,13 +19,16 @@ import java.util.concurrent.TimeUnit
 /**
  * Modular AI Engine supporting:
  * 1. OFFLINE_SMART: 100% offline intelligence, zero cloud or API dependency
- * 2. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM, or custom local OpenAI-compatible endpoint
- * 3. GEMINI: Gemini 3.8/2.5/1.5 Flash cloud API
- * 4. OPENAI_COMPATIBLE: Any OpenAI-compatible provider (OpenRouter, Groq, Together, DeepSeek)
+ * 2. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via official LiteRT-LM runtime
+ * 3. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM, or custom local OpenAI-compatible endpoint
+ * 4. GEMINI: Gemini 3.8/2.5/1.5 Flash cloud API
+ * 5. OPENAI_COMPATIBLE: Any OpenAI-compatible provider (OpenRouter, Groq, Together, DeepSeek)
  *
  * Always provides graceful fallback to OFFLINE_SMART on network/server errors so NEXORA never fails.
  */
-class MultiProviderAiEngine {
+class MultiProviderAiEngine(
+    private val liteRtLmEngine: LiteRtLmEngine? = null
+) {
     private val TAG = "MultiProviderAiEngine"
 
     private val client = OkHttpClient.Builder()
@@ -45,6 +48,23 @@ class MultiProviderAiEngine {
         val provider = settings.aiProvider.uppercase(Locale.ROOT)
 
         when (provider) {
+            "OFFLINE_GEMMA" -> {
+                // Strict 100% local inference with LiteRT-LM Gemma 3 1B model
+                if (liteRtLmEngine != null && liteRtLmEngine.currentState == LiteRtLmEngine.State.READY) {
+                    try {
+                        val response = liteRtLmEngine.generateResponse(userPrompt)
+                        return@withContext response
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Gemma 3 LiteRT local inference error: ${e.message}")
+                        val offline = generateOfflineResponse(userPrompt, personalMemories)
+                        return@withContext "[Gemma 3 local inference error: ${e.localizedMessage ?: "Engine error"}]\n\n$offline"
+                    }
+                } else {
+                    val offline = generateOfflineResponse(userPrompt, personalMemories)
+                    val modelName = settings.offlineModelName.ifBlank { "gemma3-1b-it-int4.litertlm" }
+                    return@withContext "[Gemma 3 model \"$modelName\" not ready in LiteRT runtime - running local fallback]\n\n$offline"
+                }
+            }
             "LOCAL_SERVER" -> {
                 try {
                     return@withContext callOpenAiCompatible(
@@ -324,6 +344,20 @@ class MultiProviderAiEngine {
         apiKey: String
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         when (provider.uppercase(Locale.ROOT)) {
+            "OFFLINE_GEMMA" -> {
+                if (liteRtLmEngine != null && liteRtLmEngine.currentState == LiteRtLmEngine.State.READY) {
+                    val file = liteRtLmEngine.activeModelFile
+                    val sizeMb = (file?.length() ?: 0L) / (1024 * 1024)
+                    Pair(true, "Gemma 3 1B INT4 is loaded & ready in LiteRT runtime (${file?.name ?: "model"}, ${sizeMb} MB). 100% On-Device.")
+                } else if (liteRtLmEngine?.currentState == LiteRtLmEngine.State.INITIALIZING) {
+                    Pair(false, "Gemma 3 model is currently initializing in LiteRT runtime. Please wait...")
+                } else {
+                    val err = liteRtLmEngine?.lastError
+                    val msg = if (!err.isNullOrBlank()) "Gemma 3 initialization error: $err" else "Gemma 3 model not loaded. Tap 'Import Model' below."
+                    Pair(false, msg)
+                }
+            }
+
             "OFFLINE_SMART" -> {
                 Pair(true, "Offline Smart Engine is ready on-device. No network required.")
             }

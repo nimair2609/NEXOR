@@ -38,14 +38,15 @@ class NexorOrchestrator(
     private val noteRepository: com.example.data.repository.NoteRepository,
     private val chatRepository: ChatRepository,
     private val notificationRepository: NotificationRepository,
-    private val voiceAuthRepository: VoiceAuthRepository
+    private val voiceAuthRepository: VoiceAuthRepository,
+    val liteRtLmEngine: com.example.engine.ai.LiteRtLmEngine? = null
 ) {
     private val TAG = "NexorOrchestrator"
 
     val phoneControl = PhoneControlEngine(context)
     val whatsAppController = WhatsAppController(context, notificationRepository)
     private val speakerVerifier = SpeakerVerifier()
-    private val multiProviderAiEngine = com.example.engine.ai.MultiProviderAiEngine()
+    val multiProviderAiEngine = com.example.engine.ai.MultiProviderAiEngine(liteRtLmEngine)
     private val localIntentEngine = LocalIntentFallbackEngine(phoneControl, whatsAppController, noteRepository)
 
     private val _assistantStatus = MutableStateFlow(AssistantStatus())
@@ -133,6 +134,15 @@ class NexorOrchestrator(
                 } else {
                     wakeWordDetector?.stopListening()
                 }
+            }
+        }
+
+        // Auto-initialize existing Gemma 3 model from private app storage in background
+        scope.launch(Dispatchers.IO) {
+            val existing = liteRtLmEngine?.findExistingModelFile()
+            if (existing != null && liteRtLmEngine?.currentState == com.example.engine.ai.LiteRtLmEngine.State.UNINITIALIZED) {
+                Log.d(TAG, "Found existing local model: ${existing.name}, initializing LiteRT-LM in background...")
+                liteRtLmEngine.initialize(existing)
             }
         }
     }
@@ -257,7 +267,8 @@ class NexorOrchestrator(
                     personalMemories = memories,
                     settings = settings
                 )
-                speakAndDisplayResponse(aiResponse, "AI_CONVERSATION")
+                val actionTag = if (settings.aiProvider == "OFFLINE_GEMMA") "OFFLINE_GEMMA_RESPONSE" else "AI_CONVERSATION"
+                speakAndDisplayResponse(aiResponse, actionTag)
             } catch (e: Exception) {
                 Log.w(TAG, "AI processing failed: ${e.message}")
                 val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(text, memories)

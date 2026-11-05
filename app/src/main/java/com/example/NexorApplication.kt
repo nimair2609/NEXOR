@@ -24,6 +24,7 @@ class NexorApplication : Application() {
     val chatRepository by lazy { ChatRepository(database.chatDao()) }
     val notificationRepository by lazy { NotificationRepository(database.notificationDao()) }
     val voiceAuthRepository by lazy { VoiceAuthRepository(database.voiceProfileDao()) }
+    val liteRtLmEngine by lazy { com.example.engine.ai.LiteRtLmEngine(this) }
 
     val orchestrator by lazy {
         NexorOrchestrator(
@@ -34,7 +35,8 @@ class NexorApplication : Application() {
             noteRepository = noteRepository,
             chatRepository = chatRepository,
             notificationRepository = notificationRepository,
-            voiceAuthRepository = voiceAuthRepository
+            voiceAuthRepository = voiceAuthRepository,
+            liteRtLmEngine = liteRtLmEngine
         )
     }
 
