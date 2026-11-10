@@ -67,6 +67,18 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
         private set
 
     @Volatile
+    var lastRawError: String? = null
+        private set
+
+    @Volatile
+    var lastModelInfoSummary: String? = null
+        private set
+
+    @Volatile
+    var lastDiagnosticTrace: String? = null
+        private set
+
+    @Volatile
     var activeModelFile: File? = null
         private set
 
@@ -104,17 +116,29 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
 
     /**
      * Checks if a compatible model file exists in private storage.
+     * Prioritizes the user's preferred path (stored in settings), then scans models directory.
+     * Excludes temporary (.tmp) and backup (.bak) files to prevent loading outdated or corrupt copies.
      */
-    fun findExistingModelFile(): File? {
+    fun findExistingModelFile(preferredPath: String? = null): File? {
+        if (!preferredPath.isNullOrBlank()) {
+            val preferredFile = File(preferredPath)
+            if (preferredFile.exists() && preferredFile.isFile && preferredFile.length() > MIN_MODEL_SIZE_BYTES && preferredFile.name.endsWith(".litertlm", ignoreCase = true)) {
+                return preferredFile
+            }
+        }
         val dir = getModelsDirectory()
+        // Clean directory scan excluding .tmp and .bak
+        val files = dir.listFiles { _, name ->
+            name.endsWith(".litertlm", ignoreCase = true) && !name.endsWith(".tmp", ignoreCase = true) && !name.endsWith(".bak", ignoreCase = true)
+        } ?: emptyArray()
+
         // Check default name first
         val defaultFile = File(dir, DEFAULT_MODEL_NAME)
         if (defaultFile.exists() && defaultFile.length() > MIN_MODEL_SIZE_BYTES) {
             return defaultFile
         }
-        // Check any .litertlm file with adequate size
-        val files = dir.listFiles { _, name -> name.endsWith(".litertlm", ignoreCase = true) }
-        return files?.filter { it.length() > MIN_MODEL_SIZE_BYTES }?.maxByOrNull { it.lastModified() }
+
+        return files.filter { it.length() > MIN_MODEL_SIZE_BYTES }.maxByOrNull { it.lastModified() }
     }
 
     /**
@@ -136,7 +160,7 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
         val fileLength = file.length()
         if (fileLength < MIN_MODEL_SIZE_BYTES) {
             val lengthMb = fileLength / (1024 * 1024)
-            return Result.failure(IllegalStateException("Model file is incomplete or truncated (${lengthMb} MB). Gemma 3 1B INT4 is expected to be ~557 MB. Please re-import the file."))
+            return Result.failure(IllegalStateException("Model file is incomplete or truncated (${lengthMb} MB). Gemma 3 1B INT4 is expected to be ~557 MB (584,417,280 bytes). Please re-import the file."))
         }
 
         // Validate that first 16 bytes are readable and not all zeros (FlatBuffers integrity check)
@@ -177,7 +201,7 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
     /**
      * Asynchronously initializes the LiteRT-LM Engine on Dispatchers.IO.
      * Uses Mutex to prevent duplicate initializations.
-     * Explicitly provides writable cacheDir to prevent "Failed to load model from buffer" on MediaTek Dimensity 6300.
+     * Explicitly provides writable cacheDir to prevent buffer mapping failures on MediaTek Dimensity 6300.
      */
     suspend fun initialize(modelFile: File): Result<Unit> = withContext(Dispatchers.IO) {
         initMutex.withLock {
@@ -205,6 +229,8 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
 
             currentState = State.INITIALIZING
             lastError = null
+            lastRawError = null
+            lastDiagnosticTrace = null
             activeModelFile = modelFile
 
             try {
@@ -212,7 +238,7 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
                 try {
                     val sha = calculateSha256(modelFile)
                     lastVerifiedSha256 = sha
-                    Log.i(TAG, "Model file verified: ${modelFile.name} (${modelFile.length() / (1024 * 1024)} MB), SHA-256: ${sha.take(16)}...")
+                    Log.i(TAG, "Model destination verified: ${modelFile.name} (${modelFile.length()} bytes), SHA-256: ${sha.take(16)}...")
                 } catch (e: Exception) {
                     Log.w(TAG, "Non-fatal: could not compute SHA-256 for ${modelFile.name}: ${e.message}")
                 }
@@ -222,6 +248,21 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
 
                 val canonicalPath = modelFile.canonicalPath
                 val cacheDir = getCacheDirectory().canonicalPath
+
+                Log.d(TAG, "Validating LiteRT-LM ModelInfo container metadata at $canonicalPath")
+                try {
+                    com.google.ai.edge.litertlm.ModelInfo.from(canonicalPath).use { info ->
+                        val minRuntime = info.minRuntimeVersion()
+                        val maxTokens = info.maxContextTokens()
+                        val backends = try { info.supportedBackends(com.google.ai.edge.litertlm.Modality.TEXT) } catch (_: Throwable) { emptyList() }
+                        val summary = "Type: ${info.modelType}, MinRuntime: $minRuntime, MaxContextTokens: $maxTokens, Backends: $backends"
+                        lastModelInfoSummary = summary
+                        Log.i(TAG, "ModelInfo validation passed: $summary")
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "ModelInfo inspection warning: ${e.message}")
+                    lastModelInfoSummary = "Inspection warning: ${e.message}"
+                }
 
                 Log.d(TAG, "Configuring LiteRT-LM runtime: modelPath=$canonicalPath, cacheDir=$cacheDir, backend=Backend.CPU()")
 
@@ -255,27 +296,39 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
                 Log.i(TAG, "LiteRT-LM Gemma 3 1B INT4 model loaded successfully on CPU. Engine is READY.")
                 Result.success(Unit)
             } catch (e: Throwable) {
-                val diagnostic = formatDetailedError(e, modelFile)
+                val diagnostic = formatDetailedError(e, modelFile, modelFile.canonicalPath)
                 Log.e(TAG, "LiteRT-LM initialization failed: $diagnostic", e)
                 currentState = State.ERROR
                 lastError = diagnostic
-                // Do not call close() on an engine that failed to initialize
                 Result.failure(IllegalStateException(diagnostic, e))
             }
         }
     }
 
-    private fun formatDetailedError(e: Throwable, modelFile: File): String {
+    private fun formatDetailedError(e: Throwable, modelFile: File, canonicalPath: String): String {
         val rawMsg = e.localizedMessage ?: e.message ?: e.javaClass.simpleName
+        lastRawError = "$rawMsg (${e.javaClass.name})"
+        lastDiagnosticTrace = Log.getStackTraceString(e)
+
         return when {
-            rawMsg.contains("buffer", ignoreCase = true) ->
-                "Failed to load model from buffer: FlatBuffer validation failed. The model file \"${modelFile.name}\" (${modelFile.length() / (1024 * 1024)} MB) appears truncated, incomplete, or incompatible with LiteRT-LM 0.18.0. Please re-import a complete gemma3-1b-it-int4.litertlm file (~557 MB)."
+            rawMsg.contains("FlatBuffer verification failed", ignoreCase = true) || rawMsg.contains("not a valid Flatbuffer buffer", ignoreCase = true) || rawMsg.contains("Failed to load model from buffer", ignoreCase = true) -> {
+                val sizeBytes = modelFile.length()
+                val sizeMb = String.format(java.util.Locale.US, "%.1f", sizeBytes / (1024.0 * 1024.0))
+                val sha = lastVerifiedSha256 ?: "computing..."
+                "Failed to load model from buffer – FlatBuffer verification failed.\n" +
+                "File: ${modelFile.name} ($sizeBytes bytes / $sizeMb MB)\n" +
+                "Path: $canonicalPath\n" +
+                "SHA-256: $sha\n" +
+                "Details: The binary FlatBuffer structure or LlmMetadata within this file could not be parsed by LiteRT-LM 0.18.0. " +
+                "Ensure the download from litert-community/Gemma3-1B-IT (expected: 584,417,280 bytes) finished completely.\n" +
+                "Native: $rawMsg"
+            }
             rawMsg.contains("memory", ignoreCase = true) || rawMsg.contains("OOM", ignoreCase = true) || e is OutOfMemoryError ->
-                "Insufficient device memory: Android could not allocate native RAM buffers for Gemma 3 1B INT4 model weights. Close other apps or free memory."
+                "Insufficient device memory: Native buffer allocation failed for model weights in RAM.\nNative: $rawMsg"
             rawMsg.contains("backend", ignoreCase = true) ->
-                "Native backend error: Backend.CPU() initialization failed on this device architecture (${android.os.Build.SUPPORTED_ABIS.joinToString()})."
+                "Native backend error: Backend.CPU() failed on ${android.os.Build.SUPPORTED_ABIS.joinToString()}.\nNative: $rawMsg"
             rawMsg.contains("not found", ignoreCase = true) || rawMsg.contains("file", ignoreCase = true) ->
-                "Model file missing or inaccessible at ${modelFile.absolutePath}."
+                "Model file not found or inaccessible at $canonicalPath.\nNative: $rawMsg"
             else ->
                 "Failed to create engine: $rawMsg"
         }

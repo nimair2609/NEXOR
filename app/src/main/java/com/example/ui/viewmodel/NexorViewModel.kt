@@ -47,6 +47,13 @@ data class ModelImportUiState(
     val modelFileName: String? = null,
     val modelFileSizeBytes: Long = 0L,
     val modelFilePath: String? = null,
+    val modelSha256: String? = null,
+    val sourceUri: String? = null,
+    val sourceFileSizeBytes: Long = 0L,
+    val sourceSha256: String? = null,
+    val isHashMatched: Boolean = true,
+    val modelInfoSummary: String? = null,
+    val technicalDetails: String? = null,
     val errorMessage: String? = null,
     val isTesting: Boolean = false,
     val testResponse: String? = null
@@ -478,29 +485,38 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     // ==========================================
 
     fun refreshModelStatus() {
-        val existing = liteRtLmEngine.findExistingModelFile()
+        val preferred = settings.value.offlineModelPath
+        val existing = liteRtLmEngine.findExistingModelFile(preferred)
+        val sha = existing?.let { file ->
+            liteRtLmEngine.lastVerifiedSha256 ?: try { LiteRtLmEngine.calculateSha256(file) } catch (_: Exception) { null }
+        }
         _modelImportState.value = _modelImportState.value.copy(
             modelState = liteRtLmEngine.currentState,
             modelFileName = existing?.name,
             modelFileSizeBytes = existing?.length() ?: 0L,
-            modelFilePath = existing?.absolutePath,
+            modelFilePath = existing?.canonicalPath ?: existing?.absolutePath,
+            modelSha256 = sha,
+            modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+            technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
             errorMessage = liteRtLmEngine.lastError
         )
     }
 
     fun initializeLocalModel(file: File? = null) {
-        val target = file ?: liteRtLmEngine.findExistingModelFile()
+        val preferred = settings.value.offlineModelPath
+        val target = file ?: liteRtLmEngine.findExistingModelFile(preferred)
         if (target == null) {
             _modelImportState.value = _modelImportState.value.copy(
-                errorMessage = "No .litertlm model file found in private storage. Please import a model first."
+                errorMessage = "No .litertlm model file found in private storage (/data/user/0/com.aistudio.nexor.nrgp/files/models/). Please import a model first."
             )
             return
         }
         viewModelScope.launch {
             _modelImportState.value = _modelImportState.value.copy(
                 modelState = LiteRtLmEngine.State.INITIALIZING,
-                statusMessage = "Loading ${target.name} weights into LiteRT-LM runtime...",
-                errorMessage = null
+                statusMessage = "Loading ${target.name} (${target.length() / (1024 * 1024)} MB) into LiteRT-LM runtime...",
+                errorMessage = null,
+                technicalDetails = null
             )
             val result = liteRtLmEngine.initialize(target)
             if (result.isSuccess) {
@@ -508,14 +524,23 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     modelState = LiteRtLmEngine.State.READY,
                     modelFileName = target.name,
                     modelFileSizeBytes = target.length(),
-                    modelFilePath = target.absolutePath,
-                    statusMessage = "Gemma 3 model loaded and ready for 100% on-device inference.",
-                    errorMessage = null
+                    modelFilePath = target.canonicalPath,
+                    modelSha256 = liteRtLmEngine.lastVerifiedSha256,
+                    modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+                    statusMessage = "Gemma 3 model verified & active. 100% on-device private inference ready.",
+                    errorMessage = null,
+                    technicalDetails = null
                 )
             } else {
                 _modelImportState.value = _modelImportState.value.copy(
                     modelState = LiteRtLmEngine.State.ERROR,
                     statusMessage = "Failed to load model",
+                    modelFileName = target.name,
+                    modelFileSizeBytes = target.length(),
+                    modelFilePath = target.canonicalPath,
+                    modelSha256 = liteRtLmEngine.lastVerifiedSha256,
+                    modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+                    technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
                     errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Unknown load error"
                 )
             }
@@ -526,7 +551,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val contentResolver = app.contentResolver
             var displayName = "gemma3-1b-it-int4.litertlm"
-            var fileSize = 0L
+            var sourceFileSize = 0L
 
             try {
                 contentResolver.query(uri, null, null, null, null)?.use { cursor ->
@@ -537,7 +562,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                             displayName = cursor.getString(nameIndex) ?: displayName
                         }
                         if (sizeIndex != -1) {
-                            fileSize = cursor.getLong(sizeIndex)
+                            sourceFileSize = cursor.getLong(sizeIndex)
                         }
                     }
                 }
@@ -556,8 +581,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             // Check storage capacity before starting copy
-            if (fileSize > 0) {
-                val storageCheck = liteRtLmEngine.checkStorageAvailable(fileSize + (50 * 1024 * 1024L))
+            if (sourceFileSize > 0) {
+                val storageCheck = liteRtLmEngine.checkStorageAvailable(sourceFileSize + (50 * 1024 * 1024L))
                 if (storageCheck.isFailure) {
                     val err = storageCheck.exceptionOrNull()?.localizedMessage ?: "Insufficient storage on device"
                     withContext(Dispatchers.Main) {
@@ -571,24 +596,31 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
 
+            val sourceUriStr = uri.toString()
+            val modelsDir = liteRtLmEngine.getModelsDirectory()
+            val targetFile = File(modelsDir, displayName)
+            val tempFile = File(modelsDir, "$displayName.tmp")
+
             withContext(Dispatchers.Main) {
                 _modelImportState.value = _modelImportState.value.copy(
                     isImporting = true,
                     importProgress = 0f,
                     bytesCopied = 0L,
-                    totalBytes = fileSize,
-                    statusMessage = "Importing $displayName into NEXOR private storage...",
-                    errorMessage = null
+                    totalBytes = sourceFileSize,
+                    sourceUri = sourceUriStr,
+                    sourceFileSizeBytes = sourceFileSize,
+                    modelFileName = displayName,
+                    modelFilePath = targetFile.canonicalPath,
+                    statusMessage = "Importing $displayName into private storage...",
+                    errorMessage = null,
+                    technicalDetails = null
                 )
             }
 
-            val modelsDir = liteRtLmEngine.getModelsDirectory()
-            val targetFile = File(modelsDir, displayName)
-            val tempFile = File(modelsDir, "$displayName.tmp")
-            val backupFile = File(modelsDir, "$displayName.bak")
-
             try {
-                var computedSha256 = ""
+                if (tempFile.exists()) tempFile.delete()
+
+                var sourceSha256 = ""
                 contentResolver.openInputStream(uri)?.use { inputStream ->
                     FileOutputStream(tempFile).use { outputStream ->
                         val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -605,14 +637,14 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                             val now = System.currentTimeMillis()
                             if (now - lastReportTime > 150) {
                                 lastReportTime = now
-                                val progress = if (fileSize > 0) totalCopied.toFloat() / fileSize else 0f
+                                val progress = if (sourceFileSize > 0) totalCopied.toFloat() / sourceFileSize else 0f
                                 withContext(Dispatchers.Main) {
                                     _modelImportState.value = _modelImportState.value.copy(
                                         importProgress = progress.coerceIn(0f, 1f),
                                         bytesCopied = totalCopied,
-                                        totalBytes = fileSize,
+                                        totalBytes = sourceFileSize,
                                         statusMessage = "Copying: ${totalCopied / (1024 * 1024)} MB" +
-                                                if (fileSize > 0) " / ${fileSize / (1024 * 1024)} MB (${(progress * 100).toInt()}%)" else ""
+                                                if (sourceFileSize > 0) " / ${sourceFileSize / (1024 * 1024)} MB (${(progress * 100).toInt()}%)" else ""
                                     )
                                 }
                             }
@@ -621,26 +653,32 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                         try {
                             outputStream.fd.sync()
                         } catch (ignored: Exception) {}
-                        computedSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                        sourceSha256 = digest.digest().joinToString("") { "%02x".format(it) }
                     }
-                } ?: throw IllegalStateException("Could not open input stream from selected storage URI.")
+                } ?: throw IllegalStateException("Could not open input stream from source URI: $uri")
 
                 // Verify file size threshold
                 if (tempFile.length() < LiteRtLmEngine.MIN_MODEL_SIZE_BYTES) {
+                    val sizeMb = tempFile.length() / (1024 * 1024)
                     tempFile.delete()
-                    throw IllegalStateException("Imported file is incomplete (${tempFile.length() / (1024 * 1024)} MB). Gemma 3 1B INT4 is expected to be ~557 MB.")
+                    throw IllegalStateException("Imported file is incomplete ($sizeMb MB). Gemma 3 1B INT4 is expected to be ~557 MB (584,417,280 bytes).")
                 }
 
-                // Preserve original model until replacement is verified
+                // Compute destination SHA-256 from the written file on disk independently
+                val destSha256 = LiteRtLmEngine.calculateSha256(tempFile)
+                val isHashMatched = (sourceSha256 == destSha256) && (sourceFileSize == 0L || sourceFileSize == tempFile.length())
+                if (!isHashMatched) {
+                    val err = "Hash verification failed: Source ($sourceFileSize bytes, SHA-256: ${sourceSha256.take(16)}...) does not match destination (${tempFile.length()} bytes, SHA-256: ${destSha256.take(16)}...)."
+                    tempFile.delete()
+                    throw IllegalStateException(err)
+                }
+
+                // Atomic replacement to final targetFile
                 if (targetFile.exists()) {
-                    if (backupFile.exists()) backupFile.delete()
-                    targetFile.renameTo(backupFile)
+                    targetFile.delete()
                 }
-
                 if (!tempFile.renameTo(targetFile)) {
-                    // Restore backup if rename fails
-                    if (backupFile.exists()) backupFile.renameTo(targetFile)
-                    throw IllegalStateException("Failed to move imported model file into private storage destination.")
+                    throw IllegalStateException("Failed to move imported model file into private storage destination: ${targetFile.absolutePath}")
                 }
 
                 // Update settings to remember model name & path and switch to OFFLINE_GEMMA
@@ -656,33 +694,44 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                         modelFileName = targetFile.name,
                         modelFileSizeBytes = targetFile.length(),
                         modelFilePath = targetFile.canonicalPath,
-                        statusMessage = "Model imported (${targetFile.length() / (1024 * 1024)} MB, SHA-256: ${computedSha256.take(12)}…). Initializing Gemma 3 engine..."
+                        modelSha256 = destSha256,
+                        sourceSha256 = sourceSha256,
+                        isHashMatched = true,
+                        statusMessage = "Copy verified (${targetFile.length() / (1024 * 1024)} MB, SHA-256: ${destSha256.take(12)}…). Initializing Gemma 3 engine..."
                     )
                 }
 
-                // Initialize model asynchronously
+                // Initialize model asynchronously - preserve targetFile so it is never discarded
                 val initResult = liteRtLmEngine.initialize(targetFile)
                 if (initResult.isFailure) {
                     val err = initResult.exceptionOrNull()?.localizedMessage ?: "Engine initialization failed"
-                    // If replacement failed and we had a backup, restore the backup
-                    if (backupFile.exists() && backupFile.length() > LiteRtLmEngine.MIN_MODEL_SIZE_BYTES) {
-                        targetFile.delete()
-                        backupFile.renameTo(targetFile)
-                        liteRtLmEngine.initialize(targetFile)
-                    }
                     withContext(Dispatchers.Main) {
                         _modelImportState.value = _modelImportState.value.copy(
                             modelState = LiteRtLmEngine.State.ERROR,
+                            modelFileName = targetFile.name,
+                            modelFileSizeBytes = targetFile.length(),
+                            modelFilePath = targetFile.canonicalPath,
+                            modelSha256 = destSha256,
+                            sourceSha256 = sourceSha256,
+                            isHashMatched = true,
+                            modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+                            technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
                             statusMessage = "Initialization failed",
                             errorMessage = err
                         )
                     }
                 } else {
-                    // Success, clean up backup
-                    if (backupFile.exists()) backupFile.delete()
                     withContext(Dispatchers.Main) {
                         _modelImportState.value = _modelImportState.value.copy(
                             modelState = LiteRtLmEngine.State.READY,
+                            modelFileName = targetFile.name,
+                            modelFileSizeBytes = targetFile.length(),
+                            modelFilePath = targetFile.canonicalPath,
+                            modelSha256 = destSha256,
+                            sourceSha256 = sourceSha256,
+                            isHashMatched = true,
+                            modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+                            technicalDetails = null,
                             statusMessage = "Gemma 3 1B model loaded & verified (100% on-device). Ready for offline AI.",
                             errorMessage = null
                         )
@@ -690,12 +739,13 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
             } catch (e: Exception) {
-                tempFile.delete()
+                if (tempFile.exists()) tempFile.delete()
                 withContext(Dispatchers.Main) {
                     _modelImportState.value = _modelImportState.value.copy(
                         isImporting = false,
                         errorMessage = "Import failed: ${e.localizedMessage ?: "Unknown I/O error"}",
-                        statusMessage = "Import failed"
+                        statusMessage = "Import failed",
+                        technicalDetails = Log.getStackTraceString(e)
                     )
                 }
             }

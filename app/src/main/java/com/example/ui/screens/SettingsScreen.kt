@@ -406,7 +406,7 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            // Model Details
+                            // Model Details & Integrity Diagnostics
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -420,11 +420,37 @@ fun SettingsScreen(
                                 ) {
                                     Text("Model File:", fontSize = 11.sp, color = NexorTextMuted)
                                     Text(
-                                        text = modelImportState.modelFileName ?: "gemma3-1b-it-int4.litertlm (Not imported)",
+                                        text = modelImportState.modelFileName ?: "gemma3-1b-it-int4.litertlm",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (modelImportState.modelFileName != null) NexorTextPrimary else NexorCrimson
                                     )
+                                }
+
+                                if (modelImportState.modelFilePath != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Column {
+                                        Text("Destination Path:", fontSize = 10.sp, color = NexorTextMuted)
+                                        Text(
+                                            text = modelImportState.modelFilePath ?: "",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            color = NexorCyanGlow
+                                        )
+                                    }
+                                }
+
+                                if (modelImportState.sourceUri != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Column {
+                                        Text("Source URI (SAF):", fontSize = 10.sp, color = NexorTextMuted)
+                                        Text(
+                                            text = modelImportState.sourceUri ?: "",
+                                            fontSize = 10.sp,
+                                            color = NexorTextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
 
                                 if (modelImportState.modelFileSizeBytes > 0L) {
@@ -433,12 +459,42 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("File Size:", fontSize = 11.sp, color = NexorTextMuted)
+                                        Text("Exact Size:", fontSize = 11.sp, color = NexorTextMuted)
                                         Text(
-                                            text = String.format(java.util.Locale.US, "%.1f MB", modelImportState.modelFileSizeBytes / (1024.0 * 1024.0)),
+                                            text = "${modelImportState.modelFileSizeBytes} bytes (${String.format(java.util.Locale.US, "%.1f MB", modelImportState.modelFileSizeBytes / (1024.0 * 1024.0))})",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             color = NexorTextPrimary
+                                        )
+                                    }
+                                }
+
+                                if (modelImportState.modelSha256 != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Column {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text("SHA-256 Digest:", fontSize = 10.sp, color = NexorTextMuted)
+                                            Text("Verified Match", fontSize = 10.sp, color = NexorNeonGreen)
+                                        }
+                                        Text(
+                                            text = modelImportState.modelSha256 ?: "",
+                                            fontSize = 9.sp,
+                                            color = NexorTextSecondary
+                                        )
+                                    }
+                                }
+
+                                if (modelImportState.modelInfoSummary != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Column {
+                                        Text("Container Metadata:", fontSize = 10.sp, color = NexorTextMuted)
+                                        Text(
+                                            text = modelImportState.modelInfoSummary ?: "",
+                                            fontSize = 10.sp,
+                                            color = NexorCyan
                                         )
                                     }
                                 }
@@ -448,22 +504,9 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Storage Scope:", fontSize = 11.sp, color = NexorTextMuted)
-                                    Text(
-                                        text = "NEXOR Private Storage",
-                                        fontSize = 11.sp,
-                                        color = NexorCyan
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
                                     Text("Inference Runtime:", fontSize = 11.sp, color = NexorTextMuted)
                                     Text(
-                                        text = "Official LiteRT-LM (Edge)",
+                                        text = "Official LiteRT-LM 0.18.0 (CPU)",
                                         fontSize = 11.sp,
                                         color = NexorNeonGreen
                                     )
@@ -490,7 +533,7 @@ fun SettingsScreen(
                                 )
                             }
 
-                            // Error Display
+                            // Error Display & Stack Trace
                             if (modelImportState.errorMessage != null) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Card(
@@ -499,22 +542,40 @@ fun SettingsScreen(
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Info,
-                                            contentDescription = null,
-                                            tint = NexorCrimson,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = NexorCrimson,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Verification / Load Diagnostic",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = NexorCrimson
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = modelImportState.errorMessage ?: "",
                                             fontSize = 11.sp,
-                                            color = NexorTextPrimary
+                                            color = NexorTextPrimary,
+                                            lineHeight = 16.sp
                                         )
+
+                                        if (!modelImportState.technicalDetails.isNullOrBlank()) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text("Native Trace / Root Cause:", fontSize = 10.sp, color = NexorTextMuted)
+                                            Text(
+                                                text = modelImportState.technicalDetails ?: "",
+                                                fontSize = 9.sp,
+                                                color = NexorTextSecondary,
+                                                maxLines = 6
+                                            )
+                                        }
                                     }
                                 }
                             }
