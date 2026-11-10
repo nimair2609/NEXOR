@@ -96,6 +96,8 @@ fun SettingsScreen(
     val modelImportState by viewModel.modelImportState.collectAsState()
 
     var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
+    var groqApiKeyInput by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
+    var groqModelInput by remember(settings.groqModel) { mutableStateOf(settings.groqModel) }
     var localServerUrlInput by remember(settings.localServerUrl) { mutableStateOf(settings.localServerUrl) }
     var localServerModelInput by remember(settings.localServerModel) { mutableStateOf(settings.localServerModel) }
     var openAiBaseUrlInput by remember(settings.openAiBaseUrl) { mutableStateOf(settings.openAiBaseUrl) }
@@ -179,9 +181,10 @@ fun SettingsScreen(
                 val providers = listOf(
                     Triple("OFFLINE_GEMMA", "Offline Gemma 3 1B (LiteRT-LM On-Device)", "Compatible with gemma3-1b-it-int4.litertlm. 100% local neural model with zero cloud fallback."),
                     Triple("OFFLINE_SMART", "Offline Smart (Rules & Memory)", "Zero cloud or API key. 100% on-device commands & math."),
+                    Triple("GROQ", "Groq Cloud Intelligence (Optional)", "Ultra-fast cloud AI with Llama 3.3 70B. Only runs when explicitly chosen."),
                     Triple("LOCAL_SERVER", "Self-Hosted Local Server", "Connect to Ollama, LM Studio, or vLLM at your local IP."),
-                    Triple("GEMINI", "Google Gemini Flash", "Cloud intelligence using Gemini 3.8/2.5 Flash API."),
-                    Triple("OPENAI_COMPATIBLE", "OpenAI Compatible Endpoint", "Custom cloud endpoint (OpenRouter, Groq, DeepSeek).")
+                    Triple("GEMINI", "Google Gemini Flash", "Cloud intelligence using Gemini 2.5 Flash API."),
+                    Triple("OPENAI_COMPATIBLE", "OpenAI Compatible Endpoint", "Custom cloud endpoint (OpenRouter, DeepSeek, etc.).")
                 )
 
                 providers.forEach { (id, title, desc) ->
@@ -229,6 +232,51 @@ fun SettingsScreen(
 
                 // Specific Fields based on selected Provider
                 when (settings.aiProvider) {
+                    "GROQ" -> {
+                        Text("Groq Cloud Intelligence Configuration", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = groqApiKeyInput,
+                            onValueChange = { groqApiKeyInput = it },
+                            label = { Text("Groq API Key") },
+                            placeholder = { Text("gsk_…") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = NexorCyan,
+                                unfocusedBorderColor = NexorSurfaceCardBorder,
+                                focusedTextColor = NexorTextPrimary,
+                                unfocusedTextColor = NexorTextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("groq_api_key_input")
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = groqModelInput,
+                            onValueChange = { groqModelInput = it },
+                            label = { Text("Groq Model") },
+                            placeholder = { Text("llama-3.3-70b-versatile") },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = NexorCyan,
+                                unfocusedBorderColor = NexorSurfaceCardBorder,
+                                focusedTextColor = NexorTextPrimary,
+                                unfocusedTextColor = NexorTextPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth().testTag("groq_model_input")
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                viewModel.updateGroqConfig(groqApiKeyInput, groqModelInput)
+                                Toast.makeText(context, "Groq configuration saved", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                            modifier = Modifier.fillMaxWidth().testTag("save_groq_config_btn")
+                        ) {
+                            Text("Save Groq Configuration", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
                     "LOCAL_SERVER" -> {
                         Text("Local Inference Endpoint", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
                         Spacer(modifier = Modifier.height(6.dp))
@@ -870,53 +918,213 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // 3. Speech Synthesis (TTS) Card
+        // 3. Voice & Human Personality Card
         Card(
             colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
             border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().testTag("voice_personality_card")
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "VOICE & HUMAN PERSONALITY",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexorCyanGlow,
+                            letterSpacing = 1.sp
+                        )
+                    }
+
+                    Surface(
+                        color = NexorNeonGreen.copy(alpha = 0.15f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "NATURAL PROSODY",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexorNeonGreen,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Speaking Speed Slider
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        text = "SPEECH SYNTHESIS (TTS)",
+                        text = "Speech Rate (Delivery Pace)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = NexorTextPrimary
+                    )
+                    Text(
+                        text = "${String.format(java.util.Locale.US, "%.2f", settings.speechRate)}x ${if (settings.speechRate in 0.90f..0.94f) "(Natural)" else ""}",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NexorCyanGlow,
-                        letterSpacing = 1.sp
+                        color = NexorCyan
+                    )
+                }
+                Slider(
+                    value = settings.speechRate,
+                    onValueChange = { viewModel.updateSpeechRate(it) },
+                    valueRange = 0.75f..1.4f,
+                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan),
+                    modifier = Modifier.testTag("speech_rate_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Pitch Slider
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Voice Pitch (Tone Warmth)",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = NexorTextPrimary
+                    )
+                    Text(
+                        text = "${String.format(java.util.Locale.US, "%.2f", settings.speechPitch)}x ${if (settings.speechPitch in 1.01f..1.03f) "(Warm)" else ""}",
+                        fontSize = 12.sp,
+                        color = NexorCyan
+                    )
+                }
+                Slider(
+                    value = settings.speechPitch,
+                    onValueChange = { viewModel.updateSpeechPitch(it) },
+                    valueRange = 0.8f..1.3f,
+                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan),
+                    modifier = Modifier.testTag("speech_pitch_slider")
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Inter-sentence pause
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Sentence Pause Rhythm",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = NexorTextPrimary
+                    )
+                    Text(
+                        text = "${settings.sentencePauseMs} ms",
+                        fontSize = 12.sp,
+                        color = NexorCyan
+                    )
+                }
+                Slider(
+                    value = settings.sentencePauseMs.toFloat(),
+                    onValueChange = { viewModel.updateSentencePauseMs(it.toLong()) },
+                    valueRange = 100f..700f,
+                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Preferred Response Language selector
+                Text(text = "Preferred Response Language", fontSize = 12.sp, color = NexorTextMuted)
+                Spacer(modifier = Modifier.height(4.dp))
+                val languages = listOf(
+                    "AUTO" to "Auto-Detect (English / Hindi / Hinglish)",
+                    "en-IN" to "Indian English",
+                    "hi-IN" to "Hindi (हिंदी)",
+                    "en-US" to "English (US)"
+                )
+                languages.forEach { (code, label) ->
+                    val isSelected = settings.preferredResponseLanguage == code
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                viewModel.updatePreferredResponseLanguage(code)
+                                if (code != "AUTO") viewModel.updateTtsLanguage(code)
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = isSelected,
+                            onClick = {
+                                viewModel.updatePreferredResponseLanguage(code)
+                                if (code != "AUTO") viewModel.updateTtsLanguage(code)
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = NexorCyan)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            fontSize = 12.sp,
+                            color = if (isSelected) NexorCyan else NexorTextPrimary
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Spoken response toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Speak Responses Aloud", fontSize = 13.sp, color = NexorTextPrimary)
+                        Text(text = "Use natural Android TTS for voice answers", fontSize = 11.sp, color = NexorTextMuted)
+                    }
+                    Switch(
+                        checked = settings.spokenResponseEnabled,
+                        onCheckedChange = { viewModel.updateSpokenResponseEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f))
                     )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text(
-                    text = "Speaking Speed: ${String.format(java.util.Locale.US, "%.2f", settings.speechRate)}x",
-                    fontSize = 13.sp,
-                    color = NexorTextPrimary
-                )
-                Slider(
-                    value = settings.speechRate,
-                    onValueChange = { viewModel.updateSpeechRate(it) },
-                    valueRange = 0.75f..1.5f,
-                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan)
-                )
+                // Voice Preview Buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { viewModel.previewVoice() },
+                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).testTag("preview_voice_btn")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = "Preview Voice", fontWeight = FontWeight.Bold)
+                    }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Speaking Pitch: ${String.format(java.util.Locale.US, "%.2f", settings.speechPitch)}x",
-                    fontSize = 13.sp,
-                    color = NexorTextPrimary
-                )
-                Slider(
-                    value = settings.speechPitch,
-                    onValueChange = { viewModel.updateSpeechPitch(it) },
-                    valueRange = 0.8f..1.4f,
-                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan)
-                )
+                    OutlinedButton(
+                        onClick = { viewModel.stopSpeaking() },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).testTag("stop_voice_btn")
+                    ) {
+                        Text(text = "Stop Audio")
+                    }
+                }
             }
         }
 

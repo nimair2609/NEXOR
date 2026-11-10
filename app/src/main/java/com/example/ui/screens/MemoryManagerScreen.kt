@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,9 +71,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
+import com.example.data.repository.MemoryRepository
+import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorCyan
 import com.example.ui.theme.NexorCyanGlow
+import com.example.ui.theme.NexorElectricBlue
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.theme.NexorObsidian
 import com.example.ui.theme.NexorSurfaceCard
@@ -104,10 +108,19 @@ fun MemoryManagerScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Memories, 1: Notes, 2: Tasks & Planner, 3: Backup & Restore
 
+    var selectedMemoryTier by remember { mutableStateOf("ALL") }
+    val filteredMemories = remember(memories, selectedMemoryTier) {
+        if (selectedMemoryTier == "ALL") {
+            memories
+        } else {
+            memories.filter { it.category.equals(selectedMemoryTier, ignoreCase = true) }
+        }
+    }
+
     var showAddMemoryDialog by remember { mutableStateOf(false) }
     var newMemoryTitle by remember { mutableStateOf("") }
     var newMemoryContent by remember { mutableStateOf("") }
-    var newMemoryCategory by remember { mutableStateOf("PROJECT") }
+    var newMemoryCategory by remember { mutableStateOf("PERMANENT") }
 
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var newNoteTitle by remember { mutableStateOf("") }
@@ -214,14 +227,24 @@ fun MemoryManagerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Assistant Context",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NexorCyanGlow
-                    )
+                    Column {
+                        Text(
+                            text = "Assistant Memory Tiers",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NexorCyanGlow
+                        )
+                        Text(
+                            text = "Permanent identity, working context & reference knowledge",
+                            fontSize = 11.sp,
+                            color = NexorTextMuted
+                        )
+                    }
                     Button(
-                        onClick = { showAddMemoryDialog = true },
+                        onClick = {
+                            newMemoryCategory = if (selectedMemoryTier != "ALL") selectedMemoryTier else "PERMANENT"
+                            showAddMemoryDialog = true
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("add_memory_button")
@@ -234,7 +257,51 @@ fun MemoryManagerScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (memories.isEmpty()) {
+                // Tier Filter Chips
+                val tiers = listOf(
+                    "ALL" to "All (${memories.size})",
+                    MemoryRepository.CATEGORY_PERMANENT to "Permanent (${memories.count { it.category.equals(MemoryRepository.CATEGORY_PERMANENT, true) }})",
+                    MemoryRepository.CATEGORY_WORKING to "Working (${memories.count { it.category.equals(MemoryRepository.CATEGORY_WORKING, true) }})",
+                    MemoryRepository.CATEGORY_KNOWLEDGE to "Knowledge (${memories.count { it.category.equals(MemoryRepository.CATEGORY_KNOWLEDGE, true) }})"
+                )
+
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(tiers) { (tierKey, tierLabel) ->
+                        val isSelected = selectedMemoryTier.equals(tierKey, ignoreCase = true)
+                        val chipColor = when (tierKey) {
+                            MemoryRepository.CATEGORY_PERMANENT -> NexorCyan
+                            MemoryRepository.CATEGORY_WORKING -> NexorAmber
+                            MemoryRepository.CATEGORY_KNOWLEDGE -> NexorNeonGreen
+                            else -> NexorElectricBlue
+                        }
+                        Surface(
+                            color = if (isSelected) chipColor.copy(alpha = 0.25f) else NexorSurfaceCard,
+                            shape = RoundedCornerShape(16.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (isSelected) chipColor else NexorSurfaceCardBorder
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { selectedMemoryTier = tierKey }
+                        ) {
+                            Text(
+                                text = tierLabel,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) chipColor else NexorTextSecondary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (filteredMemories.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -242,10 +309,15 @@ fun MemoryManagerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No personal memories stored.\nAdd memories to teach NEXOR personal facts.",
+                            text = if (memories.isEmpty()) {
+                                "No personal memories stored.\nAdd memories to teach NEXOR personal facts."
+                            } else {
+                                "No memories found in tier '$selectedMemoryTier'.\nSelect 'All' or add a new entry for this tier."
+                            },
                             color = NexorTextMuted,
                             fontSize = 13.sp,
-                            lineHeight = 20.sp
+                            lineHeight = 20.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
                 } else {
@@ -253,7 +325,7 @@ fun MemoryManagerScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(memories) { mem ->
+                        items(filteredMemories) { mem ->
                             MemoryItemCard(
                                 memory = mem,
                                 onDelete = { viewModel.deleteMemory(mem) }
@@ -532,10 +604,46 @@ fun MemoryManagerScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Tier Preset:",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = NexorCyanGlow
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            MemoryRepository.CATEGORY_PERMANENT to NexorCyan,
+                            MemoryRepository.CATEGORY_WORKING to NexorAmber,
+                            MemoryRepository.CATEGORY_KNOWLEDGE to NexorNeonGreen
+                        ).forEach { (tier, color) ->
+                            val isSel = newMemoryCategory.equals(tier, ignoreCase = true)
+                            Surface(
+                                color = if (isSel) color.copy(alpha = 0.25f) else NexorSurfaceDark,
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSel) color else NexorSurfaceCardBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { newMemoryCategory = tier }
+                            ) {
+                                Text(
+                                    text = tier,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isSel) color else NexorTextMuted
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = newMemoryCategory,
                         onValueChange = { newMemoryCategory = it },
-                        label = { Text("Category (e.g. PROJECT, OWNER, HABIT)") },
+                        label = { Text("Category Tag") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -732,16 +840,23 @@ fun MemoryItemCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column(modifier = Modifier.weight(1f)) {
+                val tierBadgeColor = when {
+                    memory.category.equals(MemoryRepository.CATEGORY_PERMANENT, ignoreCase = true) -> NexorCyan
+                    memory.category.equals(MemoryRepository.CATEGORY_WORKING, ignoreCase = true) -> NexorAmber
+                    memory.category.equals(MemoryRepository.CATEGORY_KNOWLEDGE, ignoreCase = true) -> NexorNeonGreen
+                    else -> NexorElectricBlue
+                }
                 Surface(
-                    color = NexorCyan.copy(alpha = 0.15f),
-                    shape = RoundedCornerShape(6.dp)
+                    color = tierBadgeColor.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, tierBadgeColor.copy(alpha = 0.5f))
                 ) {
                     Text(
                         text = memory.category.uppercase(),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyan
+                        color = tierBadgeColor
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))

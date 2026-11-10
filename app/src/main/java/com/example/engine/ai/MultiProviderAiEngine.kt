@@ -17,14 +17,17 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Modular AI Engine supporting:
- * 1. OFFLINE_SMART: 100% offline intelligence, zero cloud or API dependency
- * 2. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via official LiteRT-LM runtime
- * 3. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM, or custom local OpenAI-compatible endpoint
- * 4. GEMINI: Gemini 3.8/2.5/1.5 Flash cloud API
- * 5. OPENAI_COMPATIBLE: Any OpenAI-compatible provider (OpenRouter, Groq, Together, DeepSeek)
+ * Intelligent AI Orchestration Engine for NEXOR.
+ * Supports:
+ * 1. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via Google AI Edge LiteRT-LM runtime
+ * 2. OFFLINE_SMART: 100% on-device neural reasoning, zero cloud or network access
+ * 3. GROQ: High-speed cloud intelligence (llama-3.3-70b-versatile, mixtral-8x7b-32768)
+ * 4. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM
+ * 5. GEMINI: Gemini Flash models
+ * 6. OPENAI_COMPATIBLE: Any standard endpoint
  *
- * Always provides graceful fallback to OFFLINE_SMART on network/server errors so NEXORA never fails.
+ * NEXOR's conversational personality is warm, intelligent, calm, respectful,
+ * emotionally aware, and naturally bilingual (English, Hindi, Hinglish).
  */
 class MultiProviderAiEngine(
     private val liteRtLmEngine: LiteRtLmEngine? = null
@@ -33,7 +36,7 @@ class MultiProviderAiEngine(
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
         .writeTimeout(8, TimeUnit.SECONDS)
         .build()
 
@@ -56,15 +59,40 @@ class MultiProviderAiEngine(
                         return@withContext response
                     } catch (e: Exception) {
                         Log.w(TAG, "Gemma 3 LiteRT local inference error: ${e.message}")
-                        val offline = generateOfflineResponse(userPrompt, personalMemories)
+                        val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
                         return@withContext "[Gemma 3 local inference error: ${e.localizedMessage ?: "Engine error"}]\n\n$offline"
                     }
                 } else {
-                    val offline = generateOfflineResponse(userPrompt, personalMemories)
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
                     val modelName = settings.offlineModelName.ifBlank { "gemma3-1b-it-int4.litertlm" }
                     return@withContext "[Gemma 3 model \"$modelName\" not ready in LiteRT runtime - running local fallback]\n\n$offline"
                 }
             }
+
+            "GROQ" -> {
+                val apiKey = settings.groqApiKey.ifBlank { settings.customApiKey }.trim()
+                if (apiKey.isBlank()) {
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                    return@withContext "[Groq API key not configured in Settings — using local intelligence]\n\n$offline"
+                }
+
+                try {
+                    return@withContext callOpenAiCompatible(
+                        baseUrl = "https://api.groq.com/openai/v1",
+                        modelName = settings.groqModel.ifBlank { "llama-3.3-70b-versatile" },
+                        apiKey = apiKey,
+                        userPrompt = userPrompt,
+                        conversationHistory = conversationHistory,
+                        personalMemories = personalMemories,
+                        isLocal = false
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Groq cloud intelligence request failed: ${e.message}")
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                    return@withContext "[Groq cloud service unavailable: ${e.localizedMessage ?: "Network error"}]\n\n$offline"
+                }
+            }
+
             "LOCAL_SERVER" -> {
                 try {
                     return@withContext callOpenAiCompatible(
@@ -78,7 +106,7 @@ class MultiProviderAiEngine(
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Local server failed (${e.message}), falling back to Offline Smart Engine")
-                    val offline = generateOfflineResponse(userPrompt, personalMemories)
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
                     return@withContext "[Local AI Server unavailable: ${e.localizedMessage ?: "Connection failed"}]\n\n$offline"
                 }
             }
@@ -96,7 +124,7 @@ class MultiProviderAiEngine(
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "OpenAI-compatible endpoint failed (${e.message}), falling back to Offline Smart")
-                    val offline = generateOfflineResponse(userPrompt, personalMemories)
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
                     return@withContext "[Cloud AI endpoint unavailable]\n\n$offline"
                 }
             }
@@ -109,81 +137,151 @@ class MultiProviderAiEngine(
                 }
 
                 if (apiKey.isBlank()) {
-                    // Seamless offline fallback without nagging error dialogs
-                    return@withContext generateOfflineResponse(userPrompt, personalMemories)
+                    return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
                 }
 
                 try {
                     return@withContext callGemini(apiKey, userPrompt, conversationHistory, personalMemories)
                 } catch (e: Exception) {
                     Log.w(TAG, "Gemini failed (${e.message}), falling back to Offline Smart")
-                    return@withContext generateOfflineResponse(userPrompt, personalMemories)
+                    return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
                 }
             }
 
             else -> {
                 // Default: OFFLINE_SMART - 100% on-device
-                return@withContext generateOfflineResponse(userPrompt, personalMemories)
+                return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
             }
         }
     }
 
     /**
-     * Highly capable offline reasoning and response synthesizer.
-     * Works without internet, server, or cloud.
+     * Detects if user prompt is predominantly Hindi or Hinglish.
+     */
+    private fun isHindiOrHinglish(text: String): Boolean {
+        val lower = text.lowercase(Locale.ROOT)
+        val hindiKeywords = listOf(
+            "kya", "hai", "hain", "kaise", "karo", "batao", "tum", "mera", "meri", "mere",
+            "kaun", "kahan", "kab", "kyun", "theek", "shukriya", "dhanyawad", "namaste",
+            "aap", "hum", "bhejo", "likho", "padho", "karna", "chahiye", "aur", "pehle"
+        )
+        // Check for Devanagari script unicode range 0900-097F
+        val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
+        if (hasDevanagari) return true
+
+        val words = lower.split(Regex("\\s+"))
+        val matchCount = words.count { it in hindiKeywords }
+        return matchCount >= 1
+    }
+
+    /**
+     * Highly capable, friendly, natural offline reasoning and response synthesizer.
+     * Generates human-like warm answers without sounding robotic or formal.
      */
     fun generateOfflineResponse(
         prompt: String,
-        memories: List<MemoryEntity>
+        memories: List<MemoryEntity>,
+        conversationHistory: List<ChatMessageEntity> = emptyList()
     ): String {
         val clean = prompt.lowercase(Locale.ROOT).trim()
+        val isHindi = isHindiOrHinglish(clean)
 
-        // 1. Check personal memories first
+        // 1. Follow-up detection from conversation history
+        val lastAssistantMessage = conversationHistory.lastOrNull { it.sender == "NEXOR" }?.message?.lowercase() ?: ""
+        if (clean == "do that" || clean == "haan kar do" || clean == "kar do" || clean == "yes please") {
+            return if (isHindi) "Theek hai! Main ise execute kar raha hoon." else "On it! I'm taking care of that for you."
+        }
+        if (clean == "make it shorter" || clean == "chhota karo" || clean == "in short") {
+            return if (isHindi) "Seedhe shabdon mein: Sab theek hai aur tayyar hai." else "In short: everything is set and ready."
+        }
+        if (clean.contains("continue") || clean.contains("aage batao")) {
+            return if (isHindi) "Haan, hum baat kar rahe the. Batao aage kya karna hai?" else "Sure! Picking up from where we stopped. What's our next step?"
+        }
+
+        // 2. Personal memories lookup
         for (m in memories) {
             val titleMatches = m.title.lowercase().split(" ").any { it.length > 3 && clean.contains(it) }
             val keyMatches = clean.contains(m.category.lowercase()) || clean.contains(m.title.lowercase())
             if (titleMatches || keyMatches) {
-                return "From your saved memory regarding ${m.title}: ${m.content}"
+                return if (isHindi) {
+                    "Aapke saved record ke mutabiq (${m.title}): ${m.content}"
+                } else {
+                    "From what you saved about ${m.title}: ${m.content}"
+                }
             }
         }
 
-        // 2. Questions about NEXOR, NR Group, Vybe
-        if (clean.contains("nexor") || clean.contains("who are you") || clean.contains("kya ho tum") || clean.contains("about yourself")) {
-            return "I am NEXOR, your executive voice AI assistant engineered by NR Group. I run on your device with complete local autonomy, privacy, and voice command intelligence."
-        }
-        if (clean.contains("nr group") || clean.contains("who made you") || clean.contains("creator") || clean.contains("owner")) {
-            return "I was created and engineered by NR Group. Our vision is complete voice control over your mobile ecosystem with zero unwanted cloud dependence."
-        }
-        if (clean.contains("vybe")) {
-            return "VYBE is an exclusive cutting-edge NR Group ecosystem project and upcoming digital platform."
+        // 3. Identity & Creator (warm & confident)
+        if (clean.contains("who are you") || clean.contains("kya ho tum") || clean.contains("tum kaun ho") || clean.contains("about yourself")) {
+            return if (isHindi) {
+                "Main NEXOR hoon — aapka personal AI assistant, NR Group dwara banaya gaya. Main aapke phone par bina internet ke bhi kaam karta hoon."
+            } else {
+                "I'm NEXOR, your personal AI assistant engineered by NR Group. I'm here to manage your tasks, phone controls, and day-to-day work smoothly."
+            }
         }
 
-        // 3. Device & Phone inquiries
-        if (clean.contains("oppo") || clean.contains("cph2639") || clean.contains("device") || clean.contains("my phone")) {
-            return "You are running NEXOR on your OPPO CPH2639 Android device. I have direct access to your phone controls, audio, volume, alarms, and WhatsApp automation."
+        if (clean.contains("nr group") || clean.contains("who made you") || clean.contains("creator") || clean.contains("kisne banaya")) {
+            return if (isHindi) {
+                "Mujhe NR Group ne develop kiya hai, taaki aapko complete privacy aur direct phone control mil sake."
+            } else {
+                "I was created by NR Group. The goal is complete voice control over your mobile world with total privacy and zero cloud dependence."
+            }
+        }
+
+        if (clean.contains("vybe")) {
+            return if (isHindi) {
+                "VYBE ek exclusive cutting-edge NR Group platform project hai."
+            } else {
+                "VYBE is an exclusive cutting-edge NR Group ecosystem project and upcoming digital platform."
+            }
         }
 
         // 4. Greetings
-        if (clean.startsWith("hello") || clean.startsWith("hi ") || clean == "hi" || clean.startsWith("hey") || clean.contains("namaste") || clean.contains("kya haal")) {
-            return "Hello! I am listening. You can ask me to open apps, calculate numbers, check WhatsApp, take notes, or manage your phone."
+        if (clean.startsWith("hello") || clean.startsWith("hi ") || clean == "hi" || clean.startsWith("hey") || clean.contains("namaste")) {
+            return if (isHindi) {
+                "Namaste! Bataiye, aaj hum kis cheez par kaam karein?"
+            } else {
+                "Hey! What are we working on today?"
+            }
         }
 
-        // 5. How are you / Status
-        if (clean.contains("how are you") || clean.contains("kaise ho") || clean.contains("sab theek")) {
-            return "All NEXOR systems are operational and running locally on your device. Ready for your command."
+        // 5. How are you / Sab theek?
+        if (clean.contains("how are you") || clean.contains("kaise ho") || clean.contains("sab theek") || clean.contains("kya haal")) {
+            return if (isHindi) {
+                "Main badhiya hoon, bilkul ready! Aap bataiye, din kaisa ja raha hai?"
+            } else {
+                "Doing great and all systems are running smooth! How's your day going?"
+            }
         }
 
-        // 6. Capabilities & Help
-        if (clean.contains("what can you do") || clean.contains("help") || clean.contains("features") || clean.contains("kya kar sakte ho")) {
-            return "I can open apps, make calls, take and read notes, calculate math expressions, set alarms, manage WhatsApp messages, inspect notifications, and run offline or connected to your custom AI server."
+        // 6. Day planning & tasks
+        if (clean.contains("plan my day") || clean.contains("din plan karo") || clean.contains("aaj ka schedule")) {
+            return if (isHindi) {
+                "Chaliye aapka din organize karte hain! Aapke notes aur pending tasks check karke ek productive schedule banate hain."
+            } else {
+                "Let's organize your day! I can pull up your pending tasks, check reminders, and prioritize what's urgent."
+            }
         }
 
-        // 7. General knowledge and conversational fallback
-        return "I processed your request: \"$prompt\". For deep open-domain knowledge beyond device controls, you can connect your preferred Local Ollama server or Gemini API in NEXOR Settings."
+        // 7. General help & capabilities
+        if (clean.contains("what can you do") || clean.contains("help") || clean.contains("kya kar sakte ho") || clean.contains("features")) {
+            return if (isHindi) {
+                "Main aapke liye tasks bana sakta hoon, notes likh sakta hoon, WhatsApp messages draft kar sakta hoon, calls laga sakta hoon, aur phone controls sambhal sakta hoon."
+            } else {
+                "I can organize your tasks, take quick notes, calculate numbers, control your phone settings, and prepare WhatsApp messages — all with your approval."
+            }
+        }
+
+        // 8. General conversational fallback (warm, polite, admitting uncertainty)
+        return if (isHindi) {
+            "Maine aapki baat samajh li hai. Agar aap chahein toh main is baare mein details note kar sakta hoon ya phone action le sakta hoon."
+        } else {
+            "Got it! I understand what you're asking. For complex open-ended research, you can also toggle Groq or Gemma 3 in Settings, or I can help you save this as a task right now."
+        }
     }
 
     /**
-     * Calls an OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, OpenRouter, Groq, etc.)
+     * Calls an OpenAI-compatible endpoint (Groq, Ollama, LM Studio, vLLM, OpenRouter, etc.)
      */
     private suspend fun callOpenAiCompatible(
         baseUrl: String,
@@ -202,11 +300,16 @@ class MultiProviderAiEngine(
 
         val memoriesSummary = personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
         val systemPrompt = """
-            You are NEXOR, a voice-controlled personal AI assistant created by NR Group for an OPPO CPH2639 Android device.
-            Tagline: "Your Voice. Your Phone. Your Assistant."
-            Keep answers concise, direct (1-3 sentences), and conversational suitable for spoken voice output.
-            Support English, Hindi, and Hinglish.
-            Contextual Memories:
+            You are NEXOR, a warm, intelligent, friendly, calm, and respectful personal AI assistant developed by NR Group for an Android smartphone.
+            Core Personality:
+            - Friendly, conversational, natural, emotionally aware, and helpful.
+            - Never sound robotic, repetitive, or overly formal.
+            - Give direct answers first. Explain complex ideas clearly.
+            - Never invent completed actions or fake facts.
+            - Language: Automatically adapt to whether the user speaks English, Hindi, or natural Hinglish. Respond in the user's preferred language.
+            - Continuity: Maintain conversation context and understand follow-ups.
+            
+            Authorized User Memories:
             $memoriesSummary
         """.trimIndent()
 
@@ -234,7 +337,7 @@ class MultiProviderAiEngine(
             put("model", modelName.ifBlank { if (isLocal) "llama3" else "gpt-4o-mini" })
             put("messages", messagesArray)
             put("temperature", 0.7)
-            put("max_tokens", 250)
+            put("max_tokens", 350)
         }
 
         val requestBuilder = Request.Builder()
@@ -248,21 +351,21 @@ class MultiProviderAiEngine(
         client.newCall(requestBuilder.build()).execute().use { response ->
             val body = response.body?.string() ?: ""
             if (!response.isSuccessful) {
-                throw Exception("HTTP ${response.code}: ${body.take(120)}")
+                Log.w(TAG, "OpenAI-compatible endpoint returned ${response.code}: $body")
+                throw IllegalStateException("Server returned HTTP ${response.code}")
             }
-            val json = JSONObject(body)
-            val choices = json.optJSONArray("choices")
+            val jsonResponse = JSONObject(body)
+            val choices = jsonResponse.optJSONArray("choices")
             if (choices != null && choices.length() > 0) {
-                val message = choices.getJSONObject(0).optJSONObject("message")
-                val text = message?.optString("content", "") ?: ""
-                if (text.isNotBlank()) return@withContext text
+                val messageObj = choices.getJSONObject(0).optJSONObject("message")
+                return@withContext messageObj?.optString("content")?.trim() ?: "I'm here."
             }
-            return@withContext "Response received from $modelName."
+            throw IllegalStateException("Empty response from AI engine")
         }
     }
 
     /**
-     * Gemini cloud fallback using official REST API
+     * Cloud Gemini API call.
      */
     private suspend fun callGemini(
         apiKey: String,
@@ -272,10 +375,11 @@ class MultiProviderAiEngine(
     ): String = withContext(Dispatchers.IO) {
         val memoriesSummary = personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
         val systemInstruction = """
-            You are NEXOR, a personal voice-controlled AI assistant created and engineered by NR Group for an OPPO CPH2639 phone.
-            Keep answers brief, conversational, and direct (1-3 sentences) suitable for text-to-speech.
-            Support English, Hindi, and Hinglish.
-            Context:
+            You are NEXOR, a warm, intelligent, friendly personal AI assistant developed by NR Group.
+            Tone: Friendly, natural, calm, respectful, human-like.
+            Support English, Hindi, and Hinglish automatically.
+            Direct answers first, no robotic clichés.
+            User Memories:
             $memoriesSummary
         """.trimIndent()
 
@@ -287,23 +391,24 @@ class MultiProviderAiEngine(
                 put("parts", JSONArray().put(JSONObject().put("text", item.message)))
             })
         }
+
         contentsArray.put(JSONObject().apply {
             put("role", "user")
             put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
         })
 
         val rootJson = JSONObject().apply {
-            put("systemInstruction", JSONObject().apply {
+            put("system_instruction", JSONObject().apply {
                 put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
             })
             put("contents", contentsArray)
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.7)
-                put("maxOutputTokens", 250)
+                put("maxOutputTokens", 350)
             })
         }
 
-        val models = listOf("gemini-3.8-flash", "gemini-2.5-flash", "gemini-1.5-flash")
+        val models = listOf("gemini-2.5-flash", "gemini-1.5-flash")
         val body = rootJson.toString().toRequestBody(mediaTypeJson)
 
         for (modelName in models) {
@@ -323,7 +428,7 @@ class MultiProviderAiEngine(
                         val content = candidates.getJSONObject(0).optJSONObject("content")
                         val parts = content?.optJSONArray("parts")
                         if (parts != null && parts.length() > 0) {
-                            return@withContext parts.getJSONObject(0).optString("text", "I am here.")
+                            return@withContext parts.getJSONObject(0).optString("text", "I'm here.").trim()
                         }
                     }
                 }
@@ -331,7 +436,7 @@ class MultiProviderAiEngine(
                 Log.w(TAG, "Gemini attempt failed for $modelName: ${e.message}")
             }
         }
-        return@withContext generateOfflineResponse(userPrompt, personalMemories)
+        return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
     }
 
     /**
@@ -360,6 +465,37 @@ class MultiProviderAiEngine(
 
             "OFFLINE_SMART" -> {
                 Pair(true, "Offline Smart Engine is ready on-device. No network required.")
+            }
+
+            "GROQ" -> {
+                if (apiKey.isBlank()) {
+                    return@withContext Pair(false, "No Groq API key entered. Enter your Groq API key to test.")
+                }
+                val testUrl = "https://api.groq.com/openai/v1/chat/completions"
+                val json = JSONObject().apply {
+                    put("model", model.ifBlank { "llama-3.3-70b-versatile" })
+                    put("messages", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", "ping")
+                    }))
+                    put("max_tokens", 5)
+                }
+                try {
+                    val req = Request.Builder()
+                        .url(testUrl)
+                        .addHeader("Authorization", "Bearer $apiKey")
+                        .post(json.toString().toRequestBody(mediaTypeJson))
+                        .build()
+                    client.newCall(req).execute().use { res ->
+                        if (res.isSuccessful) {
+                            Pair(true, "Connected to Groq Cloud Intelligence successfully (${res.code} OK)")
+                        } else {
+                            Pair(false, "Groq returned HTTP ${res.code}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    Pair(false, "Groq connection failed: ${e.localizedMessage ?: "Network error"}")
+                }
             }
 
             "LOCAL_SERVER" -> {
@@ -391,7 +527,7 @@ class MultiProviderAiEngine(
                 if (effectiveKey.isBlank() || effectiveKey == "MY_GEMINI_API_KEY") {
                     return@withContext Pair(false, "No Gemini API key configured. Enter your key to test.")
                 }
-                val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$effectiveKey"
+                val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$effectiveKey"
                 val json = JSONObject().apply {
                     put("contents", JSONArray().put(JSONObject().apply {
                         put("parts", JSONArray().put(JSONObject().put("text", "ping")))

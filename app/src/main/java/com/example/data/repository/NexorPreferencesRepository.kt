@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -13,19 +14,26 @@ private val Context.dataStore by preferencesDataStore(name = "nexor_user_prefere
 
 data class NexorSettings(
     val customApiKey: String = "",
-    val aiProvider: String = "OFFLINE_SMART", // OFFLINE_SMART, LOCAL_SERVER, GEMINI, OPENAI_COMPATIBLE
+    val aiProvider: String = "OFFLINE_SMART", // OFFLINE_SMART, OFFLINE_GEMMA, GROQ, LOCAL_SERVER, GEMINI, OPENAI_COMPATIBLE
     val localServerUrl: String = "http://192.168.1.100:11434/v1",
     val localServerModel: String = "llama3",
     val openAiBaseUrl: String = "https://api.openai.com/v1",
     val openAiModel: String = "gpt-4o-mini",
+    val groqApiKey: String = "",
+    val groqModel: String = "llama-3.3-70b-versatile",
     val wakeWordEnabled: Boolean = true,
-    val wakeWordPhrase: String = "Hey NR",
+    val wakeWordPhrase: String = "Hey NEXOR",
     val wakeWordSensitivity: Float = 0.75f,
     val voiceAuthEnabled: Boolean = false,
     val voiceAuthStrictness: Float = 0.70f,
-    val speechRate: Float = 1.05f,
-    val speechPitch: Float = 1.0f,
+    val speechRate: Float = 0.92f, // Human-like conversational delivery (0.92x)
+    val speechPitch: Float = 1.02f, // Natural pitch (1.02x)
+    val sentencePauseMs: Long = 350L, // Natural 350ms pause between sentences
     val ttsLanguage: String = "en-IN",
+    val preferredResponseLanguage: String = "AUTO", // AUTO, en-IN, hi-IN, en-US
+    val ttsVoiceName: String = "",
+    val autoSpeakResponse: Boolean = true,
+    val spokenResponseEnabled: Boolean = true,
     val emergencyMicMute: Boolean = false,
     val screenOffListening: Boolean = true,
     val readWhatsAppNotifications: Boolean = true,
@@ -46,6 +54,8 @@ class NexorPreferencesRepository(private val context: Context) {
         val LOCAL_SERVER_MODEL = stringPreferencesKey("local_server_model")
         val OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")
         val OPENAI_MODEL = stringPreferencesKey("openai_model")
+        val GROQ_API_KEY = stringPreferencesKey("groq_api_key")
+        val GROQ_MODEL = stringPreferencesKey("groq_model")
         val WAKE_WORD_ENABLED = booleanPreferencesKey("wake_word_enabled")
         val WAKE_WORD_PHRASE = stringPreferencesKey("wake_word_phrase")
         val WAKE_WORD_SENSITIVITY = floatPreferencesKey("wake_word_sensitivity")
@@ -53,7 +63,12 @@ class NexorPreferencesRepository(private val context: Context) {
         val VOICE_AUTH_STRICTNESS = floatPreferencesKey("voice_auth_strictness")
         val SPEECH_RATE = floatPreferencesKey("speech_rate")
         val SPEECH_PITCH = floatPreferencesKey("speech_pitch")
+        val SENTENCE_PAUSE_MS = longPreferencesKey("sentence_pause_ms")
         val TTS_LANGUAGE = stringPreferencesKey("tts_language")
+        val PREFERRED_RESPONSE_LANG = stringPreferencesKey("preferred_response_lang")
+        val TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
+        val AUTO_SPEAK_RESPONSE = booleanPreferencesKey("auto_speak_response")
+        val SPOKEN_RESPONSE_ENABLED = booleanPreferencesKey("spoken_response_enabled")
         val EMERGENCY_MIC_MUTE = booleanPreferencesKey("emergency_mic_mute")
         val SCREEN_OFF_LISTENING = booleanPreferencesKey("screen_off_listening")
         val READ_WHATSAPP_NOTIF = booleanPreferencesKey("read_whatsapp_notif")
@@ -73,14 +88,21 @@ class NexorPreferencesRepository(private val context: Context) {
             localServerModel = prefs[Keys.LOCAL_SERVER_MODEL] ?: "llama3",
             openAiBaseUrl = prefs[Keys.OPENAI_BASE_URL] ?: "https://api.openai.com/v1",
             openAiModel = prefs[Keys.OPENAI_MODEL] ?: "gpt-4o-mini",
+            groqApiKey = prefs[Keys.GROQ_API_KEY] ?: "",
+            groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: true,
-            wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "Hey NR",
+            wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "Hey NEXOR",
             wakeWordSensitivity = prefs[Keys.WAKE_WORD_SENSITIVITY] ?: 0.75f,
             voiceAuthEnabled = prefs[Keys.VOICE_AUTH_ENABLED] ?: false,
             voiceAuthStrictness = prefs[Keys.VOICE_AUTH_STRICTNESS] ?: 0.70f,
-            speechRate = prefs[Keys.SPEECH_RATE] ?: 1.05f,
-            speechPitch = prefs[Keys.SPEECH_PITCH] ?: 1.0f,
+            speechRate = prefs[Keys.SPEECH_RATE] ?: 0.92f,
+            speechPitch = prefs[Keys.SPEECH_PITCH] ?: 1.02f,
+            sentencePauseMs = prefs[Keys.SENTENCE_PAUSE_MS] ?: 350L,
             ttsLanguage = prefs[Keys.TTS_LANGUAGE] ?: "en-IN",
+            preferredResponseLanguage = prefs[Keys.PREFERRED_RESPONSE_LANG] ?: "AUTO",
+            ttsVoiceName = prefs[Keys.TTS_VOICE_NAME] ?: "",
+            autoSpeakResponse = prefs[Keys.AUTO_SPEAK_RESPONSE] ?: true,
+            spokenResponseEnabled = prefs[Keys.SPOKEN_RESPONSE_ENABLED] ?: true,
             emergencyMicMute = prefs[Keys.EMERGENCY_MIC_MUTE] ?: false,
             screenOffListening = prefs[Keys.SCREEN_OFF_LISTENING] ?: true,
             readWhatsAppNotifications = prefs[Keys.READ_WHATSAPP_NOTIF] ?: true,
@@ -108,6 +130,13 @@ class NexorPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.AI_PROVIDER] = provider }
     }
 
+    suspend fun updateGroqConfig(apiKey: String, model: String) {
+        context.dataStore.edit {
+            it[Keys.GROQ_API_KEY] = apiKey
+            it[Keys.GROQ_MODEL] = model
+        }
+    }
+
     suspend fun updateLocalServerConfig(url: String, model: String) {
         context.dataStore.edit {
             it[Keys.LOCAL_SERVER_URL] = url
@@ -126,6 +155,10 @@ class NexorPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.WAKE_WORD_ENABLED] = enabled }
     }
 
+    suspend fun updateWakeWordPhrase(phrase: String) {
+        context.dataStore.edit { it[Keys.WAKE_WORD_PHRASE] = phrase }
+    }
+
     suspend fun updateEmergencyMicMute(muted: Boolean) {
         context.dataStore.edit { it[Keys.EMERGENCY_MIC_MUTE] = muted }
     }
@@ -142,8 +175,28 @@ class NexorPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SPEECH_PITCH] = pitch }
     }
 
+    suspend fun updateSentencePauseMs(pauseMs: Long) {
+        context.dataStore.edit { it[Keys.SENTENCE_PAUSE_MS] = pauseMs }
+    }
+
     suspend fun updateTtsLanguage(lang: String) {
         context.dataStore.edit { it[Keys.TTS_LANGUAGE] = lang }
+    }
+
+    suspend fun updatePreferredResponseLanguage(lang: String) {
+        context.dataStore.edit { it[Keys.PREFERRED_RESPONSE_LANG] = lang }
+    }
+
+    suspend fun updateTtsVoiceName(voiceName: String) {
+        context.dataStore.edit { it[Keys.TTS_VOICE_NAME] = voiceName }
+    }
+
+    suspend fun updateAutoSpeakResponse(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_SPEAK_RESPONSE] = enabled }
+    }
+
+    suspend fun updateSpokenResponseEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SPOKEN_RESPONSE_ENABLED] = enabled }
     }
 
     suspend fun updateScreenOffListening(enabled: Boolean) {

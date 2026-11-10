@@ -89,9 +89,13 @@ class PhoneControlEngine(private val context: Context) {
         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
 
         val batteryPct = if (level >= 0 && scale > 0) (level * 100 / scale) else 0
-        val chargingStatus = if (isCharging) "and currently charging" else "on battery power"
 
-        return "Your battery is at $batteryPct% $chargingStatus."
+        return when {
+            isCharging -> "Your battery is at $batteryPct% and currently charging. You're in good shape!"
+            batteryPct > 40 -> "Your battery is at $batteryPct%. You're good for now."
+            batteryPct > 20 -> "Your battery is at $batteryPct%. Still enough juice for now."
+            else -> "Your battery is down to $batteryPct%. You might want to plug it in soon."
+        }
     }
 
     fun getNetworkInfo(): String {

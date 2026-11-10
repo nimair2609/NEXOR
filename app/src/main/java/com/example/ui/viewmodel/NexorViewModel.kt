@@ -44,10 +44,14 @@ data class ModelImportUiState(
     val totalBytes: Long = 0L,
     val statusMessage: String = "",
     val modelState: LiteRtLmEngine.State = LiteRtLmEngine.State.UNINITIALIZED,
+    val modelVerificationStatus: LiteRtLmEngine.ModelVerificationStatus = LiteRtLmEngine.ModelVerificationStatus.NOT_FOUND,
     val modelFileName: String? = null,
     val modelFileSizeBytes: Long = 0L,
     val modelFilePath: String? = null,
     val modelSha256: String? = null,
+    val officialSha256: String = LiteRtLmEngine.OFFICIAL_SHA256,
+    val expectedByteCount: Long = LiteRtLmEngine.EXPECTED_BYTE_COUNT,
+    val isOfficialHashMatched: Boolean = false,
     val sourceUri: String? = null,
     val sourceFileSizeBytes: Long = 0L,
     val sourceSha256: String? = null,
@@ -55,6 +59,9 @@ data class ModelImportUiState(
     val modelInfoSummary: String? = null,
     val technicalDetails: String? = null,
     val errorMessage: String? = null,
+    val rawNativeError: String? = null,
+    val runtimeVersion: String = LiteRtLmEngine.RUNTIME_VERSION,
+    val supportedBackend: String = "CPU (MediaTek Dimensity 6300 compatible)",
     val isTesting: Boolean = false,
     val testResponse: String? = null
 )
@@ -485,21 +492,85 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     // ==========================================
 
     fun refreshModelStatus() {
-        val preferred = settings.value.offlineModelPath
-        val existing = liteRtLmEngine.findExistingModelFile(preferred)
-        val sha = existing?.let { file ->
-            liteRtLmEngine.lastVerifiedSha256 ?: try { LiteRtLmEngine.calculateSha256(file) } catch (_: Exception) { null }
+        viewModelScope.launch(Dispatchers.IO) {
+            val preferred = settings.value.offlineModelPath
+            val existing = liteRtLmEngine.findExistingModelFile(preferred)
+            if (existing != null) {
+                val sha = liteRtLmEngine.lastVerifiedSha256 ?: try { LiteRtLmEngine.calculateSha256(existing) } catch (_: Exception) { null }
+                val isOfficialMatched = sha?.equals(LiteRtLmEngine.OFFICIAL_SHA256, ignoreCase = true) == true
+                withContext(Dispatchers.Main) {
+                    _modelImportState.value = _modelImportState.value.copy(
+                        modelState = liteRtLmEngine.currentState,
+                        modelVerificationStatus = liteRtLmEngine.modelVerificationStatus,
+                        modelFileName = existing.name,
+                        modelFileSizeBytes = existing.length(),
+                        modelFilePath = existing.canonicalPath,
+                        modelSha256 = sha,
+                        isOfficialHashMatched = isOfficialMatched,
+                        modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+                        technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
+                        errorMessage = liteRtLmEngine.lastError,
+                        rawNativeError = liteRtLmEngine.lastRawError
+                    )
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    _modelImportState.value = _modelImportState.value.copy(
+                        modelState = LiteRtLmEngine.State.UNINITIALIZED,
+                        modelVerificationStatus = LiteRtLmEngine.ModelVerificationStatus.NOT_FOUND,
+                        modelFileName = null,
+                        modelFileSizeBytes = 0L,
+                        modelFilePath = null,
+                        modelSha256 = null,
+                        isOfficialHashMatched = false
+                    )
+                }
+            }
         }
-        _modelImportState.value = _modelImportState.value.copy(
-            modelState = liteRtLmEngine.currentState,
-            modelFileName = existing?.name,
-            modelFileSizeBytes = existing?.length() ?: 0L,
-            modelFilePath = existing?.canonicalPath ?: existing?.absolutePath,
-            modelSha256 = sha,
-            modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
-            technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
-            errorMessage = liteRtLmEngine.lastError
-        )
+    }
+
+    fun revalidateModel(file: File? = null) {
+        val preferred = settings.value.offlineModelPath
+        val target = file ?: liteRtLmEngine.findExistingModelFile(preferred)
+        if (target == null) {
+            _modelImportState.value = _modelImportState.value.copy(
+                modelVerificationStatus = LiteRtLmEngine.ModelVerificationStatus.NOT_FOUND,
+                errorMessage = "No model file found in private storage to revalidate."
+            )
+            return
+        }
+
+        viewModelScope.launch {
+            _modelImportState.value = _modelImportState.value.copy(
+                statusMessage = "Revalidating ${target.name} (SHA-256 & ModelInfo)...",
+                errorMessage = null,
+                technicalDetails = null
+            )
+            val status = liteRtLmEngine.revalidateModel(target)
+            val sha = liteRtLmEngine.lastVerifiedSha256
+            val isOfficial = sha?.equals(LiteRtLmEngine.OFFICIAL_SHA256, ignoreCase = true) == true
+
+            _modelImportState.value = _modelImportState.value.copy(
+                modelVerificationStatus = status,
+                modelFileName = target.name,
+                modelFileSizeBytes = target.length(),
+                modelFilePath = target.canonicalPath,
+                modelSha256 = sha,
+                isOfficialHashMatched = isOfficial,
+                modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
+                technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
+                rawNativeError = liteRtLmEngine.lastRawError,
+                errorMessage = liteRtLmEngine.lastError,
+                statusMessage = when (status) {
+                    LiteRtLmEngine.ModelVerificationStatus.VERIFIED -> "Model verified! SHA-256 and FlatBuffer ModelInfo match official release."
+                    LiteRtLmEngine.ModelVerificationStatus.HASH_MISMATCH -> "Checksum mismatch: File differs from official release (584,417,280 bytes)."
+                    LiteRtLmEngine.ModelVerificationStatus.INVALID_CONTAINER -> "Invalid FlatBuffer container or LlmMetadata schema mismatch."
+                    LiteRtLmEngine.ModelVerificationStatus.RUNTIME_INCOMPATIBLE -> "Runtime version incompatibility."
+                    LiteRtLmEngine.ModelVerificationStatus.READY -> "Model is verified and engine is READY for inference."
+                    else -> "Revalidation completed."
+                }
+            )
+        }
     }
 
     fun initializeLocalModel(file: File? = null) {
@@ -519,28 +590,36 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 technicalDetails = null
             )
             val result = liteRtLmEngine.initialize(target)
+            val isOfficial = liteRtLmEngine.lastVerifiedSha256?.equals(LiteRtLmEngine.OFFICIAL_SHA256, ignoreCase = true) == true
+
             if (result.isSuccess) {
                 _modelImportState.value = _modelImportState.value.copy(
                     modelState = LiteRtLmEngine.State.READY,
+                    modelVerificationStatus = LiteRtLmEngine.ModelVerificationStatus.READY,
                     modelFileName = target.name,
                     modelFileSizeBytes = target.length(),
                     modelFilePath = target.canonicalPath,
                     modelSha256 = liteRtLmEngine.lastVerifiedSha256,
+                    isOfficialHashMatched = isOfficial,
                     modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
                     statusMessage = "Gemma 3 model verified & active. 100% on-device private inference ready.",
                     errorMessage = null,
-                    technicalDetails = null
+                    technicalDetails = null,
+                    rawNativeError = null
                 )
             } else {
                 _modelImportState.value = _modelImportState.value.copy(
                     modelState = LiteRtLmEngine.State.ERROR,
+                    modelVerificationStatus = liteRtLmEngine.modelVerificationStatus,
                     statusMessage = "Failed to load model",
                     modelFileName = target.name,
                     modelFileSizeBytes = target.length(),
                     modelFilePath = target.canonicalPath,
                     modelSha256 = liteRtLmEngine.lastVerifiedSha256,
+                    isOfficialHashMatched = isOfficial,
                     modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
                     technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
+                    rawNativeError = liteRtLmEngine.lastRawError,
                     errorMessage = result.exceptionOrNull()?.localizedMessage ?: "Unknown load error"
                 )
             }
@@ -611,7 +690,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     sourceFileSizeBytes = sourceFileSize,
                     modelFileName = displayName,
                     modelFilePath = targetFile.canonicalPath,
-                    statusMessage = "Importing $displayName into private storage...",
+                    statusMessage = "Streaming $displayName into secure staging area...",
                     errorMessage = null,
                     technicalDetails = null
                 )
@@ -643,7 +722,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                                         importProgress = progress.coerceIn(0f, 1f),
                                         bytesCopied = totalCopied,
                                         totalBytes = sourceFileSize,
-                                        statusMessage = "Copying: ${totalCopied / (1024 * 1024)} MB" +
+                                        statusMessage = "Streaming: ${totalCopied / (1024 * 1024)} MB" +
                                                 if (sourceFileSize > 0) " / ${sourceFileSize / (1024 * 1024)} MB (${(progress * 100).toInt()}%)" else ""
                                     )
                                 }
@@ -673,6 +752,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     throw IllegalStateException(err)
                 }
 
+                val isOfficialMatched = destSha256.equals(LiteRtLmEngine.OFFICIAL_SHA256, ignoreCase = true)
+
                 // Atomic replacement to final targetFile
                 if (targetFile.exists()) {
                     targetFile.delete()
@@ -697,25 +778,29 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                         modelSha256 = destSha256,
                         sourceSha256 = sourceSha256,
                         isHashMatched = true,
-                        statusMessage = "Copy verified (${targetFile.length() / (1024 * 1024)} MB, SHA-256: ${destSha256.take(12)}…). Initializing Gemma 3 engine..."
+                        isOfficialHashMatched = isOfficialMatched,
+                        statusMessage = "Copy verified (${targetFile.length() / (1024 * 1024)} MB). Initializing Gemma 3 engine..."
                     )
                 }
 
-                // Initialize model asynchronously - preserve targetFile so it is never discarded
+                // Initialize model asynchronously - preserve targetFile
                 val initResult = liteRtLmEngine.initialize(targetFile)
                 if (initResult.isFailure) {
                     val err = initResult.exceptionOrNull()?.localizedMessage ?: "Engine initialization failed"
                     withContext(Dispatchers.Main) {
                         _modelImportState.value = _modelImportState.value.copy(
                             modelState = LiteRtLmEngine.State.ERROR,
+                            modelVerificationStatus = liteRtLmEngine.modelVerificationStatus,
                             modelFileName = targetFile.name,
                             modelFileSizeBytes = targetFile.length(),
                             modelFilePath = targetFile.canonicalPath,
                             modelSha256 = destSha256,
                             sourceSha256 = sourceSha256,
                             isHashMatched = true,
+                            isOfficialHashMatched = isOfficialMatched,
                             modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
                             technicalDetails = liteRtLmEngine.lastDiagnosticTrace,
+                            rawNativeError = liteRtLmEngine.lastRawError,
                             statusMessage = "Initialization failed",
                             errorMessage = err
                         )
@@ -724,14 +809,17 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.Main) {
                         _modelImportState.value = _modelImportState.value.copy(
                             modelState = LiteRtLmEngine.State.READY,
+                            modelVerificationStatus = LiteRtLmEngine.ModelVerificationStatus.READY,
                             modelFileName = targetFile.name,
                             modelFileSizeBytes = targetFile.length(),
                             modelFilePath = targetFile.canonicalPath,
                             modelSha256 = destSha256,
                             sourceSha256 = sourceSha256,
                             isHashMatched = true,
+                            isOfficialHashMatched = isOfficialMatched,
                             modelInfoSummary = liteRtLmEngine.lastModelInfoSummary,
                             technicalDetails = null,
+                            rawNativeError = null,
                             statusMessage = "Gemma 3 1B model loaded & verified (100% on-device). Ready for offline AI.",
                             errorMessage = null
                         )
@@ -800,6 +888,67 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    // Approval Autonomy & Draft Editing
+    fun modifyPendingActionDraft(newRecipient: String, newMessage: String) {
+        val current = assistantStatus.value.pendingAction ?: return
+        val updated = when (current) {
+            is PendingConfirmationAction.SendWhatsAppMessage ->
+                PendingConfirmationAction.SendWhatsAppMessage(newRecipient.trim(), newMessage.trim())
+            is PendingConfirmationAction.SendSms ->
+                PendingConfirmationAction.SendSms(newRecipient.trim(), newMessage.trim())
+            is PendingConfirmationAction.CallContact ->
+                PendingConfirmationAction.CallContact(newRecipient.trim(), current.phoneNumber)
+            else -> current
+        }
+        // Invalidate previous approval by explicitly resetting pending action in orchestrator
+        orchestrator.setPendingAction(updated)
+    }
+
+    // Voice & Settings Controls
+    fun updateSentencePauseMs(pauseMs: Long) {
+        viewModelScope.launch { prefsRepo.updateSentencePauseMs(pauseMs) }
+    }
+
+    fun updatePreferredResponseLanguage(lang: String) {
+        viewModelScope.launch { prefsRepo.updatePreferredResponseLanguage(lang) }
+    }
+
+    fun updateTtsVoiceName(voiceName: String) {
+        viewModelScope.launch { prefsRepo.updateTtsVoiceName(voiceName) }
+    }
+
+    fun updateAutoSpeakResponse(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateAutoSpeakResponse(enabled) }
+    }
+
+    fun updateSpokenResponseEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateSpokenResponseEnabled(enabled) }
+    }
+
+    fun updateGroqConfig(apiKey: String, model: String) {
+        viewModelScope.launch { prefsRepo.updateGroqConfig(apiKey, model) }
+    }
+
+    fun updateCustomApiKey(key: String) {
+        viewModelScope.launch { prefsRepo.updateCustomApiKey(key) }
+    }
+
+    fun previewVoice(sampleText: String = "Hello! I am NEXOR, your personal AI assistant. How can I help you today?") {
+        val s = settings.value
+        orchestrator.ttsManager?.speak(
+            text = sampleText,
+            speechRate = s.speechRate,
+            speechPitch = s.speechPitch,
+            languageCode = s.ttsLanguage,
+            voiceName = s.ttsVoiceName.ifBlank { null },
+            sentencePauseMs = s.sentencePauseMs
+        )
+    }
+
+    fun stopSpeaking() {
+        orchestrator.ttsManager?.stop()
     }
 
     fun updateConversationMemoryEnabled(enabled: Boolean) {

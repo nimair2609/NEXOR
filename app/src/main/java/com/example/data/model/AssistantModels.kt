@@ -22,24 +22,65 @@ data class AssistantStatus(
 )
 
 sealed class PendingConfirmationAction {
+    abstract val actionTitle: String
+    abstract val targetRecipient: String
+    abstract val actionContent: String
+    abstract val consequences: String
+    abstract val parameters: Map<String, String>
+
     data class SendWhatsAppMessage(
         val recipientOrGroup: String,
         val message: String
-    ) : PendingConfirmationAction()
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = "Send WhatsApp Message"
+        override val targetRecipient: String = recipientOrGroup
+        override val actionContent: String = message
+        override val consequences: String = "Will send a live WhatsApp message directly from your phone to $recipientOrGroup."
+        override val parameters: Map<String, String> = mapOf("recipient" to recipientOrGroup, "message" to message)
+    }
 
     data class SendSms(
         val recipientOrNumber: String,
         val message: String
-    ) : PendingConfirmationAction()
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = "Send SMS"
+        override val targetRecipient: String = recipientOrNumber
+        override val actionContent: String = message
+        override val consequences: String = "Will transmit an SMS text via carrier network to $recipientOrNumber. Carrier charges may apply."
+        override val parameters: Map<String, String> = mapOf("recipient" to recipientOrNumber, "message" to message)
+    }
 
     data class CallContact(
         val contactName: String,
         val phoneNumber: String?
-    ) : PendingConfirmationAction()
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = "Make Phone Call"
+        override val targetRecipient: String = contactName + (if (!phoneNumber.isNullOrBlank()) " ($phoneNumber)" else "")
+        override val actionContent: String = "Initiate voice call to $contactName"
+        override val consequences: String = "Will place an active cellular phone call to $contactName."
+        override val parameters: Map<String, String> = mapOf("contact" to contactName, "phone" to (phoneNumber ?: "default"))
+    }
 
     data class ClearMemory(
         val category: String? = null
-    ) : PendingConfirmationAction()
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = "Erase Personal Memory"
+        override val targetRecipient: String = "Local Secure Storage"
+        override val actionContent: String = "Delete ${category ?: "all"} personal memory records"
+        override val consequences: String = "Irreversible! Saved memory records will be permanently wiped from on-device database."
+        override val parameters: Map<String, String> = mapOf("category" to (category ?: "ALL"))
+    }
+
+    data class DeleteNote(
+        val noteTitle: String,
+        val noteId: Long
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = "Delete Note/Task"
+        override val targetRecipient: String = "Local Notes"
+        override val actionContent: String = "Delete note: \"$noteTitle\""
+        override val consequences: String = "Permanently deletes this item from your task and notes planner."
+        override val parameters: Map<String, String> = mapOf("title" to noteTitle, "id" to noteId.toString())
+    }
 }
 
 enum class VoiceAuthStatus {

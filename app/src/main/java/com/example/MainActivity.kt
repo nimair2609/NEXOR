@@ -96,6 +96,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        startVoiceBackgroundService()
+    }
+
     private fun startVoiceBackgroundService() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             val serviceIntent = Intent(this, NexorVoiceService::class.java).apply {

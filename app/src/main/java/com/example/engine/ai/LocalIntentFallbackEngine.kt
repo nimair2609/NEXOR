@@ -119,9 +119,15 @@ class LocalIntentFallbackEngine(
                     val title = if (content.length > 25) content.take(25) + "…" else content
                     val tag = if (rawPrompt.lowercase().contains("remind")) "REMINDER" else "VOICE_NOTE"
                     noteRepository.saveNote(title = title, content = content, tag = tag)
+                    val isHindi = prompt.contains("likho") || prompt.contains("karo") || prompt.contains("batao")
+                    val speech = if (isHindi) {
+                        "Note save kar diya: \"$content\". Yeh aapke Notes tab mein mil jayega."
+                    } else {
+                        "Got it! I've saved that as a note: \"$content\"."
+                    }
                     return CommandResult(
                         handled = true,
-                        speechResponse = "Note saved: \"$content\". You can view it anytime in the Notes tab.",
+                        speechResponse = speech,
                         actionType = "NOTE_SAVED",
                         actionId = "ACTION_SAVE_NOTE",
                         parameters = mapOf("content" to content, "tag" to tag)
@@ -133,11 +139,14 @@ class LocalIntentFallbackEngine(
         // 5. Notes Retrieval ("read my notes", "show my notes", "what are my notes", "mere notes padho")
         if (prompt.contains("notes") && (prompt.contains("read") || prompt.contains("show") || prompt.contains("what") || prompt.contains("padho") || prompt.contains("batao") || prompt.contains("get"))) {
             val notes = noteRepository.getNotesSnapshot()
+            val isHindi = prompt.contains("padho") || prompt.contains("batao") || prompt.contains("mere")
             val speech = if (notes.isEmpty()) {
-                "You have no saved notes right now. Say \"take a note\" to create one."
+                if (isHindi) "Aapke paas abhi koi notes nahi hain. \"Take a note\" keh kar naya note bana sakte hain."
+                else "You don't have any saved notes yet. Just say \"take a note\" whenever you want to jot something down."
             } else {
                 val topNotes = notes.take(3).joinToString("; ") { it.content }
-                "You have ${notes.size} saved note${if (notes.size > 1) "s" else ""}. Latest: $topNotes"
+                if (isHindi) "Aapke ${notes.size} notes hain. Latest: $topNotes"
+                else "Here are your latest notes: $topNotes"
             }
             return CommandResult(
                 handled = true,
@@ -167,10 +176,15 @@ class LocalIntentFallbackEngine(
                         deadline = parts.getOrNull(1)?.trim() ?: ""
                     }
                     noteRepository.saveTask(title = title, deadline = deadline, priority = priority)
-                    val deadlineMsg = if (deadline.isNotBlank()) " with deadline $deadline" else ""
+                    val isHindi = prompt.contains("banao") || prompt.contains("likho") || prompt.contains("mera")
+                    val speech = if (isHindi) {
+                        "Done! Maine \"$title\" task aapki list mein add kar diya hai."
+                    } else {
+                        "Done! I've added that task to your list."
+                    }
                     return CommandResult(
                         handled = true,
-                        speechResponse = "Task created: \"$title\"$deadlineMsg (Priority: $priority). View it in Tasks & Planner.",
+                        speechResponse = speech,
                         actionType = "TASK_CREATED",
                         actionId = "ACTION_CREATE_TASK",
                         parameters = mapOf("title" to title, "deadline" to deadline, "priority" to priority)
@@ -181,11 +195,19 @@ class LocalIntentFallbackEngine(
 
         if (prompt.contains("task") && (prompt.contains("show") || prompt.contains("pending") || prompt.contains("what") || prompt.contains("list") || prompt.contains("mere") || prompt.contains("batao"))) {
             val pending = noteRepository.getPendingTasksSnapshot()
+            val isHindi = prompt.contains("mere") || prompt.contains("kya") || prompt.contains("batao") || prompt.contains("hain")
             val speech = if (pending.isEmpty()) {
-                "You have no pending tasks. Say \"create task\" to add one to your planner."
+                if (isHindi) "Tumhare koi pending tasks nahi hain. Sab complete hai!"
+                else "You don't have any pending tasks right now. Ready when you need me!"
             } else {
-                val summary = pending.take(3).joinToString("; ") { "${it.title} (${it.content})" }
-                "You have ${pending.size} pending task${if (pending.size > 1) "s" else ""}: $summary"
+                val highPriority = pending.firstOrNull { it.tag.contains("HIGH") }
+                if (isHindi) {
+                    val highMsg = if (highPriority != null) " Ek high priority ka hai: \"${highPriority.title}\". Chaho toh pehle woh dekhte hain." else ""
+                    "Tumhare ${pending.size} tasks pending hain.$highMsg"
+                } else {
+                    val highMsg = if (highPriority != null) " One is high priority: \"${highPriority.title}\". Want to tackle that first?" else ""
+                    "You have ${pending.size} pending task${if (pending.size > 1) "s" else ""}.$highMsg"
+                }
             }
             return CommandResult(
                 handled = true,

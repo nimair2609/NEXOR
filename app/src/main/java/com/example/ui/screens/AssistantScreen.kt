@@ -33,9 +33,12 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -48,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -334,7 +338,7 @@ fun AssistantScreen(
             isSpeakingOrListening = status.visualState == AssistantVisualState.LISTENING || status.visualState == AssistantVisualState.SPEAKING
         )
 
-        // 5. Pending Action Confirmation Card (e.g. WhatsApp Send / SMS / Call)
+        // 5. Autonomy Gate: Pending Action Confirmation Card
         AnimatedVisibility(
             visible = status.pendingAction != null,
             enter = fadeIn() + slideInVertically(),
@@ -342,39 +346,183 @@ fun AssistantScreen(
         ) {
             val pending = status.pendingAction
             if (pending != null) {
+                var isEditingDraft by remember(pending) { mutableStateOf(false) }
+                var draftRecipient by remember(pending) { mutableStateOf(pending.targetRecipient) }
+                var draftContent by remember(pending) { mutableStateOf(pending.actionContent) }
+                var draftModified by remember(pending) { mutableStateOf(false) }
+
+                val canEditDraft = pending is PendingConfirmationAction.SendWhatsAppMessage ||
+                        pending is PendingConfirmationAction.SendSms ||
+                        pending is PendingConfirmationAction.CallContact
+
                 Card(
                     colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
                     border = androidx.compose.foundation.BorderStroke(1.5.dp, NexorCyan),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
+                        // Header
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = NexorCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "AUTONOMY GATE • APPROVAL REQUIRED",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = NexorCyan,
+                                    letterSpacing = 1.sp
+                                )
+                            }
+                            if (canEditDraft) {
+                                TextButton(
+                                    onClick = { isEditingDraft = !isEditingDraft },
+                                    modifier = Modifier.height(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit Draft",
+                                        tint = NexorCyanGlow,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (isEditingDraft) "Done Editing" else "Edit Draft",
+                                        fontSize = 11.sp,
+                                        color = NexorCyanGlow
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Action Title
                         Text(
-                            text = when (pending) {
-                                is PendingConfirmationAction.SendWhatsAppMessage -> "CONFIRM WHATSAPP MESSAGE"
-                                is PendingConfirmationAction.SendSms -> "CONFIRM SMS DISPATCH"
-                                is PendingConfirmationAction.CallContact -> "CONFIRM PHONE CALL"
-                                is PendingConfirmationAction.ClearMemory -> "CONFIRM MEMORY ERASE"
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NexorCyan,
-                            letterSpacing = 1.sp
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = when (pending) {
-                                is PendingConfirmationAction.SendWhatsAppMessage -> "Send to ${pending.recipientOrGroup}: \"${pending.message}\""
-                                is PendingConfirmationAction.SendSms -> "Send SMS to ${pending.recipientOrNumber}: \"${pending.message}\""
-                                is PendingConfirmationAction.CallContact -> "Place call to ${pending.contactName} (${pending.phoneNumber ?: "Contact"})?"
-                                is PendingConfirmationAction.ClearMemory -> "Erase all personal memory records from local storage?"
-                            },
+                            text = pending.actionTitle.uppercase(),
                             fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
                             color = NexorTextPrimary
                         )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        // Target & Payload Area
+                        if (isEditingDraft && canEditDraft) {
+                            OutlinedTextField(
+                                value = draftRecipient,
+                                onValueChange = {
+                                    draftRecipient = it
+                                    draftModified = true
+                                    viewModel.modifyPendingActionDraft(it, draftContent)
+                                },
+                                label = { Text("Target / Recipient", fontSize = 11.sp, color = NexorTextMuted) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NexorCyan,
+                                    unfocusedBorderColor = NexorSurfaceCardBorder,
+                                    focusedTextColor = NexorTextPrimary,
+                                    unfocusedTextColor = NexorTextPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                            )
+                            OutlinedTextField(
+                                value = draftContent,
+                                onValueChange = {
+                                    draftContent = it
+                                    draftModified = true
+                                    viewModel.modifyPendingActionDraft(draftRecipient, it)
+                                },
+                                label = { Text("Message / Content", fontSize = 11.sp, color = NexorTextMuted) },
+                                minLines = 2,
+                                maxLines = 4,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NexorCyan,
+                                    unfocusedBorderColor = NexorSurfaceCardBorder,
+                                    focusedTextColor = NexorTextPrimary,
+                                    unfocusedTextColor = NexorTextPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp)
+                            )
+                        } else {
+                            Surface(
+                                color = NexorSurfaceDark,
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Row {
+                                        Text("Target: ", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyanGlow)
+                                        Text(pending.targetRecipient, fontSize = 12.sp, color = NexorTextPrimary)
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row {
+                                        Text("Payload: ", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyanGlow)
+                                        Text(pending.actionContent, fontSize = 12.sp, color = NexorTextPrimary)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Consequence Alert Box
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = NexorAmber.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, NexorAmber.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = NexorAmber,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = pending.consequences,
+                                    fontSize = 11.sp,
+                                    color = NexorAmber,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                        }
+
+                        // Invalidation warning if draft was modified
+                        if (draftModified) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "⚠️ Draft parameters were altered. Prior approval has been invalidated. Please review before proceeding.",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = NexorCyan
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
+
+                        // Action Buttons: Reject & Cancel vs Approve & Execute
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
@@ -384,9 +532,9 @@ fun AssistantScreen(
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
                                 modifier = Modifier.testTag("cancel_pending_button")
                             ) {
-                                Icon(Icons.Default.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = "Reject", modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Cancel")
+                                Text("Reject & Cancel")
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
@@ -394,9 +542,9 @@ fun AssistantScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
                                 modifier = Modifier.testTag("confirm_pending_button")
                             ) {
-                                Icon(Icons.Default.Check, contentDescription = "Confirm", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Check, contentDescription = "Approve", modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Confirm & Execute", fontWeight = FontWeight.Bold)
+                                Text("Approve & Execute", fontWeight = FontWeight.Bold)
                             }
                         }
                     }

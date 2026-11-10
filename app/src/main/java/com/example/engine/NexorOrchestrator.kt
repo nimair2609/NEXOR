@@ -56,11 +56,17 @@ class NexorOrchestrator(
     val audioWaveRms: StateFlow<Float> = _audioWaveRms.asStateFlow()
 
     private var speechRecognizer: SpeechRecognitionManager? = null
-    private var ttsManager: TextToSpeechManager? = null
+    var ttsManager: TextToSpeechManager? = null
+        private set
     private var wakeWordDetector: WakeWordDetector? = null
     private var isInitialized = false
 
     private var pendingAction: PendingConfirmationAction? = null
+
+    fun setPendingAction(action: PendingConfirmationAction?) {
+        pendingAction = action
+        _assistantStatus.value = _assistantStatus.value.copy(pendingAction = action)
+    }
 
     fun initialize() {
         if (isInitialized) return
@@ -323,6 +329,10 @@ class NexorOrchestrator(
                     scope.launch { memoryRepository.clearAll() }
                     speakAndDisplayResponse("All personal memory records have been erased from this device.", "MEMORY_CLEARED")
                 }
+                is PendingConfirmationAction.DeleteNote -> {
+                    scope.launch { noteRepository.deleteNoteById(action.noteId) }
+                    speakAndDisplayResponse("Note \"${action.noteTitle}\" has been deleted.", "NOTE_DELETED")
+                }
             }
         } else if (isCancelled) {
             speakAndDisplayResponse("Action cancelled.", "CANCELLED")
@@ -338,6 +348,16 @@ class NexorOrchestrator(
                 chatRepository.addMessage(sender = "NEXOR", message = responseText, isVoice = true, intentAction = actionType)
             }
 
+            if (!settings.spokenResponseEnabled) {
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    visualState = AssistantVisualState.IDLE,
+                    currentSpokenText = responseText,
+                    statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+                )
+                resumeWakeWordListening()
+                return@launch
+            }
+
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.SPEAKING,
                 currentSpokenText = responseText,
@@ -349,6 +369,8 @@ class NexorOrchestrator(
                 speechRate = settings.speechRate,
                 speechPitch = settings.speechPitch,
                 languageCode = settings.ttsLanguage,
+                voiceName = settings.ttsVoiceName.ifBlank { null },
+                sentencePauseMs = settings.sentencePauseMs,
                 onStart = {
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.SPEAKING

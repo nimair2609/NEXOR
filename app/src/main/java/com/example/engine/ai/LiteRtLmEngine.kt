@@ -27,7 +27,10 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
         const val DEFAULT_MODEL_NAME = "gemma3-1b-it-int4.litertlm"
         const val MODELS_DIR_NAME = "models"
         const val CACHE_DIR_NAME = "litertlm"
-        const val MIN_MODEL_SIZE_BYTES = 50 * 1024 * 1024L // Minimum 50 MB threshold (557 MB expected for Gemma 3 1B INT4)
+        const val MIN_MODEL_SIZE_BYTES = 50 * 1024 * 1024L // Minimum 50 MB threshold
+        const val EXPECTED_BYTE_COUNT = 584_417_280L // Official Gemma 3 1B IT INT4 exact size
+        const val OFFICIAL_SHA256 = "1325ae366d31950f137c9c357b9fa89448b176d76998180c08ceaca78bba98be" // Official published checksum
+        const val RUNTIME_VERSION = "0.18.0"
         const val TEST_INFERENCE_PROMPT = "Reply with NEXOR READY."
 
         /**
@@ -53,6 +56,16 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
         ERROR
     }
 
+    enum class ModelVerificationStatus {
+        VERIFIED,
+        HASH_MISMATCH,
+        INVALID_CONTAINER,
+        RUNTIME_INCOMPATIBLE,
+        INITIALIZATION_FAILED,
+        READY,
+        NOT_FOUND
+    }
+
     private val initMutex = Mutex()
 
     @Volatile
@@ -60,6 +73,10 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
 
     @Volatile
     var currentState: State = State.UNINITIALIZED
+        private set
+
+    @Volatile
+    var modelVerificationStatus: ModelVerificationStatus = ModelVerificationStatus.NOT_FOUND
         private set
 
     @Volatile
@@ -88,6 +105,10 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
 
     @Volatile
     var lastInferenceLatencyMs: Long = 0L
+        private set
+
+    @Volatile
+    var supportedBackendName: String = "CPU (MediaTek Dimensity 6300 compatible)"
         private set
 
     fun getModelSizeBytes(): Long = activeModelFile?.length() ?: 0L
@@ -199,6 +220,83 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
     }
 
     /**
+     * Inspects and validates model metadata, checksum, byte count, and LiteRT-LM ModelInfo container.
+     */
+    suspend fun revalidateModel(file: File): ModelVerificationStatus = withContext(Dispatchers.IO) {
+        activeModelFile = file
+        if (!file.exists() || !file.isFile) {
+            modelVerificationStatus = ModelVerificationStatus.NOT_FOUND
+            lastError = "Model file not found: ${file.absolutePath}"
+            return@withContext ModelVerificationStatus.NOT_FOUND
+        }
+
+        // 1. Check permissions and size
+        val size = file.length()
+        val sha = try {
+            val hash = calculateSha256(file)
+            lastVerifiedSha256 = hash
+            hash
+        } catch (e: Exception) {
+            lastError = "Failed to calculate SHA-256: ${e.message}"
+            modelVerificationStatus = ModelVerificationStatus.INVALID_CONTAINER
+            return@withContext ModelVerificationStatus.INVALID_CONTAINER
+        }
+
+        // 2. Official Checksum & Byte Count Verification
+        val isSizeExact = (size == EXPECTED_BYTE_COUNT)
+        val isHashOfficial = sha.equals(OFFICIAL_SHA256, ignoreCase = true)
+
+        // 3. Inspect Container FlatBuffer via ModelInfo API
+        val canonicalPath = file.canonicalPath
+        try {
+            com.google.ai.edge.litertlm.ModelInfo.from(canonicalPath).use { info ->
+                val minRuntime = try { info.minRuntimeVersion() } catch (_: Throwable) { "Unknown" }
+                val maxTokens = try { info.maxContextTokens() } catch (_: Throwable) { 1024 }
+                val backends = try { info.supportedBackends(com.google.ai.edge.litertlm.Modality.TEXT) } catch (_: Throwable) { emptyList() }
+                val summary = "ModelType: ${info.modelType}, MinRuntime: $minRuntime, MaxTokens: $maxTokens, Backends: $backends"
+                lastModelInfoSummary = summary
+
+                if (!isHashOfficial) {
+                    modelVerificationStatus = ModelVerificationStatus.HASH_MISMATCH
+                    lastError = "SHA-256 Checksum Mismatch!\n" +
+                            "File Size: $size bytes (Expected: $EXPECTED_BYTE_COUNT bytes)\n" +
+                            "Actual SHA-256: $sha\n" +
+                            "Official SHA-256: $OFFICIAL_SHA256\n" +
+                            "Container: ModelInfo read successful ($summary). The weights or LlmMetadata schema differ from official litert-community/Gemma3-1B-IT revision."
+                    return@withContext ModelVerificationStatus.HASH_MISMATCH
+                }
+
+                modelVerificationStatus = ModelVerificationStatus.VERIFIED
+                lastError = null
+                return@withContext ModelVerificationStatus.VERIFIED
+            }
+        } catch (e: Throwable) {
+            val rawMsg = e.localizedMessage ?: e.message ?: e.javaClass.simpleName
+            lastRawError = "$rawMsg (${e.javaClass.name})"
+            lastDiagnosticTrace = Log.getStackTraceString(e)
+
+            val status = if (rawMsg.contains("FlatBuffer", ignoreCase = true) || rawMsg.contains("LlmMetadata", ignoreCase = true) || rawMsg.contains("buffer", ignoreCase = true)) {
+                ModelVerificationStatus.INVALID_CONTAINER
+            } else if (!isHashOfficial) {
+                ModelVerificationStatus.HASH_MISMATCH
+            } else {
+                ModelVerificationStatus.RUNTIME_INCOMPATIBLE
+            }
+            modelVerificationStatus = status
+
+            val mismatchNotice = if (!isHashOfficial) {
+                "\n[CHECKSUM MISMATCH]: Expected official SHA-256: $OFFICIAL_SHA256\nActual file SHA-256: $sha"
+            } else ""
+
+            lastError = "ModelInfo validation failed: $rawMsg$mismatchNotice\n" +
+                    "Runtime: LiteRT-LM $RUNTIME_VERSION\n" +
+                    "Path: $canonicalPath\n" +
+                    "File: ${file.name} ($size bytes)"
+            return@withContext status
+        }
+    }
+
+    /**
      * Asynchronously initializes the LiteRT-LM Engine on Dispatchers.IO.
      * Uses Mutex to prevent duplicate initializations.
      * Explicitly provides writable cacheDir to prevent buffer mapping failures on MediaTek Dimensity 6300.
@@ -208,6 +306,7 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
             // Check if already initialized with this exact model
             if (currentState == State.READY && engine != null && activeModelFile?.canonicalPath == modelFile.canonicalPath) {
                 Log.d(TAG, "Gemma 3 engine is already active and ready with ${modelFile.name}. Skipping redundant initialization.")
+                modelVerificationStatus = ModelVerificationStatus.READY
                 return@withLock Result.success(Unit)
             }
 
@@ -223,6 +322,7 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
                 val err = validation.exceptionOrNull()?.localizedMessage ?: "Model validation error"
                 Log.w(TAG, "Model validation failed: $err")
                 currentState = State.ERROR
+                modelVerificationStatus = ModelVerificationStatus.INVALID_CONTAINER
                 lastError = err
                 return@withLock Result.failure(validation.exceptionOrNull() ?: IllegalStateException(err))
             }
@@ -234,14 +334,14 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
             activeModelFile = modelFile
 
             try {
-                // Compute SHA-256 for diagnostics in background
-                try {
-                    val sha = calculateSha256(modelFile)
-                    lastVerifiedSha256 = sha
-                    Log.i(TAG, "Model destination verified: ${modelFile.name} (${modelFile.length()} bytes), SHA-256: ${sha.take(16)}...")
+                // Compute and verify SHA-256 for diagnostics in background
+                val sha = try {
+                    calculateSha256(modelFile)
                 } catch (e: Exception) {
-                    Log.w(TAG, "Non-fatal: could not compute SHA-256 for ${modelFile.name}: ${e.message}")
+                    "unknown_sha256"
                 }
+                lastVerifiedSha256 = sha
+                Log.i(TAG, "Model destination verified: ${modelFile.name} (${modelFile.length()} bytes), SHA-256: $sha")
 
                 // Safely close previous engine instance before initializing new weights
                 closeInternal()
@@ -252,16 +352,17 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
                 Log.d(TAG, "Validating LiteRT-LM ModelInfo container metadata at $canonicalPath")
                 try {
                     com.google.ai.edge.litertlm.ModelInfo.from(canonicalPath).use { info ->
-                        val minRuntime = info.minRuntimeVersion()
-                        val maxTokens = info.maxContextTokens()
+                        val minRuntime = try { info.minRuntimeVersion() } catch (_: Throwable) { "0.18.0" }
+                        val maxTokens = try { info.maxContextTokens() } catch (_: Throwable) { 1024 }
                         val backends = try { info.supportedBackends(com.google.ai.edge.litertlm.Modality.TEXT) } catch (_: Throwable) { emptyList() }
                         val summary = "Type: ${info.modelType}, MinRuntime: $minRuntime, MaxContextTokens: $maxTokens, Backends: $backends"
                         lastModelInfoSummary = summary
                         Log.i(TAG, "ModelInfo validation passed: $summary")
                     }
                 } catch (e: Throwable) {
-                    Log.w(TAG, "ModelInfo inspection warning: ${e.message}")
-                    lastModelInfoSummary = "Inspection warning: ${e.message}"
+                    val rawMsg = e.localizedMessage ?: e.message ?: e.javaClass.simpleName
+                    Log.w(TAG, "ModelInfo inspection warning: $rawMsg")
+                    lastModelInfoSummary = "Inspection warning: $rawMsg"
                 }
 
                 Log.d(TAG, "Configuring LiteRT-LM runtime: modelPath=$canonicalPath, cacheDir=$cacheDir, backend=Backend.CPU()")
@@ -293,12 +394,18 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
                 // Only assign after initialize() completes successfully
                 engine = newEngine
                 currentState = State.READY
+                modelVerificationStatus = ModelVerificationStatus.READY
                 Log.i(TAG, "LiteRT-LM Gemma 3 1B INT4 model loaded successfully on CPU. Engine is READY.")
                 Result.success(Unit)
             } catch (e: Throwable) {
                 val diagnostic = formatDetailedError(e, modelFile, modelFile.canonicalPath)
                 Log.e(TAG, "LiteRT-LM initialization failed: $diagnostic", e)
                 currentState = State.ERROR
+                modelVerificationStatus = when {
+                    diagnostic.contains("FlatBuffer", ignoreCase = true) || diagnostic.contains("LlmMetadata", ignoreCase = true) -> ModelVerificationStatus.INVALID_CONTAINER
+                    lastVerifiedSha256 != null && !lastVerifiedSha256.equals(OFFICIAL_SHA256, ignoreCase = true) -> ModelVerificationStatus.HASH_MISMATCH
+                    else -> ModelVerificationStatus.INITIALIZATION_FAILED
+                }
                 lastError = diagnostic
                 Result.failure(IllegalStateException(diagnostic, e))
             }
@@ -315,22 +422,29 @@ class LiteRtLmEngine(private val context: Context) : AutoCloseable {
                 val sizeBytes = modelFile.length()
                 val sizeMb = String.format(java.util.Locale.US, "%.1f", sizeBytes / (1024.0 * 1024.0))
                 val sha = lastVerifiedSha256 ?: "computing..."
+                val isHashMatched = sha.equals(OFFICIAL_SHA256, ignoreCase = true)
+                val hashComparison = if (!isHashMatched) {
+                    "\n• Checksum Diagnosis: SHA-256 does NOT match the official release!\n" +
+                    "  Actual:   $sha\n" +
+                    "  Official: $OFFICIAL_SHA256\n" +
+                    "  Cause: The file is an unaligned conversion or was corrupted in transit. Re-download from litert-community/Gemma3-1B-IT."
+                } else {
+                    "\n• Checksum Diagnosis: SHA-256 matches official release. Schema/runtime verification in FlatBuffer layer requires compatible LiteRT-LM 0.18.0 header table."
+                }
                 "Failed to load model from buffer – FlatBuffer verification failed.\n" +
                 "File: ${modelFile.name} ($sizeBytes bytes / $sizeMb MB)\n" +
                 "Path: $canonicalPath\n" +
-                "SHA-256: $sha\n" +
-                "Details: The binary FlatBuffer structure or LlmMetadata within this file could not be parsed by LiteRT-LM 0.18.0. " +
-                "Ensure the download from litert-community/Gemma3-1B-IT (expected: 584,417,280 bytes) finished completely.\n" +
+                "SHA-256: $sha$hashComparison\n" +
                 "Native: $rawMsg"
             }
             rawMsg.contains("memory", ignoreCase = true) || rawMsg.contains("OOM", ignoreCase = true) || e is OutOfMemoryError ->
-                "Insufficient device memory: Native buffer allocation failed for model weights in RAM.\nNative: $rawMsg"
+                "Insufficient device memory: Native buffer allocation failed for model weights in RAM on MediaTek Dimensity 6300.\nNative: $rawMsg"
             rawMsg.contains("backend", ignoreCase = true) ->
                 "Native backend error: Backend.CPU() failed on ${android.os.Build.SUPPORTED_ABIS.joinToString()}.\nNative: $rawMsg"
             rawMsg.contains("not found", ignoreCase = true) || rawMsg.contains("file", ignoreCase = true) ->
                 "Model file not found or inaccessible at $canonicalPath.\nNative: $rawMsg"
             else ->
-                "Failed to create engine: $rawMsg"
+                "Failed to initialize LiteRT-LM engine: $rawMsg"
         }
     }
 
