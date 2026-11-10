@@ -5,6 +5,7 @@ enum class AssistantVisualState {
     LISTENING,
     PROCESSING,
     SPEAKING,
+    WAITING,
     ERROR
 }
 
@@ -18,7 +19,16 @@ data class AssistantStatus(
     val isSpeakerVerified: Boolean = true,
     val lastSpeakerConfidence: Float = 1.0f,
     val pendingAction: PendingConfirmationAction? = null,
-    val lastInferenceLatencyMs: Long = 0L
+    val lastInferenceLatencyMs: Long = 0L,
+    val currentSessionId: Long = 0L,
+    val isTtsSpeaking: Boolean = false,
+    val audioFocusAcquired: Boolean = false,
+    val hardwareEchoCancellationSupported: Boolean = false,
+    val hardwareNoiseSuppressionSupported: Boolean = false,
+    val lastRecognitionError: String? = null,
+    val lastActionId: String = "NONE",
+    val lastActionStatus: String = "IDLE",
+    val lastVerificationResult: String = "NONE"
 )
 
 sealed class PendingConfirmationAction {

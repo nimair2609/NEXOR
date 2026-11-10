@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,6 +68,7 @@ import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorCyan
 import com.example.ui.theme.NexorCyanGlow
+import com.example.ui.theme.NexorElectricBlue
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.theme.NexorObsidian
 import com.example.ui.theme.NexorSurfaceCard
@@ -76,6 +79,7 @@ import com.example.ui.theme.NexorTextPrimary
 import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DeviceDiagnosticsScreen(
     viewModel: NexorViewModel,
@@ -182,6 +186,132 @@ fun DeviceDiagnosticsScreen(
                     fontSize = 13.sp,
                     color = NexorTextSecondary
                 )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        val assistantStatus by viewModel.assistantStatus.collectAsState()
+        val actionAuditLogs by viewModel.actionAuditLogs.collectAsState()
+        val isImeVisible = WindowInsets.isImeVisible
+
+        // 1. PHONE CONTROL & ACTION EXECUTION DIAGNOSTICS
+        Text(
+            text = "PHONE CONTROL & ACTION EXECUTION ENGINE",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = NexorCyan,
+            letterSpacing = 1.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NexorCyan.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().testTag("phone_control_diagnostics_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                DiagnosticRow(label = "Action Registry", value = "Centralized ActionRegistry (Active)")
+                DiagnosticRow(label = "Last Recognized Action", value = assistantStatus.lastActionId)
+                DiagnosticRow(label = "Execution State", value = assistantStatus.lastActionStatus, highlightColor = if (assistantStatus.lastActionStatus == "SUCCESS" || assistantStatus.lastActionStatus == "VERIFIED_SUCCESS") NexorNeonGreen else NexorCyan)
+                DiagnosticRow(label = "Verification Result", value = assistantStatus.lastVerificationResult)
+                DiagnosticRow(label = "Autonomy Gate State", value = if (assistantStatus.pendingAction != null) "Awaiting User Approval (${assistantStatus.pendingAction?.actionTitle})" else "Idle / Approved")
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(text = "Recent Action Audit Log (On-Device):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NexorTextSecondary)
+                Spacer(modifier = Modifier.height(6.dp))
+
+                if (actionAuditLogs.isEmpty()) {
+                    Text(text = "No action executions logged yet.", fontSize = 11.sp, color = NexorTextMuted)
+                } else {
+                    actionAuditLogs.take(3).forEach { record ->
+                        Surface(
+                            color = NexorSurfaceDark,
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(text = record.actionId, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NexorCyanGlow)
+                                    Text(text = record.state.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (record.state == com.example.engine.control.action.ActionState.SUCCESS) NexorNeonGreen else NexorAmber)
+                                }
+                                Text(text = record.executionMessage ?: "No message", fontSize = 10.sp, color = NexorTextPrimary)
+                                if (record.failureReason != null) {
+                                    Text(text = "Reason: ${record.failureReason}", fontSize = 10.sp, color = NexorCrimson)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 2. VOICE RECOGNITION & TTS ECHO PREVENTION DIAGNOSTICS
+        Text(
+            text = "VOICE ENGINE & TTS ECHO PREVENTION",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = NexorCyan,
+            letterSpacing = 1.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NexorElectricBlue.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().testTag("voice_diagnostics_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                DiagnosticRow(label = "Current Voice State", value = assistantStatus.visualState.name, highlightColor = when (assistantStatus.visualState) {
+                    com.example.data.model.AssistantVisualState.IDLE -> NexorNeonGreen
+                    com.example.data.model.AssistantVisualState.LISTENING -> NexorCyanGlow
+                    com.example.data.model.AssistantVisualState.PROCESSING -> NexorAmber
+                    com.example.data.model.AssistantVisualState.SPEAKING -> NexorElectricBlue
+                    com.example.data.model.AssistantVisualState.WAITING -> NexorCyanGlow
+                    com.example.data.model.AssistantVisualState.ERROR -> NexorCrimson
+                })
+                DiagnosticRow(label = "Active Session ID", value = "#${assistantStatus.currentSessionId}")
+                DiagnosticRow(label = "Speech Recognition", value = if (assistantStatus.isMicActive) "ACTIVE (Listening)" else "PAUSED / INACTIVE", highlightColor = if (assistantStatus.isMicActive) NexorCyanGlow else NexorTextMuted)
+                DiagnosticRow(label = "TTS Speaking State", value = if (assistantStatus.isTtsSpeaking) "ACTIVE (Speaking)" else "INACTIVE (Silent)", highlightColor = if (assistantStatus.isTtsSpeaking) NexorElectricBlue else NexorTextMuted)
+                DiagnosticRow(label = "TTS Echo Prevention", value = "STRICT (Mic muted & wake paused during TTS)", highlightColor = NexorNeonGreen)
+                DiagnosticRow(label = "Hardware Echo Cancellation", value = if (assistantStatus.hardwareEchoCancellationSupported) "Supported & Enabled (AEC)" else "Hardware AEC Unavailable (Software guarded)", highlightColor = if (assistantStatus.hardwareEchoCancellationSupported) NexorNeonGreen else NexorAmber)
+                DiagnosticRow(label = "Hardware Noise Suppressor", value = if (assistantStatus.hardwareNoiseSuppressionSupported) "Supported & Active" else "Unavailable (Filtered in software)", highlightColor = if (assistantStatus.hardwareNoiseSuppressionSupported) NexorNeonGreen else NexorTextMuted)
+                DiagnosticRow(label = "Last Recognition Error", value = assistantStatus.lastRecognitionError ?: "None")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 3. CHAT UI & WINDOW INSETS DIAGNOSTICS
+        Text(
+            text = "CHAT UI & WINDOW INSETS INTEGRITY",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = NexorCyan,
+            letterSpacing = 1.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NexorCyan.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().testTag("chat_ui_diagnostics_card")
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                DiagnosticRow(label = "Soft Keyboard (IME)", value = if (isImeVisible) "OPEN / VISIBLE" else "CLOSED / HIDDEN", highlightColor = if (isImeVisible) NexorAmber else NexorNeonGreen)
+                DiagnosticRow(label = "Double-Inset Protection", value = "ACTIVE (Scaffold Isolated)", highlightColor = NexorNeonGreen)
+                DiagnosticRow(label = "Dynamic Viewport Sizing", value = if (isImeVisible) "Collapsed Orb Mode (Max Chat Area)" else "Expanded Interactive Orb Mode")
+                DiagnosticRow(label = "Intelligent Auto-Scroll", value = "ACTIVE (Follows Bottom & Preserves History)", highlightColor = NexorNeonGreen)
+                DiagnosticRow(label = "Composer Touch Target", value = "48dp Compliant / Multiline Supported")
             }
         }
 

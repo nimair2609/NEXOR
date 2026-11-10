@@ -121,6 +121,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     val settings: StateFlow<NexorSettings> = prefsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NexorSettings())
 
+    val actionAuditLogs: StateFlow<List<com.example.engine.control.action.ActionAuditRecord>> = orchestrator.actionRegistry.auditLogs
+
     private val _enrollmentState = MutableStateFlow(EnrollmentState())
     val enrollmentState: StateFlow<EnrollmentState> = _enrollmentState.asStateFlow()
 
@@ -162,23 +164,18 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitTextCommand(text: String) {
         if (text.isBlank()) return
-        // Invoke orchestrator manually
         viewModelScope.launch {
-            // Stop speech recognition if listening
             orchestrator.stopManualListening()
-            // Submit recognized speech through orchestrator flow
-            val method = orchestrator.javaClass.getDeclaredMethod("handleRecognizedSpeech", String::class.java)
-            method.isAccessible = true
-            method.invoke(orchestrator, text)
+            orchestrator.processCommand(text, isVoice = false)
         }
     }
 
     fun confirmPendingAction() {
-        submitTextCommand("yes")
+        orchestrator.confirmPendingAction()
     }
 
     fun cancelPendingAction() {
-        submitTextCommand("cancel")
+        orchestrator.cancelPendingAction()
     }
 
     // Voice Enrollment Workflow
@@ -892,18 +889,13 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     // Approval Autonomy & Draft Editing
     fun modifyPendingActionDraft(newRecipient: String, newMessage: String) {
-        val current = assistantStatus.value.pendingAction ?: return
-        val updated = when (current) {
-            is PendingConfirmationAction.SendWhatsAppMessage ->
-                PendingConfirmationAction.SendWhatsAppMessage(newRecipient.trim(), newMessage.trim())
-            is PendingConfirmationAction.SendSms ->
-                PendingConfirmationAction.SendSms(newRecipient.trim(), newMessage.trim())
-            is PendingConfirmationAction.CallContact ->
-                PendingConfirmationAction.CallContact(newRecipient.trim(), current.phoneNumber)
-            else -> current
+        orchestrator.modifyPendingActionDraft(newRecipient, newMessage)
+    }
+
+    fun updateContinuousConversationEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateContinuousConversationEnabled(enabled)
         }
-        // Invalidate previous approval by explicitly resetting pending action in orchestrator
-        orchestrator.setPendingAction(updated)
     }
 
     // Voice & Settings Controls

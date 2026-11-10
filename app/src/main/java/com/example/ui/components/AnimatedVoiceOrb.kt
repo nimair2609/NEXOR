@@ -85,6 +85,7 @@ fun AnimatedVoiceOrb(
         AssistantVisualState.LISTENING -> NexorCyanGlow
         AssistantVisualState.PROCESSING -> NexorViolet
         AssistantVisualState.SPEAKING -> NexorElectricBlue
+        AssistantVisualState.WAITING -> NexorCyanGlow
         AssistantVisualState.ERROR -> NexorCrimson
     }
 
@@ -93,6 +94,7 @@ fun AnimatedVoiceOrb(
         AssistantVisualState.LISTENING -> NexorCyan
         AssistantVisualState.PROCESSING -> NexorCyanGlow
         AssistantVisualState.SPEAKING -> NexorViolet
+        AssistantVisualState.WAITING -> NexorElectricBlue
         AssistantVisualState.ERROR -> NexorAmber
     }
 
@@ -113,7 +115,7 @@ fun AnimatedVoiceOrb(
             val baseRadius = (size.minDimension / 2f) * 0.55f
 
             val effectiveScale = when (visualState) {
-                AssistantVisualState.IDLE -> breathingPulse
+                AssistantVisualState.IDLE, AssistantVisualState.WAITING -> breathingPulse
                 AssistantVisualState.LISTENING, AssistantVisualState.SPEAKING -> dynamicAudioScale.value
                 AssistantVisualState.PROCESSING -> 1.0f
                 AssistantVisualState.ERROR -> 1.0f

@@ -1098,6 +1098,26 @@ fun SettingsScreen(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Continuous Conversation toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Continuous Conversation Mode", fontSize = 13.sp, color = NexorTextPrimary)
+                        Text(text = "Automatically listens for your follow-up reply 500ms after speaking finishes", fontSize = 11.sp, color = NexorTextMuted)
+                    }
+                    Switch(
+                        checked = settings.continuousConversationEnabled,
+                        onCheckedChange = { viewModel.updateContinuousConversationEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = NexorNeonGreen, checkedTrackColor = NexorNeonGreen.copy(alpha = 0.3f)),
+                        modifier = Modifier.testTag("continuous_conversation_toggle")
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Voice Preview Buttons

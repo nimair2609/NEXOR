@@ -1,6 +1,10 @@
 package com.example.engine.voice
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -11,9 +15,9 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Natural Human-Like Text-to-Speech manager for NEXOR.
- * Provides warm, calm, conversational cadence (~0.92x speed, ~1.02x pitch)
- * with natural inter-sentence pauses (300-450ms) and markdown/emoji stripping.
+ * Authoritative Text-to-Speech manager for NEXOR.
+ * Provides natural conversational cadence, robust audio focus management,
+ * and guaranteed single-completion tracking to prevent premature recognition echo loops.
  */
 class TextToSpeechManager(
     private val context: Context,
@@ -31,12 +35,23 @@ class TextToSpeechManager(
     var isInitialized = false
         private set
 
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var audioFocusRequest: AudioFocusRequest? = null
+    var isAudioFocusAcquired = false
+        private set
+
     private var currentOnDone: (() -> Unit)? = null
     private var currentOnStart: (() -> Unit)? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
     private var isSpeaking = false
+
+    @Volatile
+    private var currentExpectedFinalUtteranceId: String? = null
+
+    @Volatile
+    private var activeSpeechSessionId: Long = 0L
 
     init {
         initializeTts()
@@ -67,22 +82,95 @@ class TextToSpeechManager(
             }
 
             override fun onDone(utteranceId: String?) {
-                isSpeaking = false
-                mainHandler.post { currentOnDone?.invoke() }
+                // Critical Echo Fix: ONLY fire completion when the FINAL queued utterance of the speech finishes
+                if (utteranceId != null && utteranceId == currentExpectedFinalUtteranceId) {
+                    Log.d(TAG, "Final utterance $utteranceId completed. Finishing speaking session.")
+                    isSpeaking = false
+                    currentExpectedFinalUtteranceId = null
+                    abandonAudioFocus()
+                    val callback = currentOnDone
+                    currentOnDone = null
+                    currentOnStart = null
+                    mainHandler.post { callback?.invoke() }
+                } else {
+                    Log.d(TAG, "Intermediate sentence utterance $utteranceId done. Continuing speech...")
+                }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                isSpeaking = false
-                mainHandler.post { currentOnDone?.invoke() }
+                handleSpeechError(utteranceId, -1)
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                Log.w(TAG, "TTS Utterance error code: $errorCode")
-                isSpeaking = false
-                mainHandler.post { currentOnDone?.invoke() }
+                handleSpeechError(utteranceId, errorCode)
             }
         })
+    }
+
+    private fun handleSpeechError(utteranceId: String?, errorCode: Int) {
+        Log.w(TAG, "TTS Utterance error for id=$utteranceId, code=$errorCode")
+        if (utteranceId == null || utteranceId == currentExpectedFinalUtteranceId) {
+            isSpeaking = false
+            currentExpectedFinalUtteranceId = null
+            abandonAudioFocus()
+            val callback = currentOnDone
+            currentOnDone = null
+            currentOnStart = null
+            mainHandler.post { callback?.invoke() }
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        if (audioManager == null) return false
+        return try {
+            val res = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val playbackAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(playbackAttributes)
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener { focusChange ->
+                        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
+                            stop()
+                        }
+                    }
+                    .build()
+                audioFocusRequest = request
+                audioManager.requestAudioFocus(request)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    { focusChange -> if (focusChange == AudioManager.AUDIOFOCUS_LOSS) stop() },
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+            isAudioFocusAcquired = (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            isAudioFocusAcquired
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio focus request error: ${e.message}")
+            false
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        if (!isAudioFocusAcquired || audioManager == null) return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(null)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Abandon audio focus error", e)
+        } finally {
+            isAudioFocusAcquired = false
+            audioFocusRequest = null
+        }
     }
 
     /**
@@ -132,7 +220,6 @@ class TextToSpeechManager(
         for (s in rawSentences) {
             val trimmed = s.trim()
             if (trimmed.isNotBlank()) {
-                // If a sentence is unusually long (>180 chars), split on commas/semicolons
                 if (trimmed.length > 180 && (trimmed.contains(",") || trimmed.contains(";"))) {
                     val subParts = trimmed.split(Regex("(?<=[,;])\\s+"))
                     result.addAll(subParts.map { it.trim() }.filter { it.isNotBlank() })
@@ -146,6 +233,7 @@ class TextToSpeechManager(
 
     /**
      * Speaks text with natural rhythm, speed, pitch, and voice settings.
+     * Guaranteed single onDone invocation when all sentences finish speaking.
      */
     fun speak(
         text: String,
@@ -165,14 +253,18 @@ class TextToSpeechManager(
         // Interrupt any previous speech immediately
         stop()
 
-        currentOnStart = onStart
-        currentOnDone = onDone
-
         val sentences = splitIntoSentences(text)
         if (sentences.isEmpty()) {
             onDone?.invoke()
             return
         }
+
+        activeSpeechSessionId = System.currentTimeMillis()
+        currentOnStart = onStart
+        currentOnDone = onDone
+
+        requestAudioFocus()
+        isSpeaking = true
 
         try {
             val targetLocale = when (languageCode) {
@@ -185,7 +277,6 @@ class TextToSpeechManager(
             tts?.setSpeechRate(speechRate.coerceIn(0.5f, 2.0f))
             tts?.setPitch(speechPitch.coerceIn(0.5f, 2.0f))
 
-            // Select specific voice if provided
             if (!voiceName.isNullOrBlank()) {
                 val matchedVoice = getAvailableVoices().firstOrNull { it.name == voiceName }
                 if (matchedVoice != null) {
@@ -193,20 +284,27 @@ class TextToSpeechManager(
                 }
             }
 
+            val finalIdx = sentences.size - 1
+            val finalId = "utterance_${activeSpeechSessionId}_final"
+            currentExpectedFinalUtteranceId = finalId
+
             // Queue sentences with QUEUE_ADD and silence pauses
             for (i in sentences.indices) {
                 val sentence = sentences[i]
-                val utteranceId = UUID.randomUUID().toString()
+                val utteranceId = if (i == finalIdx) finalId else "utterance_${activeSpeechSessionId}_$i"
                 val queueMode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 tts?.speak(sentence, queueMode, null, utteranceId)
 
                 // Add natural pause between sentences if not last sentence
-                if (i < sentences.size - 1 && sentencePauseMs > 0) {
+                if (i < finalIdx && sentencePauseMs > 0) {
                     tts?.playSilentUtterance(sentencePauseMs, TextToSpeech.QUEUE_ADD, null)
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error during TTS speak", e)
+            isSpeaking = false
+            currentExpectedFinalUtteranceId = null
+            abandonAudioFocus()
             onDone?.invoke()
         }
     }
@@ -225,9 +323,14 @@ class TextToSpeechManager(
     fun stop() {
         try {
             isSpeaking = false
+            currentExpectedFinalUtteranceId = null
+            currentOnStart = null
+            currentOnDone = null
             tts?.stop()
         } catch (e: Exception) {
             Log.e(TAG, "Error stopping TTS", e)
+        } finally {
+            abandonAudioFocus()
         }
     }
 
@@ -235,7 +338,7 @@ class TextToSpeechManager(
 
     fun shutdown() {
         try {
-            tts?.stop()
+            stop()
             tts?.shutdown()
         } catch (e: Exception) {
             Log.e(TAG, "Error shutting down TTS", e)
@@ -243,6 +346,7 @@ class TextToSpeechManager(
             tts = null
             isInitialized = false
             isSpeaking = false
+            abandonAudioFocus()
         }
     }
 }

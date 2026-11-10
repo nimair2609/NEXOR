@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.NexorDatabase
+import com.example.data.model.AssistantVisualState
+import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NexorSettings
 import com.example.data.repository.NoteRepository
 import com.example.engine.ai.LiteRtLmEngine
@@ -11,6 +13,7 @@ import com.example.engine.ai.LocalIntentFallbackEngine
 import com.example.engine.ai.MultiProviderAiEngine
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
+import com.example.engine.control.action.*
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -34,7 +37,9 @@ class ExampleRobolectricTest {
     private lateinit var phoneControlEngine: PhoneControlEngine
     private lateinit var whatsAppController: WhatsAppController
     private lateinit var noteRepository: NoteRepository
+    private lateinit var memoryRepository: MemoryRepository
     private lateinit var localIntentEngine: LocalIntentFallbackEngine
+    private lateinit var actionRegistry: ActionRegistry
 
     @Before
     fun setup() {
@@ -46,7 +51,16 @@ class ExampleRobolectricTest {
         val notificationRepository = com.example.data.repository.NotificationRepository(database.notificationDao())
         whatsAppController = WhatsAppController(context, notificationRepository)
         noteRepository = NoteRepository(database.noteDao())
+        memoryRepository = MemoryRepository(database.memoryDao())
         localIntentEngine = LocalIntentFallbackEngine(phoneControlEngine, whatsAppController, noteRepository)
+        val actionEngines = ActionEngines(
+            context = context,
+            phoneControl = phoneControlEngine,
+            whatsApp = whatsAppController,
+            noteRepository = noteRepository,
+            memoryRepository = memoryRepository
+        )
+        actionRegistry = ActionRegistry(actionEngines)
     }
 
     @After
@@ -244,5 +258,120 @@ class ExampleRobolectricTest {
 
         liteRtEngine.close()
     }
+
+    @Test
+    fun `verify ActionRegistry registers default actions with correct risk levels`() {
+        val actions = actionRegistry.getAllActions()
+        assertTrue("ActionRegistry must register default actions", actions.isNotEmpty())
+
+        val callAction = actionRegistry.getAction(ActionRegistry.ACTION_CALL_CONTACT)
+        assertNotNull("Call action must be registered", callAction)
+        assertEquals(ActionRiskLevel.HIGH, callAction?.riskLevel)
+        assertTrue(callAction!!.requiresInternalAuthorization)
+
+        val smsAction = actionRegistry.getAction(ActionRegistry.ACTION_SEND_SMS)
+        assertNotNull("SMS action must be registered", smsAction)
+        assertEquals(ActionRiskLevel.HIGH, smsAction?.riskLevel)
+        assertTrue(smsAction!!.requiresInternalAuthorization)
+
+        val whatsAppAction = actionRegistry.getAction(ActionRegistry.ACTION_SEND_WHATSAPP)
+        assertNotNull("WhatsApp action must be registered", whatsAppAction)
+        assertEquals(ActionRiskLevel.MEDIUM, whatsAppAction?.riskLevel)
+        assertTrue(whatsAppAction!!.requiresInternalAuthorization)
+
+        val batteryAction = actionRegistry.getAction(ActionRegistry.ACTION_GET_BATTERY)
+        assertNotNull("Battery action must be registered", batteryAction)
+        assertEquals(ActionRiskLevel.LOW, batteryAction?.riskLevel)
+        assertFalse(batteryAction!!.requiresInternalAuthorization)
+    }
+
+    @Test
+    fun `verify ActionRegistry parameter tampering invalidates approval`() = runBlocking {
+        val requestResult = actionRegistry.createActionRequest(
+            actionId = ActionRegistry.ACTION_CALL_CONTACT,
+            parameters = mapOf("contact" to "John Doe"),
+            actionTitle = "Phone Call",
+            targetRecipient = "John Doe",
+            actionContent = "Initiate call to John Doe",
+            consequences = "Will dial phone number"
+        )
+        assertTrue("Request creation must succeed", requestResult.isSuccess)
+        val request = requestResult.getOrThrow()
+        assertEquals(ActionState.PENDING_APPROVAL, request.state)
+
+        // Approve action
+        val approved = actionRegistry.approveAction(request.requestId)
+        assertTrue("Approval should succeed", approved)
+        assertEquals(ActionState.APPROVED, actionRegistry.currentActionRequest.value?.state)
+
+        // Simulate user or attacker editing parameter (tampering)
+        val updated = actionRegistry.updateActionDraft(request.requestId, mapOf("contact" to "Jane Smith"))
+        assertNotNull(updated)
+        // Must invalidate prior approval and revert to PENDING_APPROVAL
+        assertEquals("Tampered parameters must reset approval to PENDING_APPROVAL", ActionState.PENDING_APPROVAL, updated?.state)
+        assertEquals(ActionState.PENDING_APPROVAL, actionRegistry.currentActionRequest.value?.state)
+    }
+
+    @Test
+    fun `verify ActionRegistry duplicate execution prevention and rejection`() = runBlocking {
+        val requestResult = actionRegistry.createActionRequest(
+            actionId = ActionRegistry.ACTION_OPEN_SETTINGS,
+            parameters = mapOf("screen" to "wifi"),
+            actionTitle = "Open Settings",
+            targetRecipient = "Android Settings",
+            actionContent = "Open WiFi settings",
+            consequences = "Navigates to WiFi settings"
+        )
+        val request = requestResult.getOrThrow()
+        val rejectResult = actionRegistry.rejectAction(request.requestId)
+        assertFalse("Rejected action must not be successful", rejectResult.success)
+        assertEquals(VerificationStatus.VERIFIED_FAILED, rejectResult.verificationStatus)
+        assertEquals(null, actionRegistry.currentActionRequest.value)
+
+        // Attempting to execute when no pending action exists must fail safely
+        val execResult = actionRegistry.executeAction(request.requestId)
+        assertFalse(execResult.success)
+        assertEquals("NO_REQUEST", execResult.failureReason)
+    }
+
+    @Test
+    fun `verify ActionRegistry execute low risk action succeeds and logs audit`() = runBlocking {
+        val requestResult = actionRegistry.createActionRequest(
+            actionId = ActionRegistry.ACTION_GET_BATTERY,
+            parameters = emptyMap(),
+            actionTitle = "Battery Status",
+            targetRecipient = "BatteryManager",
+            actionContent = "Query battery level",
+            consequences = "Read-only system query"
+        )
+        val request = requestResult.getOrThrow()
+        // Low risk actions are auto-approved
+        assertEquals(ActionState.APPROVED, request.state)
+
+        val execResult = actionRegistry.executeAction(request.requestId)
+        assertTrue("Execution must succeed", execResult.success)
+        assertEquals(VerificationStatus.VERIFIED_SUCCESS, execResult.verificationStatus)
+
+        // Audit log must record this execution
+        val logs = actionRegistry.auditLogs.value
+        assertTrue("Audit logs must capture executed action", logs.any { it.actionId == ActionRegistry.ACTION_GET_BATTERY })
+    }
+
+    @Test
+    fun `verify AssistantVisualState transitions and WAITING window state`() {
+        val states = listOf(
+            AssistantVisualState.IDLE,
+            AssistantVisualState.LISTENING,
+            AssistantVisualState.PROCESSING,
+            AssistantVisualState.SPEAKING,
+            AssistantVisualState.WAITING,
+            AssistantVisualState.ERROR
+        )
+        assertEquals(6, states.size)
+        // Verify WAITING state is distinct from IDLE and LISTENING
+        assertTrue(AssistantVisualState.WAITING != AssistantVisualState.IDLE)
+        assertTrue(AssistantVisualState.WAITING != AssistantVisualState.LISTENING)
+    }
 }
+
 

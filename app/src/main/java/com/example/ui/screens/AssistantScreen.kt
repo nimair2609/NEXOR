@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
@@ -15,10 +17,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -90,6 +94,7 @@ import com.example.ui.theme.NexorTextPrimary
 import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AssistantScreen(
     viewModel: NexorViewModel,
@@ -102,9 +107,24 @@ fun AssistantScreen(
 
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val isImeVisible = WindowInsets.isImeVisible
+    var userSentMessage by remember { mutableStateOf(false) }
 
+    // Intelligent auto-scroll: Follow latest when user sends a message, or when incoming message
+    // arrives while already reading near the bottom. Never force-scroll if reading older history.
     LaunchedEffect(recentMessages.size) {
         if (recentMessages.isNotEmpty()) {
+            val isLatestUser = recentMessages.firstOrNull()?.sender == "USER"
+            if (userSentMessage || isLatestUser || listState.firstVisibleItemIndex <= 1) {
+                listState.animateScrollToItem(0)
+            }
+            userSentMessage = false
+        }
+    }
+
+    // When keyboard opens, ensure latest message stays in view if user is already at the bottom
+    LaunchedEffect(isImeVisible) {
+        if (isImeVisible && recentMessages.isNotEmpty() && listState.firstVisibleItemIndex <= 1) {
             listState.animateScrollToItem(0)
         }
     }
@@ -277,21 +297,40 @@ fun AssistantScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
-        // 2. Central Animated Voice Orb
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            contentAlignment = Alignment.Center
+        // 2. Central Animated Voice Orb & Waveform (smoothly collapsed when keyboard is open to give chat 100% space)
+        AnimatedVisibility(
+            visible = !isImeVisible,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
         ) {
-            AnimatedVoiceOrb(
-                visualState = status.visualState,
-                audioRms = audioRms,
-                onClick = { viewModel.onOrbTapped() }
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedVoiceOrb(
+                        visualState = status.visualState,
+                        audioRms = audioRms,
+                        onClick = { viewModel.onOrbTapped() }
+                    )
+                }
+
+                // Audio Waveform Activity
+                AudioWaveformVisualizer(
+                    audioRms = audioRms,
+                    isSpeakingOrListening = status.visualState == AssistantVisualState.LISTENING || status.visualState == AssistantVisualState.SPEAKING
+                )
+            }
         }
+
+        Spacer(modifier = Modifier.height(4.dp))
 
         // 3. State Status Banner
         Surface(
@@ -314,6 +353,7 @@ fun AssistantScreen(
                                 AssistantVisualState.LISTENING -> NexorCyanGlow
                                 AssistantVisualState.PROCESSING -> NexorAmber
                                 AssistantVisualState.SPEAKING -> NexorElectricBlue
+                                AssistantVisualState.WAITING -> NexorCyanGlow
                                 AssistantVisualState.ERROR -> NexorCrimson
                             }
                         )
@@ -325,18 +365,33 @@ fun AssistantScreen(
                     fontWeight = FontWeight.Medium,
                     color = NexorTextPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+
+                if (status.visualState == AssistantVisualState.SPEAKING) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        color = NexorCrimson.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .clickable { viewModel.stopSpeaking() }
+                            .testTag("stop_speaking_button")
+                    ) {
+                        Text(
+                            text = "Stop",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NexorCrimson,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // 4. Audio Waveform Activity
-        AudioWaveformVisualizer(
-            audioRms = audioRms,
-            isSpeakingOrListening = status.visualState == AssistantVisualState.LISTENING || status.visualState == AssistantVisualState.SPEAKING
-        )
+        Spacer(modifier = Modifier.height(4.dp))
 
         // 5. Autonomy Gate: Pending Action Confirmation Card
         AnimatedVisibility(
@@ -640,8 +695,10 @@ fun AssistantScreen(
                 value = inputText,
                 onValueChange = { inputText = it },
                 placeholder = { Text("Ask anything, calculate, note or command…", fontSize = 13.sp, color = NexorTextMuted) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
+                singleLine = false,
+                minLines = 1,
+                maxLines = 4,
+                shape = RoundedCornerShape(20.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = NexorCyan,
                     unfocusedBorderColor = NexorSurfaceCardBorder,
@@ -660,6 +717,7 @@ fun AssistantScreen(
             IconButton(
                 onClick = {
                     if (inputText.isNotBlank()) {
+                        userSentMessage = true
                         viewModel.submitTextCommand(inputText)
                         inputText = ""
                     } else {

@@ -39,10 +39,11 @@ data class NexorSettings(
     val readWhatsAppNotifications: Boolean = true,
     val filterOtpNotifications: Boolean = true,
     val darkTheme: Boolean = true,
-    val fallbackPin: String = "1234",
     val offlineModelName: String = "gemma3-1b-it-int4.litertlm",
     val offlineModelPath: String = "",
-    val conversationMemoryEnabled: Boolean = true
+    val fallbackPin: String = "1234",
+    val conversationMemoryEnabled: Boolean = true,
+    val continuousConversationEnabled: Boolean = true
 )
 
 class NexorPreferencesRepository(private val context: Context) {
@@ -78,6 +79,7 @@ class NexorPreferencesRepository(private val context: Context) {
         val OFFLINE_MODEL_NAME = stringPreferencesKey("offline_model_name")
         val OFFLINE_MODEL_PATH = stringPreferencesKey("offline_model_path")
         val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
+        val CONTINUOUS_CONVERSATION_ENABLED = booleanPreferencesKey("continuous_conversation_enabled")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -111,8 +113,13 @@ class NexorPreferencesRepository(private val context: Context) {
             fallbackPin = prefs[Keys.FALLBACK_PIN] ?: "1234",
             offlineModelName = prefs[Keys.OFFLINE_MODEL_NAME] ?: "gemma3-1b-it-int4.litertlm",
             offlineModelPath = prefs[Keys.OFFLINE_MODEL_PATH] ?: "",
-            conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true
+            conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true,
+            continuousConversationEnabled = prefs[Keys.CONTINUOUS_CONVERSATION_ENABLED] ?: true
         )
+    }
+
+    suspend fun updateContinuousConversationEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CONTINUOUS_CONVERSATION_ENABLED] = enabled }
     }
 
     suspend fun updateOfflineModelConfig(name: String, path: String) {

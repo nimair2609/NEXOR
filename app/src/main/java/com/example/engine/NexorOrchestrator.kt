@@ -17,6 +17,12 @@ import com.example.engine.ai.LocalIntentFallbackEngine
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
 import com.example.engine.control.WhatsAppMessageDraft
+import com.example.engine.control.action.ActionEngines
+import com.example.engine.control.action.ActionExecutionResult
+import com.example.engine.control.action.ActionRegistry
+import com.example.engine.control.action.ActionRequest
+import com.example.engine.control.action.ActionState
+import com.example.engine.control.action.VerificationStatus
 import com.example.engine.voice.AudioFeatures
 import com.example.engine.voice.SpeakerVerifier
 import com.example.engine.voice.SpeechRecognitionManager
@@ -24,6 +30,8 @@ import com.example.engine.voice.TextToSpeechManager
 import com.example.engine.voice.WakeWordDetector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,6 +57,15 @@ class NexorOrchestrator(
     val multiProviderAiEngine = com.example.engine.ai.MultiProviderAiEngine(liteRtLmEngine)
     private val localIntentEngine = LocalIntentFallbackEngine(phoneControl, whatsAppController, noteRepository)
 
+    val actionEngines = ActionEngines(
+        context = context,
+        phoneControl = phoneControl,
+        whatsApp = whatsAppController,
+        noteRepository = noteRepository,
+        memoryRepository = memoryRepository
+    )
+    val actionRegistry = ActionRegistry(actionEngines)
+
     private val _assistantStatus = MutableStateFlow(AssistantStatus())
     val assistantStatus: StateFlow<AssistantStatus> = _assistantStatus.asStateFlow()
 
@@ -58,10 +75,25 @@ class NexorOrchestrator(
     private var speechRecognizer: SpeechRecognitionManager? = null
     var ttsManager: TextToSpeechManager? = null
         private set
-    private var wakeWordDetector: WakeWordDetector? = null
+    var wakeWordDetector: WakeWordDetector? = null
+        private set
+
     private var isInitialized = false
 
+    // Authoritative Voice Session Counter & ID
+    private var sessionCounter = 0L
+    @Volatile
+    private var currentSessionId: Long = 0L
+
     private var pendingAction: PendingConfirmationAction? = null
+    private var currentActionRequestId: String? = null
+    private var waitingTransitionJob: Job? = null
+
+    private fun nextSessionId(): Long {
+        sessionCounter++
+        currentSessionId = sessionCounter
+        return currentSessionId
+    }
 
     fun setPendingAction(action: PendingConfirmationAction?) {
         pendingAction = action
@@ -85,32 +117,46 @@ class NexorOrchestrator(
         speechRecognizer = SpeechRecognitionManager(
             context = context,
             scope = scope,
-            onReadyForSpeech = {
+            onReadyForSpeech = { sessId ->
+                if (sessId != currentSessionId) return@SpeechRecognitionManager
                 _assistantStatus.value = _assistantStatus.value.copy(
                     visualState = AssistantVisualState.LISTENING,
                     isMicActive = true,
-                    statusMessage = "Listening to you…"
+                    statusMessage = "Listening to you…",
+                    currentSessionId = sessId
                 )
             },
             onRmsChanged = { rms ->
                 _audioWaveRms.value = rms.coerceAtLeast(0f)
             },
-            onPartialResult = { partial ->
+            onPartialResult = { partial, sessId ->
+                if (sessId != currentSessionId) return@SpeechRecognitionManager
                 _assistantStatus.value = _assistantStatus.value.copy(
                     lastRecognizedText = partial
                 )
             },
-            onFinalResult = { text ->
+            onFinalResult = { text, sessId ->
                 _audioWaveRms.value = 0f
-                handleRecognizedSpeech(text)
+                if (sessId != currentSessionId) {
+                    Log.d(TAG, "Ignoring final recognition result for stale session $sessId (active: $currentSessionId)")
+                    return@SpeechRecognitionManager
+                }
+                if (_assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                    Log.d(TAG, "Ignoring final recognition result during active SPEAKING state to prevent echo")
+                    return@SpeechRecognitionManager
+                }
+                handleRecognizedSpeech(text, isVoice = true)
             },
-            onError = { code, errorMsg ->
+            onError = { code, errorMsg, sessId ->
                 _audioWaveRms.value = 0f
+                if (sessId != currentSessionId) return@SpeechRecognitionManager
+                Log.w(TAG, "SpeechRecognizer reported error: $errorMsg for session $sessId")
                 if (_assistantStatus.value.visualState == AssistantVisualState.LISTENING) {
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.IDLE,
                         isMicActive = false,
-                        statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+                        statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic",
+                        lastRecognitionError = errorMsg
                     )
                 }
                 resumeWakeWordListening()
@@ -127,6 +173,12 @@ class NexorOrchestrator(
                     _audioWaveRms.value = (level / 100f).coerceIn(0f, 10f)
                 }
             }
+        )
+
+        // Populate initial hardware audio feature diagnostics
+        _assistantStatus.value = _assistantStatus.value.copy(
+            hardwareEchoCancellationSupported = wakeWordDetector?.isEchoCancellationSupported ?: false,
+            hardwareNoiseSuppressionSupported = wakeWordDetector?.isNoiseSuppressionSupported ?: false
         )
 
         // Observe settings changes
@@ -158,6 +210,12 @@ class NexorOrchestrator(
             val settings = preferencesRepository.settingsFlow.first()
             if (settings.emergencyMicMute) return@launch
 
+            // If TTS is speaking, reject wake-word to prevent self-triggering
+            if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                Log.d(TAG, "Wake word trigger rejected: TTS is actively speaking")
+                return@launch
+            }
+
             // Check voice authentication
             if (settings.voiceAuthEnabled) {
                 val profile = voiceAuthRepository.getProfile()
@@ -177,14 +235,18 @@ class NexorOrchestrator(
             }
 
             // Activated by wake phrase
+            waitingTransitionJob?.cancel()
             pauseWakeWordListening()
             ttsManager?.stop()
+
+            val newSession = nextSessionId()
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.LISTENING,
                 isMicActive = true,
-                statusMessage = "Hey! How can I help you?"
+                statusMessage = "Hey! How can I help you?",
+                currentSessionId = newSession
             )
-            speechRecognizer?.startListening(settings.ttsLanguage)
+            speechRecognizer?.startListening(newSession, settings.ttsLanguage)
         }
     }
 
@@ -193,34 +255,66 @@ class NexorOrchestrator(
             val settings = preferencesRepository.settingsFlow.first()
             if (settings.emergencyMicMute) return@launch
 
+            waitingTransitionJob?.cancel()
             pauseWakeWordListening()
             ttsManager?.stop()
+
+            val newSession = nextSessionId()
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.LISTENING,
                 isMicActive = true,
-                statusMessage = "Listening…"
+                statusMessage = "Listening…",
+                currentSessionId = newSession
             )
-            speechRecognizer?.startListening(settings.ttsLanguage)
+            speechRecognizer?.startListening(newSession, settings.ttsLanguage)
         }
     }
 
     fun stopManualListening() {
+        waitingTransitionJob?.cancel()
         speechRecognizer?.stopListening()
+        _assistantStatus.value = _assistantStatus.value.copy(
+            visualState = AssistantVisualState.IDLE,
+            isMicActive = false,
+            statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+        )
+        resumeWakeWordListening()
+    }
+
+    fun stopSpeaking() {
+        waitingTransitionJob?.cancel()
+        ttsManager?.stop()
+        _assistantStatus.value = _assistantStatus.value.copy(
+            visualState = AssistantVisualState.IDLE,
+            isTtsSpeaking = false,
+            statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+        )
         resumeWakeWordListening()
     }
 
     fun stopAllAudioProcessing() {
+        waitingTransitionJob?.cancel()
         speechRecognizer?.stopListening()
         wakeWordDetector?.stopListening()
         ttsManager?.stop()
         _assistantStatus.value = _assistantStatus.value.copy(
             visualState = AssistantVisualState.IDLE,
             isMicActive = false,
+            isTtsSpeaking = false,
             statusMessage = "Microphone muted (Emergency shutdown)"
         )
     }
 
-    private fun handleRecognizedSpeech(text: String) {
+    /**
+     * Clean public entry point for text or voice command dispatch.
+     */
+    fun processCommand(commandText: String, isVoice: Boolean = false) {
+        handleRecognizedSpeech(commandText, isVoice)
+    }
+
+    private fun handleRecognizedSpeech(text: String, isVoice: Boolean) {
+        waitingTransitionJob?.cancel()
+
         if (text.isBlank()) {
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.IDLE,
@@ -239,16 +333,17 @@ class NexorOrchestrator(
 
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.PROCESSING,
+                isMicActive = false,
                 lastRecognizedText = cleanCommand,
                 statusMessage = "Processing \"$cleanCommand\"…"
             )
 
             // Save user message to chat history if conversation memory is enabled
             if (settings.conversationMemoryEnabled) {
-                chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = true)
+                chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = isVoice)
             }
 
-            // 1. Check for Pending Confirmation Action ("yes", "send", "confirm", "theek hai" / "cancel", "no")
+            // 1. Check for Pending Confirmation Action ("yes", "send", "confirm", "theek hai" / "cancel", "no", "nahi")
             val pending = pendingAction
             if (pending != null) {
                 handlePendingConfirmation(cleanCommand, pending)
@@ -262,14 +357,33 @@ class NexorOrchestrator(
 
             if (localResult.handled) {
                 val latency = System.currentTimeMillis() - startTime
-                _assistantStatus.value = _assistantStatus.value.copy(lastInferenceLatencyMs = latency)
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    lastInferenceLatencyMs = latency,
+                    lastActionId = localResult.actionId,
+                    lastActionStatus = if (localResult.requiresConfirmation) "PENDING_APPROVAL" else "EXECUTED"
+                )
 
                 if (localResult.requiresConfirmation && localResult.pendingAction != null) {
                     pendingAction = localResult.pendingAction
+                    // Create structured ActionRequest in ActionRegistry
+                    val reqResult = actionRegistry.createActionRequest(
+                        actionId = localResult.actionId,
+                        parameters = localResult.parameters,
+                        actionTitle = localResult.pendingAction.actionTitle,
+                        targetRecipient = localResult.pendingAction.targetRecipient,
+                        actionContent = localResult.pendingAction.actionContent,
+                        consequences = localResult.pendingAction.consequences
+                    )
+                    currentActionRequestId = reqResult.getOrNull()?.requestId
+
                     _assistantStatus.value = _assistantStatus.value.copy(
                         pendingAction = localResult.pendingAction
                     )
+                } else {
+                    // Record direct action in ActionRegistry audit log
+                    actionRegistry.executeDirectAction(localResult.actionId, localResult.parameters)
                 }
+
                 speakAndDisplayResponse(localResult.speechResponse, localResult.actionType)
                 return@launch
             }
@@ -287,7 +401,11 @@ class NexorOrchestrator(
                     settings = settings
                 )
                 val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
-                _assistantStatus.value = _assistantStatus.value.copy(lastInferenceLatencyMs = latency)
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    lastInferenceLatencyMs = latency,
+                    lastActionId = "AI_QUERY",
+                    lastActionStatus = "SUCCESS"
+                )
 
                 val actionTag = if (settings.aiProvider == "OFFLINE_GEMMA") "OFFLINE_GEMMA_RESPONSE" else "AI_CONVERSATION"
                 speakAndDisplayResponse(aiResponse, actionTag)
@@ -295,7 +413,11 @@ class NexorOrchestrator(
                 Log.w(TAG, "AI processing failed: ${e.message}")
                 val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(cleanCommand, memories)
                 val latency = System.currentTimeMillis() - startTime
-                _assistantStatus.value = _assistantStatus.value.copy(lastInferenceLatencyMs = latency)
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    lastInferenceLatencyMs = latency,
+                    lastActionId = "OFFLINE_FALLBACK",
+                    lastActionStatus = "SUCCESS"
+                )
                 speakAndDisplayResponse(fallbackResponse, "OFFLINE_RESPONSE")
             }
         }
@@ -304,41 +426,99 @@ class NexorOrchestrator(
     private fun handlePendingConfirmation(response: String, action: PendingConfirmationAction) {
         val clean = response.lowercase().trim()
         val isConfirmed = clean.contains("yes") || clean.contains("send") || clean.contains("confirm") ||
-                clean.contains("haan") || clean.contains("bhej do") || clean.contains("ok") || clean.contains("theek hai")
-        val isCancelled = clean.contains("no") || clean.contains("cancel") || clean.contains("nahi") || clean.contains("mat bhejo")
+                clean.contains("haan") || clean.contains("bhej do") || clean.contains("ok") || clean.contains("theek hai") ||
+                clean.contains("kar do") || clean.contains("call karo") || clean.contains("approve")
+        val isCancelled = clean.contains("no") || clean.contains("cancel") || clean.contains("nahi") ||
+                clean.contains("mat bhejo") || clean.contains("reject") || clean.contains("ruk jao")
 
+        val reqId = currentActionRequestId
         pendingAction = null
+        currentActionRequestId = null
         _assistantStatus.value = _assistantStatus.value.copy(pendingAction = null)
 
-        if (isConfirmed) {
-            when (action) {
-                is PendingConfirmationAction.SendWhatsAppMessage -> {
-                    val draft = WhatsAppMessageDraft(action.recipientOrGroup, action.message)
-                    val (success, reply) = whatsAppController.sendConfirmedMessage(draft)
-                    speakAndDisplayResponse(reply, "WHATSAPP_SENT")
+        scope.launch(Dispatchers.Main) {
+            if (isConfirmed) {
+                // Execute via ActionRegistry pipeline
+                if (reqId != null) {
+                    val approved = actionRegistry.approveAction(reqId)
+                    if (approved) {
+                        val execResult = actionRegistry.executeAction(reqId)
+                        _assistantStatus.value = _assistantStatus.value.copy(
+                            lastActionStatus = execResult.verificationStatus.name,
+                            lastVerificationResult = execResult.verificationStatus.name
+                        )
+                        speakAndDisplayResponse(execResult.message, "ACTION_EXECUTED")
+                        return@launch
+                    }
                 }
-                is PendingConfirmationAction.SendSms -> {
-                    val (success, reply) = phoneControl.sendSms(action.recipientOrNumber, action.message)
-                    speakAndDisplayResponse(reply, "SMS_SENT")
+
+                // Fallback direct execution if request ID was not tracked
+                when (action) {
+                    is PendingConfirmationAction.SendWhatsAppMessage -> {
+                        val draft = WhatsAppMessageDraft(action.recipientOrGroup, action.message)
+                        val (success, reply) = whatsAppController.sendConfirmedMessage(draft)
+                        val msg = if (success) "Opened WhatsApp with your approved draft for ${draft.recipient}. Tap send to dispatch." else reply
+                        speakAndDisplayResponse(msg, "WHATSAPP_SENT")
+                    }
+                    is PendingConfirmationAction.SendSms -> {
+                        val (success, reply) = phoneControl.sendSms(action.recipientOrNumber, action.message)
+                        speakAndDisplayResponse(reply, "SMS_SENT")
+                    }
+                    is PendingConfirmationAction.CallContact -> {
+                        val (success, reply) = phoneControl.makeCall(action.phoneNumber ?: action.contactName)
+                        speakAndDisplayResponse(reply, "CALL_PLACED")
+                    }
+                    is PendingConfirmationAction.ClearMemory -> {
+                        memoryRepository.clearAll()
+                        speakAndDisplayResponse("All personal memory records have been erased from this device.", "MEMORY_CLEARED")
+                    }
+                    is PendingConfirmationAction.DeleteNote -> {
+                        noteRepository.deleteNoteById(action.noteId)
+                        speakAndDisplayResponse("Note \"${action.noteTitle}\" has been deleted.", "NOTE_DELETED")
+                    }
                 }
-                is PendingConfirmationAction.CallContact -> {
-                    val (success, reply) = phoneControl.makeCall(action.phoneNumber ?: action.contactName)
-                    speakAndDisplayResponse(reply, "CALL_PLACED")
+            } else if (isCancelled) {
+                if (reqId != null) {
+                    actionRegistry.cancelAction(reqId)
                 }
-                is PendingConfirmationAction.ClearMemory -> {
-                    scope.launch { memoryRepository.clearAll() }
-                    speakAndDisplayResponse("All personal memory records have been erased from this device.", "MEMORY_CLEARED")
+                speakAndDisplayResponse("Action cancelled.", "CANCELLED")
+            } else {
+                if (reqId != null) {
+                    actionRegistry.cancelAction(reqId)
                 }
-                is PendingConfirmationAction.DeleteNote -> {
-                    scope.launch { noteRepository.deleteNoteById(action.noteId) }
-                    speakAndDisplayResponse("Note \"${action.noteTitle}\" has been deleted.", "NOTE_DELETED")
-                }
+                speakAndDisplayResponse("I didn't catch your confirmation. Action cancelled for security.", "CANCELLED")
             }
-        } else if (isCancelled) {
-            speakAndDisplayResponse("Action cancelled.", "CANCELLED")
-        } else {
-            speakAndDisplayResponse("I didn't catch your confirmation. Action cancelled for security.", "CANCELLED")
         }
+    }
+
+    fun modifyPendingActionDraft(newRecipient: String, newMessage: String) {
+        val current = pendingAction ?: return
+        val updated = when (current) {
+            is PendingConfirmationAction.SendWhatsAppMessage ->
+                PendingConfirmationAction.SendWhatsAppMessage(newRecipient.trim(), newMessage.trim())
+            is PendingConfirmationAction.SendSms ->
+                PendingConfirmationAction.SendSms(newRecipient.trim(), newMessage.trim())
+            is PendingConfirmationAction.CallContact ->
+                PendingConfirmationAction.CallContact(newRecipient.trim(), current.phoneNumber)
+            else -> current
+        }
+
+        // Invalidate prior approval in ActionRegistry
+        currentActionRequestId?.let { reqId ->
+            actionRegistry.updateActionDraft(reqId, updated.parameters)
+        }
+
+        setPendingAction(updated)
+    }
+
+    fun confirmPendingAction() {
+        val current = pendingAction ?: return
+        handlePendingConfirmation("yes", current)
+    }
+
+    fun cancelPendingAction() {
+        val current = pendingAction ?: return
+        handlePendingConfirmation("cancel", current)
     }
 
     private fun speakAndDisplayResponse(responseText: String, actionType: String) {
@@ -358,8 +538,13 @@ class NexorOrchestrator(
                 return@launch
             }
 
+            // CRITICAL ECHO PREVENTION: Pause speech recognition and wake word while speaking
+            speechRecognizer?.stopListening()
+            pauseWakeWordListening()
+
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.SPEAKING,
+                isTtsSpeaking = true,
                 currentSpokenText = responseText,
                 statusMessage = "Speaking…"
             )
@@ -373,18 +558,54 @@ class NexorOrchestrator(
                 sentencePauseMs = settings.sentencePauseMs,
                 onStart = {
                     _assistantStatus.value = _assistantStatus.value.copy(
-                        visualState = AssistantVisualState.SPEAKING
+                        visualState = AssistantVisualState.SPEAKING,
+                        isTtsSpeaking = true
                     )
                 },
                 onDone = {
-                    _assistantStatus.value = _assistantStatus.value.copy(
-                        visualState = AssistantVisualState.IDLE,
-                        isMicActive = false,
-                        statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
-                    )
-                    resumeWakeWordListening()
+                    handleSpeakingFinished()
                 }
             )
+        }
+    }
+
+    /**
+     * Authoritative transition from SPEAKING -> WAITING -> (Continuous Listening or IDLE).
+     */
+    private fun handleSpeakingFinished() {
+        waitingTransitionJob?.cancel()
+        waitingTransitionJob = scope.launch(Dispatchers.Main) {
+            val settings = preferencesRepository.settingsFlow.first()
+
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.WAITING,
+                isTtsSpeaking = false,
+                isMicActive = false,
+                statusMessage = if (settings.continuousConversationEnabled) "Waiting for speech…" else "Ready"
+            )
+
+            if (settings.continuousConversationEnabled && !settings.emergencyMicMute) {
+                // Wait 500 ms (400-700ms window prescribed in guidelines) to avoid hearing trailing echo
+                delay(550)
+
+                if (_assistantStatus.value.visualState == AssistantVisualState.WAITING && !settings.emergencyMicMute) {
+                    val newSession = nextSessionId()
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.LISTENING,
+                        isMicActive = true,
+                        statusMessage = "Listening…",
+                        currentSessionId = newSession
+                    )
+                    speechRecognizer?.startListening(newSession, settings.ttsLanguage)
+                }
+            } else {
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    visualState = AssistantVisualState.IDLE,
+                    isMicActive = false,
+                    statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+                )
+                resumeWakeWordListening()
+            }
         }
     }
 
@@ -392,6 +613,10 @@ class NexorOrchestrator(
         scope.launch {
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
+                // Do not start wake word if TTS is actively speaking
+                if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                    return@launch
+                }
                 wakeWordDetector?.startListening(scope, sensitivity)
             }
         }
@@ -405,12 +630,16 @@ class NexorOrchestrator(
         scope.launch {
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
+                if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                    return@launch
+                }
                 wakeWordDetector?.startListening(scope, settings.wakeWordSensitivity)
             }
         }
     }
 
     fun shutdown() {
+        waitingTransitionJob?.cancel()
         speechRecognizer?.destroy()
         wakeWordDetector?.stopListening()
         ttsManager?.shutdown()
