@@ -11,6 +11,7 @@ import com.example.engine.ai.LocalIntentFallbackEngine
 import com.example.engine.ai.MultiProviderAiEngine
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,6 +52,18 @@ class ExampleRobolectricTest {
     @After
     fun tearDown() {
         database.close()
+    }
+
+    @Test
+    fun `inspect LiteRtLm EngineConfig API`() {
+        println("=== EngineConfig constructors ===")
+        com.google.ai.edge.litertlm.EngineConfig::class.java.constructors.forEach { println(it) }
+        println("=== EngineConfig methods ===")
+        com.google.ai.edge.litertlm.EngineConfig::class.java.declaredMethods.forEach { println(it) }
+        println("=== Engine constructors ===")
+        com.google.ai.edge.litertlm.Engine::class.java.constructors.forEach { println(it) }
+        println("=== Engine methods ===")
+        com.google.ai.edge.litertlm.Engine::class.java.declaredMethods.forEach { println(it) }
     }
 
     @Test
@@ -162,6 +175,50 @@ class ExampleRobolectricTest {
         assertTrue("Placing calls must require explicit user confirmation", callResult.requiresConfirmation)
         assertEquals("PHONE_CALL", callResult.actionType)
         assertNotNull(callResult.pendingAction)
+
+        // SMS dispatch must require explicit confirmation
+        val smsResult = localIntentEngine.processIntent("send SMS to 9876543210 saying Meeting at 4pm", emptyList())
+        assertTrue(smsResult.handled)
+        assertTrue("SMS dispatch must require explicit user confirmation", smsResult.requiresConfirmation)
+        assertEquals("SMS_SEND", smsResult.actionType)
+        assertNotNull(smsResult.pendingAction)
+    }
+
+    @Test
+    fun `verify multi-step compound commands execution`() = runBlocking {
+        // Multi-action command joined by "and"
+        val multiResult = localIntentEngine.processIntent("torch chalu karo and aawaz badhao", emptyList())
+        assertTrue("Multi-step command must be handled", multiResult.handled)
+        assertEquals("MULTI_STEP_ACTION", multiResult.actionType)
+        assertTrue("Response must confirm flashlight action", multiResult.speechResponse.contains("Flashlight", ignoreCase = true))
+        assertTrue("Response must confirm volume action", multiResult.speechResponse.contains("Volume", ignoreCase = true))
+
+        // Device info & Time query
+        val infoResult = localIntentEngine.processIntent("tell me my device information", emptyList())
+        assertTrue(infoResult.handled)
+        assertEquals("DEVICE_INFO", infoResult.actionType)
+        assertTrue(infoResult.speechResponse.contains("Android", ignoreCase = true))
+
+        // Settings navigation
+        val wifiResult = localIntentEngine.processIntent("open wifi settings", emptyList())
+        assertTrue(wifiResult.handled)
+        assertEquals("DEVICE_SETTINGS", wifiResult.actionType)
+
+        val btResult = localIntentEngine.processIntent("open bluetooth settings", emptyList())
+        assertTrue(btResult.handled)
+        assertEquals("DEVICE_SETTINGS", btResult.actionType)
+    }
+
+    @Test
+    fun `verify conversation memory preference toggle`() = runBlocking {
+        val prefs = com.example.data.repository.NexorPreferencesRepository(context)
+        prefs.updateConversationMemoryEnabled(false)
+        val updated = prefs.settingsFlow.first()
+        assertFalse("Conversation memory should be disabled when toggled off", updated.conversationMemoryEnabled)
+
+        prefs.updateConversationMemoryEnabled(true)
+        val restored = prefs.settingsFlow.first()
+        assertTrue("Conversation memory should be enabled when toggled on", restored.conversationMemoryEnabled)
     }
 
     @Test

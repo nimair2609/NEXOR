@@ -33,6 +33,24 @@ class NoteRepository(private val noteDao: NoteDao) {
         noteDao.deleteNoteById(id)
     }
 
+    suspend fun saveTask(title: String, deadline: String = "", priority: String = "MEDIUM"): Long {
+        return saveNote(
+            title = title,
+            content = if (deadline.isNotBlank()) "Deadline: $deadline" else "No deadline set",
+            tag = "TASK_${priority.uppercase()}",
+            isPinned = priority.uppercase() == "HIGH"
+        )
+    }
+
+    suspend fun toggleTaskCompletion(note: NoteEntity) {
+        val newTag = if (note.tag == "TASK_DONE") "TASK_MEDIUM" else "TASK_DONE"
+        updateNote(note.copy(tag = newTag))
+    }
+
+    suspend fun getPendingTasksSnapshot(): List<NoteEntity> {
+        return getNotesSnapshot().filter { it.tag.startsWith("TASK_") && it.tag != "TASK_DONE" }
+    }
+
     suspend fun clearAll() {
         noteDao.clearAllNotes()
     }

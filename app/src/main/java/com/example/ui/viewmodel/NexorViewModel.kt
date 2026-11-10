@@ -357,6 +357,16 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun applyGroqPreset(apiKey: String = "") {
+        viewModelScope.launch {
+            prefsRepo.updateAiProvider("OPENAI_COMPATIBLE")
+            prefsRepo.updateOpenAiConfig("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile")
+            if (apiKey.isNotBlank()) {
+                prefsRepo.updateCustomApiKey(apiKey)
+            }
+        }
+    }
+
     fun testAiConnection() {
         val currentSettings = settings.value
         isTestingConnection.value = true
@@ -382,10 +392,28 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         connectionTestStatus.value = null
     }
 
-    // Notes Management
+    // Notes & Tasks Management
     fun addNote(title: String, content: String, tag: String = "GENERAL") {
         viewModelScope.launch {
             noteRepo.saveNote(title = title, content = content, tag = tag)
+        }
+    }
+
+    fun saveTask(title: String, deadline: String = "", priority: String = "MEDIUM") {
+        viewModelScope.launch {
+            noteRepo.saveTask(title = title, deadline = deadline, priority = priority)
+        }
+    }
+
+    fun toggleTaskCompletion(note: com.example.data.local.entity.NoteEntity) {
+        viewModelScope.launch {
+            noteRepo.toggleTaskCompletion(note)
+        }
+    }
+
+    fun convertNoteToTask(note: com.example.data.local.entity.NoteEntity, deadline: String = "", priority: String = "MEDIUM") {
+        viewModelScope.launch {
+            noteRepo.saveTask(title = note.title.ifBlank { note.content.take(30) }, deadline = deadline, priority = priority)
         }
     }
 
@@ -557,10 +585,13 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             val modelsDir = liteRtLmEngine.getModelsDirectory()
             val targetFile = File(modelsDir, displayName)
             val tempFile = File(modelsDir, "$displayName.tmp")
+            val backupFile = File(modelsDir, "$displayName.bak")
 
             try {
+                var computedSha256 = ""
                 contentResolver.openInputStream(uri)?.use { inputStream ->
                     FileOutputStream(tempFile).use { outputStream ->
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
                         val buffer = ByteArray(256 * 1024) // 256 KB buffer for high copy throughput
                         var bytesRead: Int
                         var totalCopied = 0L
@@ -568,6 +599,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
                         while (inputStream.read(buffer).also { bytesRead = it } != -1) {
                             outputStream.write(buffer, 0, bytesRead)
+                            digest.update(buffer, 0, bytesRead)
                             totalCopied += bytesRead
 
                             val now = System.currentTimeMillis()
@@ -586,18 +618,33 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                         outputStream.flush()
+                        try {
+                            outputStream.fd.sync()
+                        } catch (ignored: Exception) {}
+                        computedSha256 = digest.digest().joinToString("") { "%02x".format(it) }
                     }
                 } ?: throw IllegalStateException("Could not open input stream from selected storage URI.")
 
-                if (targetFile.exists()) {
-                    targetFile.delete()
+                // Verify file size threshold
+                if (tempFile.length() < LiteRtLmEngine.MIN_MODEL_SIZE_BYTES) {
+                    tempFile.delete()
+                    throw IllegalStateException("Imported file is incomplete (${tempFile.length() / (1024 * 1024)} MB). Gemma 3 1B INT4 is expected to be ~557 MB.")
                 }
+
+                // Preserve original model until replacement is verified
+                if (targetFile.exists()) {
+                    if (backupFile.exists()) backupFile.delete()
+                    targetFile.renameTo(backupFile)
+                }
+
                 if (!tempFile.renameTo(targetFile)) {
-                    throw IllegalStateException("Failed to move imported model file to private storage destination.")
+                    // Restore backup if rename fails
+                    if (backupFile.exists()) backupFile.renameTo(targetFile)
+                    throw IllegalStateException("Failed to move imported model file into private storage destination.")
                 }
 
                 // Update settings to remember model name & path and switch to OFFLINE_GEMMA
-                prefsRepo.updateOfflineModelConfig(targetFile.name, targetFile.absolutePath)
+                prefsRepo.updateOfflineModelConfig(targetFile.name, targetFile.canonicalPath)
                 prefsRepo.updateAiProvider("OFFLINE_GEMMA")
 
                 withContext(Dispatchers.Main) {
@@ -608,13 +655,39 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                         totalBytes = targetFile.length(),
                         modelFileName = targetFile.name,
                         modelFileSizeBytes = targetFile.length(),
-                        modelFilePath = targetFile.absolutePath,
-                        statusMessage = "Import complete! Initializing Gemma 3 model..."
+                        modelFilePath = targetFile.canonicalPath,
+                        statusMessage = "Model imported (${targetFile.length() / (1024 * 1024)} MB, SHA-256: ${computedSha256.take(12)}…). Initializing Gemma 3 engine..."
                     )
                 }
 
                 // Initialize model asynchronously
-                initializeLocalModel(targetFile)
+                val initResult = liteRtLmEngine.initialize(targetFile)
+                if (initResult.isFailure) {
+                    val err = initResult.exceptionOrNull()?.localizedMessage ?: "Engine initialization failed"
+                    // If replacement failed and we had a backup, restore the backup
+                    if (backupFile.exists() && backupFile.length() > LiteRtLmEngine.MIN_MODEL_SIZE_BYTES) {
+                        targetFile.delete()
+                        backupFile.renameTo(targetFile)
+                        liteRtLmEngine.initialize(targetFile)
+                    }
+                    withContext(Dispatchers.Main) {
+                        _modelImportState.value = _modelImportState.value.copy(
+                            modelState = LiteRtLmEngine.State.ERROR,
+                            statusMessage = "Initialization failed",
+                            errorMessage = err
+                        )
+                    }
+                } else {
+                    // Success, clean up backup
+                    if (backupFile.exists()) backupFile.delete()
+                    withContext(Dispatchers.Main) {
+                        _modelImportState.value = _modelImportState.value.copy(
+                            modelState = LiteRtLmEngine.State.READY,
+                            statusMessage = "Gemma 3 1B model loaded & verified (100% on-device). Ready for offline AI.",
+                            errorMessage = null
+                        )
+                    }
+                }
 
             } catch (e: Exception) {
                 tempFile.delete()
@@ -629,7 +702,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun testLocalModel(testPrompt: String = "Hello Gemma! In two concise sentences, who are you and what makes you special?") {
+    fun testLocalModel(testPrompt: String = LiteRtLmEngine.TEST_INFERENCE_PROMPT) {
         if (liteRtLmEngine.currentState != LiteRtLmEngine.State.READY) {
             _modelImportState.value = _modelImportState.value.copy(
                 errorMessage = "Gemma 3 engine is not ready. Please initialize the model first."
@@ -649,9 +722,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     liteRtLmEngine.generateResponse(testPrompt)
                 }
                 val durationMs = System.currentTimeMillis() - startTime
+                val sha = liteRtLmEngine.lastVerifiedSha256?.take(12) ?: "verified"
                 _modelImportState.value = _modelImportState.value.copy(
                     isTesting = false,
-                    testResponse = "$response\n\n⚡ Generated 100% on-device via LiteRT-LM in ${durationMs}ms (Zero cloud network calls)"
+                    testResponse = "$response\n\n⚡ On-Device CPU Inference: ${durationMs}ms | SHA-256: $sha… | Zero Cloud Fallback"
                 )
             } catch (e: Exception) {
                 _modelImportState.value = _modelImportState.value.copy(
@@ -675,6 +749,18 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     statusMessage = "Model deleted from private storage."
                 )
             }
+        }
+    }
+
+    fun updateConversationMemoryEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateConversationMemoryEnabled(enabled)
+        }
+    }
+
+    fun clearConversationHistory() {
+        viewModelScope.launch {
+            chatRepo.clearHistory()
         }
     }
 }

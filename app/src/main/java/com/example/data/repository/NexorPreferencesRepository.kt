@@ -33,7 +33,8 @@ data class NexorSettings(
     val darkTheme: Boolean = true,
     val fallbackPin: String = "1234",
     val offlineModelName: String = "gemma3-1b-it-int4.litertlm",
-    val offlineModelPath: String = ""
+    val offlineModelPath: String = "",
+    val conversationMemoryEnabled: Boolean = true
 )
 
 class NexorPreferencesRepository(private val context: Context) {
@@ -61,6 +62,7 @@ class NexorPreferencesRepository(private val context: Context) {
         val FALLBACK_PIN = stringPreferencesKey("fallback_pin")
         val OFFLINE_MODEL_NAME = stringPreferencesKey("offline_model_name")
         val OFFLINE_MODEL_PATH = stringPreferencesKey("offline_model_path")
+        val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -86,7 +88,8 @@ class NexorPreferencesRepository(private val context: Context) {
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
             fallbackPin = prefs[Keys.FALLBACK_PIN] ?: "1234",
             offlineModelName = prefs[Keys.OFFLINE_MODEL_NAME] ?: "gemma3-1b-it-int4.litertlm",
-            offlineModelPath = prefs[Keys.OFFLINE_MODEL_PATH] ?: ""
+            offlineModelPath = prefs[Keys.OFFLINE_MODEL_PATH] ?: "",
+            conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true
         )
     }
 
@@ -157,5 +160,9 @@ class NexorPreferencesRepository(private val context: Context) {
 
     suspend fun updateFallbackPin(pin: String) {
         context.dataStore.edit { it[Keys.FALLBACK_PIN] = pin }
+    }
+
+    suspend fun updateConversationMemoryEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CONVERSATION_MEMORY_ENABLED] = enabled }
     }
 }

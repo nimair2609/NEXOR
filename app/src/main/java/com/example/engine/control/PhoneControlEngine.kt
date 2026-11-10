@@ -11,6 +11,8 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.app.ActivityManager
+import android.os.Build
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.ContactsContract
@@ -22,6 +24,62 @@ import java.util.Locale
 
 class PhoneControlEngine(private val context: Context) {
     private val TAG = "PhoneControlEngine"
+
+    fun getDeviceHardwareInfo(): String {
+        val manufacturer = Build.MANUFACTURER.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString() }
+        val model = Build.MODEL
+        val androidVersion = Build.VERSION.RELEASE
+        val sdk = Build.VERSION.SDK_INT
+
+        val actManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        actManager?.getMemoryInfo(memInfo)
+        val totalRamGb = memInfo.totalMem / (1024.0 * 1024.0 * 1024.0)
+        val availRamGb = memInfo.availMem / (1024.0 * 1024.0 * 1024.0)
+
+        val ramText = if (totalRamGb > 0.1) {
+            String.format(Locale.US, " %.1f GB available out of %.1f GB RAM.", availRamGb, totalRamGb)
+        } else ""
+
+        return "This device is a $manufacturer $model running Android $androidVersion (API $sdk).$ramText"
+    }
+
+    fun showAlarms(): Pair<Boolean, String> {
+        return try {
+            val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            Pair(true, "Opening your alarms.")
+        } catch (e: Exception) {
+            Pair(false, "Could not open alarm manager.")
+        }
+    }
+
+    fun sendSms(contactNameOrNumber: String, messageText: String): Pair<Boolean, String> {
+        val (number, resolvedName) = if (contactNameOrNumber.any { it.isDigit() }) {
+            Pair(contactNameOrNumber, contactNameOrNumber)
+        } else {
+            findContactPhoneNumber(contactNameOrNumber)
+        }
+
+        if (number.isNullOrBlank()) {
+            return Pair(false, "I couldn't find a phone number for $contactNameOrNumber in your contacts.")
+        }
+
+        return try {
+            val smsIntent = Intent(Intent.ACTION_SENDTO).apply {
+                data = Uri.parse("smsto:${Uri.encode(number)}")
+                putExtra("sms_body", messageText)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(smsIntent)
+            Pair(true, "Preparing SMS for $resolvedName with your message.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error opening SMS app", e)
+            Pair(false, "Could not launch SMS application.")
+        }
+    }
 
     fun getBatteryInfo(): String {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -77,6 +135,27 @@ class PhoneControlEngine(private val context: Context) {
                     return Pair(true, "Opening Camera.")
                 }
                 null
+            }
+            cleanName.contains("chrome") || cleanName.contains("browser") -> "com.android.chrome"
+            cleanName.contains("map") -> "com.google.android.apps.maps"
+            cleanName.contains("calculator") -> "com.google.android.calculator"
+            cleanName.contains("dialer") || cleanName == "phone" -> {
+                val dialIntent = Intent(Intent.ACTION_DIAL).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(dialIntent)
+                return Pair(true, "Opening Phone dialer.")
+            }
+            cleanName.contains("gallery") || cleanName.contains("photo") -> {
+                val galleryIntent = Intent(Intent.ACTION_VIEW).apply {
+                    type = "image/*"
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (galleryIntent.resolveActivity(pm) != null) {
+                    context.startActivity(galleryIntent)
+                    return Pair(true, "Opening Photos.")
+                }
+                "com.google.android.apps.photos"
             }
             cleanName.contains("contact") -> {
                 val contactsIntent = Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI).apply {
@@ -266,23 +345,28 @@ class PhoneControlEngine(private val context: Context) {
     }
 
     fun openDeviceSettings(type: String = "MAIN"): Pair<Boolean, String> {
-        val intent = when (type.uppercase()) {
-            "WIFI" -> Intent(Settings.ACTION_WIFI_SETTINGS)
-            "BLUETOOTH" -> Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-            "BATTERY" -> Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
-            "AIRPLANE" -> Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS)
-            "ACCESSIBILITY" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            "NOTIFICATION" -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-            else -> Intent(Settings.ACTION_SETTINGS)
-        }.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val upperType = type.uppercase()
+        val (intent, msg) = when (upperType) {
+            "WIFI" -> Pair(Intent(Settings.ACTION_WIFI_SETTINGS), "Opening Wi-Fi settings. Android security requires user confirmation to modify network state.")
+            "BLUETOOTH" -> Pair(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Opening Bluetooth settings. Android requires user confirmation to pair or toggle Bluetooth.")
+            "BATTERY" -> Pair(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), "Opening battery usage settings.")
+            "AIRPLANE" -> Pair(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS), "Opening Airplane Mode settings.")
+            "NETWORK", "WIRELESS" -> Pair(Intent(Settings.ACTION_WIRELESS_SETTINGS), "Opening network and wireless settings.")
+            "APPS", "APPLICATION" -> Pair(Intent(Settings.ACTION_APPLICATION_SETTINGS), "Opening application settings.")
+            "ACCESSIBILITY" -> Pair(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), "Opening accessibility settings.")
+            "NOTIFICATION" -> Pair(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS), "Opening notification listener settings.")
+            "SOUND", "VOLUME" -> Pair(Intent(Settings.ACTION_SOUND_SETTINGS), "Opening sound and volume settings.")
+            "DISPLAY" -> Pair(Intent(Settings.ACTION_DISPLAY_SETTINGS), "Opening display settings.")
+            else -> Pair(Intent(Settings.ACTION_SETTINGS), "Opening device settings.")
         }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
         return try {
             context.startActivity(intent)
-            Pair(true, "Opening device settings.")
+            Pair(true, msg)
         } catch (e: Exception) {
-            Pair(false, "Could not open settings.")
+            Log.e(TAG, "Error opening settings for $type", e)
+            Pair(false, "Could not open $type settings on this device.")
         }
     }
 }

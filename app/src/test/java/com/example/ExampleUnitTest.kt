@@ -68,4 +68,36 @@ class ExampleUnitTest {
         val result = verifier.verifySpeaker(imposterFeatures, baseline, strictness = 0.85f)
         assertFalse("Should reject imposter voice", result.isVerified)
     }
+
+    @Test
+    fun testEngineConfig_WithCpuBackendAndCacheDir() {
+        val config = com.google.ai.edge.litertlm.EngineConfig(
+            modelPath = "/data/user/0/com.aistudio.nexor.nrgp/files/models/gemma3-1b-it-int4.litertlm",
+            backend = com.google.ai.edge.litertlm.Backend.CPU(),
+            maxNumTokens = 1024,
+            cacheDir = "/data/user/0/com.aistudio.nexor.nrgp/cache/litertlm"
+        )
+        assertEquals("/data/user/0/com.aistudio.nexor.nrgp/files/models/gemma3-1b-it-int4.litertlm", config.modelPath)
+        assertEquals("/data/user/0/com.aistudio.nexor.nrgp/cache/litertlm", config.cacheDir)
+        assertEquals(1024, config.maxNumTokens)
+        assertTrue(config.backend is com.google.ai.edge.litertlm.Backend.CPU)
+    }
+
+    @Test
+    fun testMathEngine_CalculatesAccurately() {
+        val result = com.example.engine.ai.MathEngine.evaluate("15% of 800")
+        assertEquals("15% of 800 is 120.", result)
+
+        val addResult = com.example.engine.ai.MathEngine.evaluate("what is 125 + 375")
+        assertEquals("125 plus 375 is 500.", addResult)
+    }
+
+    @Test
+    fun testSha256Calculation_ProducesValidChecksum() {
+        val tempFile = java.io.File.createTempFile("test_sha", ".txt")
+        tempFile.writeText("NEXOR READY TEST")
+        val sha = com.example.engine.ai.LiteRtLmEngine.calculateSha256(tempFile)
+        assertEquals(64, sha.length)
+        tempFile.delete()
+    }
 }

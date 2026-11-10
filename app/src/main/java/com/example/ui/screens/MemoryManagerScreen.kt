@@ -24,6 +24,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditNote
@@ -96,7 +98,11 @@ fun MemoryManagerScreen(
     val notes by viewModel.allNotes.collectAsState()
     val backupRestoreStatus by viewModel.backupRestoreStatus.collectAsState()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: Memories, 1: Notes, 2: Backup & Restore
+    val regularNotes = remember(notes) { notes.filter { !it.tag.startsWith("TASK_") } }
+    val taskNotes = remember(notes) { notes.filter { it.tag.startsWith("TASK_") } }
+    val pendingTasks = remember(taskNotes) { taskNotes.filter { it.tag != "TASK_DONE" } }
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: Memories, 1: Notes, 2: Tasks & Planner, 3: Backup & Restore
 
     var showAddMemoryDialog by remember { mutableStateOf(false) }
     var newMemoryTitle by remember { mutableStateOf("") }
@@ -107,6 +113,11 @@ fun MemoryManagerScreen(
     var newNoteTitle by remember { mutableStateOf("") }
     var newNoteContent by remember { mutableStateOf("") }
     var newNoteTag by remember { mutableStateOf("GENERAL") }
+
+    var showAddTaskDialog by remember { mutableStateOf(false) }
+    var newTaskTitle by remember { mutableStateOf("") }
+    var newTaskDeadline by remember { mutableStateOf("") }
+    var newTaskPriority by remember { mutableStateOf("MEDIUM") }
 
     var importJsonInput by remember { mutableStateOf("") }
 
@@ -133,14 +144,14 @@ fun MemoryManagerScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "DATA & MEMORY",
+                        text = "DATA & PLANNER",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = NexorTextPrimary,
                         letterSpacing = 1.sp
                     )
                     Text(
-                        text = "Encrypted local memories, notes & backups",
+                        text = "Personal memories, smart notes & task planner",
                         fontSize = 12.sp,
                         color = NexorTextMuted
                     )
@@ -150,7 +161,7 @@ fun MemoryManagerScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Navigation Tabs (Memories / Notes / Backup & Restore)
+        // Navigation Tabs (Memories / Notes / Tasks & Planner / Backup & Restore)
         TabRow(
             selectedTabIndex = selectedTab,
             containerColor = NexorSurfaceDark,
@@ -169,20 +180,26 @@ fun MemoryManagerScreen(
             Tab(
                 selected = selectedTab == 0,
                 onClick = { selectedTab = 0 },
-                text = { Text("Memories (${memories.size})", fontSize = 13.sp, fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                text = { Text("Memories (${memories.size})", fontSize = 11.sp, fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(15.dp)) }
             )
             Tab(
                 selected = selectedTab == 1,
                 onClick = { selectedTab = 1 },
-                text = { Text("Notes (${notes.size})", fontSize = 13.sp, fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                text = { Text("Notes (${regularNotes.size})", fontSize = 11.sp, fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(15.dp)) }
             )
             Tab(
                 selected = selectedTab == 2,
                 onClick = { selectedTab = 2 },
-                text = { Text("Backup", fontSize = 13.sp, fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                text = { Text("Tasks (${pendingTasks.size})", fontSize = 11.sp, fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp)) }
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                text = { Text("Backup", fontSize = 11.sp, fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal) },
+                icon = { Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(15.dp)) }
             )
         }
 
@@ -273,7 +290,7 @@ fun MemoryManagerScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (notes.isEmpty()) {
+                if (regularNotes.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -292,9 +309,13 @@ fun MemoryManagerScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        items(notes) { note ->
+                        items(regularNotes) { note ->
                             NoteItemCard(
                                 note = note,
+                                onConvertToTask = {
+                                    viewModel.convertNoteToTask(note, deadline = "Today", priority = "MEDIUM")
+                                    Toast.makeText(context, "Note converted to Task!", Toast.LENGTH_SHORT).show()
+                                },
                                 onDelete = { viewModel.deleteNote(note) }
                             )
                         }
@@ -303,7 +324,71 @@ fun MemoryManagerScreen(
             }
 
             2 -> {
-                // TAB 2: BACKUP & RESTORE
+                // TAB 2: TASKS & PLANNER
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Action Items & Daily Planner",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = NexorCyanGlow
+                        )
+                        Text(
+                            text = "${pendingTasks.size} pending • ${taskNotes.size - pendingTasks.size} completed",
+                            fontSize = 11.sp,
+                            color = NexorTextMuted
+                        )
+                    }
+                    Button(
+                        onClick = { showAddTaskDialog = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("add_task_button")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add Task", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("New Task", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (taskNotes.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No tasks planned.\nSay \"Hey NR, create task finalize presentation by tomorrow\" or tap New Task.",
+                            color = NexorTextMuted,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(taskNotes) { taskNote ->
+                            TaskItemCard(
+                                task = taskNote,
+                                onToggleCompletion = { viewModel.toggleTaskCompletion(taskNote) },
+                                onDelete = { viewModel.deleteNote(taskNote) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            3 -> {
+                // TAB 3: BACKUP & RESTORE
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -543,6 +628,89 @@ fun MemoryManagerScreen(
             }
         )
     }
+
+    // Add Task Dialog
+    if (showAddTaskDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddTaskDialog = false },
+            title = { Text("Create New Task & Plan", color = NexorTextPrimary) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = newTaskTitle,
+                        onValueChange = { newTaskTitle = it },
+                        label = { Text("Task Title / Objective") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = newTaskDeadline,
+                        onValueChange = { newTaskDeadline = it },
+                        label = { Text("Deadline (e.g. Today 5 PM, Friday)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Priority Level", fontSize = 12.sp, color = NexorTextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("HIGH", "MEDIUM", "LOW").forEach { priority ->
+                            val isSelected = newTaskPriority == priority
+                            val chipColor = when (priority) {
+                                "HIGH" -> NexorCrimson
+                                "MEDIUM" -> Color(0xFFFFB300)
+                                else -> NexorNeonGreen
+                            }
+                            Surface(
+                                color = if (isSelected) chipColor.copy(alpha = 0.25f) else NexorSurfaceCard,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isSelected) chipColor else NexorSurfaceCardBorder
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { newTaskPriority = priority }
+                            ) {
+                                Text(
+                                    text = priority,
+                                    color = if (isSelected) chipColor else NexorTextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newTaskTitle.isNotBlank()) {
+                            viewModel.saveTask(newTaskTitle, newTaskDeadline, newTaskPriority)
+                            newTaskTitle = ""
+                            newTaskDeadline = ""
+                            newTaskPriority = "MEDIUM"
+                            showAddTaskDialog = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian)
+                ) {
+                    Text("Create Task")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddTaskDialog = false }) {
+                    Text("Cancel", color = NexorTextMuted)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -606,6 +774,7 @@ fun MemoryItemCard(
 @Composable
 fun NoteItemCard(
     note: NoteEntity,
+    onConvertToTask: () -> Unit,
     onDelete: () -> Unit
 ) {
     val dateStr = remember(note.timestamp) {
@@ -618,53 +787,172 @@ fun NoteItemCard(
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            color = NexorNeonGreen.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = note.tag.uppercase(),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NexorNeonGreen
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = dateStr,
+                            fontSize = 11.sp,
+                            color = NexorTextMuted
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = note.title,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = NexorTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = note.content,
+                        fontSize = 13.sp,
+                        color = NexorTextSecondary,
+                        lineHeight = 18.sp
+                    )
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete Note",
+                        tint = NexorCrimson.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                OutlinedButton(
+                    onClick = onConvertToTask,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan)
+                ) {
+                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Convert to Task", fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TaskItemCard(
+    task: NoteEntity,
+    onToggleCompletion: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isDone = task.tag == "TASK_DONE"
+    val priority = when {
+        task.tag.contains("HIGH") -> "HIGH"
+        task.tag.contains("LOW") -> "LOW"
+        else -> "MEDIUM"
+    }
+    val priorityColor = when (priority) {
+        "HIGH" -> NexorCrimson
+        "MEDIUM" -> Color(0xFFFFB300)
+        else -> NexorNeonGreen
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = if (isDone) NexorSurfaceDark else NexorSurfaceCard
+        ),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (isDone) NexorSurfaceCardBorder.copy(alpha = 0.4f) else NexorSurfaceCardBorder
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggleCompletion() }
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            IconButton(
+                onClick = onToggleCompletion,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = if (isDone) Icons.Default.CheckCircle else Icons.Default.Check,
+                    contentDescription = if (isDone) "Completed" else "Mark Complete",
+                    tint = if (isDone) NexorNeonGreen else NexorTextMuted,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
-                        color = NexorNeonGreen.copy(alpha = 0.15f),
+                        color = priorityColor.copy(alpha = 0.15f),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = note.tag.uppercase(),
+                            text = if (isDone) "COMPLETED" else "$priority PRIORITY",
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = NexorNeonGreen
+                            color = if (isDone) NexorTextMuted else priorityColor
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = dateStr,
-                        fontSize = 11.sp,
-                        color = NexorTextMuted
-                    )
+                    if (task.content.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = task.content,
+                            fontSize = 11.sp,
+                            color = NexorCyanGlow
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = note.title,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = NexorTextPrimary
-                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = note.content,
-                    fontSize = 13.sp,
-                    color = NexorTextSecondary,
-                    lineHeight = 18.sp
+                    text = task.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isDone) NexorTextMuted else NexorTextPrimary,
+                    style = if (isDone) androidx.compose.ui.text.TextStyle(
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                    ) else androidx.compose.ui.text.TextStyle()
                 )
             }
+
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Default.Delete,
-                    contentDescription = "Delete Note",
+                    contentDescription = "Delete Task",
                     tint = NexorCrimson.copy(alpha = 0.8f),
                     modifier = Modifier.size(18.dp)
                 )

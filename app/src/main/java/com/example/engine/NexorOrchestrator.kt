@@ -104,7 +104,7 @@ class NexorOrchestrator(
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.IDLE,
                         isMicActive = false,
-                        statusMessage = "Ready • Say \"Hey NR\" or tap orb"
+                        statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
                     )
                 }
                 resumeWakeWordListening()
@@ -219,34 +219,45 @@ class NexorOrchestrator(
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.IDLE,
                 isMicActive = false,
-                statusMessage = "Ready • Say \"Hey NR\" or tap orb"
+                statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
             )
             resumeWakeWordListening()
             return
         }
 
+        // Strip wake phrase prefix if user spoke "Hey NEXOR ..." or "Hey NR ..."
+        val cleanCommand = text.replace(Regex("^(?:hey\\s+nexor|hey\\s+nr|nexor|nexora)[,\\s]+", RegexOption.IGNORE_CASE), "").trim().ifBlank { text.trim() }
+
         scope.launch(Dispatchers.Main) {
+            val settings = preferencesRepository.settingsFlow.first()
+
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.PROCESSING,
-                lastRecognizedText = text,
-                statusMessage = "Processing \"$text\"…"
+                lastRecognizedText = cleanCommand,
+                statusMessage = "Processing \"$cleanCommand\"…"
             )
 
-            // Save user message to chat history
-            chatRepository.addMessage(sender = "USER", message = text, isVoice = true)
+            // Save user message to chat history if conversation memory is enabled
+            if (settings.conversationMemoryEnabled) {
+                chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = true)
+            }
 
             // 1. Check for Pending Confirmation Action ("yes", "send", "confirm", "theek hai" / "cancel", "no")
             val pending = pendingAction
             if (pending != null) {
-                handlePendingConfirmation(text, pending)
+                handlePendingConfirmation(cleanCommand, pending)
                 return@launch
             }
 
-            // 2. Try Local Intent Engine first (instant execution for phone controls, WhatsApp, alarms, battery, time)
+            // 2. Try Local Intent Engine first (instant execution for phone controls, WhatsApp, SMS, alarms, battery, time)
+            val startTime = System.currentTimeMillis()
             val memories = memoryRepository.getMemoriesSnapshot()
-            val localResult = localIntentEngine.processIntent(text, memories)
+            val localResult = localIntentEngine.processIntent(cleanCommand, memories)
 
             if (localResult.handled) {
+                val latency = System.currentTimeMillis() - startTime
+                _assistantStatus.value = _assistantStatus.value.copy(lastInferenceLatencyMs = latency)
+
                 if (localResult.requiresConfirmation && localResult.pendingAction != null) {
                     pendingAction = localResult.pendingAction
                     _assistantStatus.value = _assistantStatus.value.copy(
@@ -257,21 +268,28 @@ class NexorOrchestrator(
                 return@launch
             }
 
-            // 3. Multi-Provider AI Engine (Offline Smart by default, Local Server, or Cloud)
-            val settings = preferencesRepository.settingsFlow.first()
+            // 3. Multi-Provider AI Engine (Offline Gemma 3 1B, Offline Smart, Local Server, or Cloud)
             try {
-                val chatHistory = chatRepository.getRecentMessagesList(6)
+                val chatHistory = if (settings.conversationMemoryEnabled) {
+                    chatRepository.getRecentMessagesList(6)
+                } else emptyList()
+
                 val aiResponse = multiProviderAiEngine.generateResponse(
-                    userPrompt = text,
+                    userPrompt = cleanCommand,
                     conversationHistory = chatHistory,
                     personalMemories = memories,
                     settings = settings
                 )
+                val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
+                _assistantStatus.value = _assistantStatus.value.copy(lastInferenceLatencyMs = latency)
+
                 val actionTag = if (settings.aiProvider == "OFFLINE_GEMMA") "OFFLINE_GEMMA_RESPONSE" else "AI_CONVERSATION"
                 speakAndDisplayResponse(aiResponse, actionTag)
             } catch (e: Exception) {
                 Log.w(TAG, "AI processing failed: ${e.message}")
-                val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(text, memories)
+                val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(cleanCommand, memories)
+                val latency = System.currentTimeMillis() - startTime
+                _assistantStatus.value = _assistantStatus.value.copy(lastInferenceLatencyMs = latency)
                 speakAndDisplayResponse(fallbackResponse, "OFFLINE_RESPONSE")
             }
         }
@@ -293,6 +311,10 @@ class NexorOrchestrator(
                     val (success, reply) = whatsAppController.sendConfirmedMessage(draft)
                     speakAndDisplayResponse(reply, "WHATSAPP_SENT")
                 }
+                is PendingConfirmationAction.SendSms -> {
+                    val (success, reply) = phoneControl.sendSms(action.recipientOrNumber, action.message)
+                    speakAndDisplayResponse(reply, "SMS_SENT")
+                }
                 is PendingConfirmationAction.CallContact -> {
                     val (success, reply) = phoneControl.makeCall(action.phoneNumber ?: action.contactName)
                     speakAndDisplayResponse(reply, "CALL_PLACED")
@@ -311,9 +333,11 @@ class NexorOrchestrator(
 
     private fun speakAndDisplayResponse(responseText: String, actionType: String) {
         scope.launch(Dispatchers.Main) {
-            chatRepository.addMessage(sender = "NEXOR", message = responseText, isVoice = true, intentAction = actionType)
-
             val settings = preferencesRepository.settingsFlow.first()
+            if (settings.conversationMemoryEnabled) {
+                chatRepository.addMessage(sender = "NEXOR", message = responseText, isVoice = true, intentAction = actionType)
+            }
+
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.SPEAKING,
                 currentSpokenText = responseText,
@@ -334,7 +358,7 @@ class NexorOrchestrator(
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.IDLE,
                         isMicActive = false,
-                        statusMessage = "Ready • Say \"Hey NR\" or tap orb"
+                        statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
                     )
                     resumeWakeWordListening()
                 }

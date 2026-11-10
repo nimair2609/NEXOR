@@ -147,7 +147,7 @@ fun AssistantScreen(
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "NEXORA",
+                            text = "NEXOR",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Black,
                             color = NexorCyan,
@@ -254,10 +254,16 @@ fun AssistantScreen(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (settings.aiProvider == "OFFLINE_GEMMA")
-                            "⚡ OFFLINE AI • Gemma 3 1B LiteRT-LM Engine • 100% On-Device"
-                        else
-                            "⚡ OFFLINE AI • Local Intent & Memory Engine • Zero Cloud",
+                        text = when {
+                            settings.aiProvider == "OFFLINE_GEMMA" && status.lastInferenceLatencyMs > 0 ->
+                                "⚡ OFFLINE AI • Gemma 3 1B LiteRT-LM • ${status.lastInferenceLatencyMs}ms"
+                            settings.aiProvider == "OFFLINE_GEMMA" ->
+                                "⚡ OFFLINE AI • Gemma 3 1B LiteRT-LM Engine • 100% On-Device"
+                            status.lastInferenceLatencyMs > 0 ->
+                                "⚡ OFFLINE AI • Local Intent Engine • ${status.lastInferenceLatencyMs}ms"
+                            else ->
+                                "⚡ OFFLINE AI • Local Intent & Memory Engine • Zero Cloud"
+                        },
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = NexorNeonGreen,
@@ -328,7 +334,7 @@ fun AssistantScreen(
             isSpeakingOrListening = status.visualState == AssistantVisualState.LISTENING || status.visualState == AssistantVisualState.SPEAKING
         )
 
-        // 5. Pending Action Confirmation Card (e.g. WhatsApp Send / Call)
+        // 5. Pending Action Confirmation Card (e.g. WhatsApp Send / SMS / Call)
         AnimatedVisibility(
             visible = status.pendingAction != null,
             enter = fadeIn() + slideInVertically(),
@@ -348,6 +354,7 @@ fun AssistantScreen(
                         Text(
                             text = when (pending) {
                                 is PendingConfirmationAction.SendWhatsAppMessage -> "CONFIRM WHATSAPP MESSAGE"
+                                is PendingConfirmationAction.SendSms -> "CONFIRM SMS DISPATCH"
                                 is PendingConfirmationAction.CallContact -> "CONFIRM PHONE CALL"
                                 is PendingConfirmationAction.ClearMemory -> "CONFIRM MEMORY ERASE"
                             },
@@ -360,6 +367,7 @@ fun AssistantScreen(
                         Text(
                             text = when (pending) {
                                 is PendingConfirmationAction.SendWhatsAppMessage -> "Send to ${pending.recipientOrGroup}: \"${pending.message}\""
+                                is PendingConfirmationAction.SendSms -> "Send SMS to ${pending.recipientOrNumber}: \"${pending.message}\""
                                 is PendingConfirmationAction.CallContact -> "Place call to ${pending.contactName} (${pending.phoneNumber ?: "Contact"})?"
                                 is PendingConfirmationAction.ClearMemory -> "Erase all personal memory records from local storage?"
                             },

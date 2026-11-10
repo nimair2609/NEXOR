@@ -289,6 +289,21 @@ fun SettingsScreen(
                     "OPENAI_COMPATIBLE" -> {
                         Text("OpenAI-Compatible Cloud Endpoint", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
                         Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                openAiBaseUrlInput = "https://api.groq.com/openai/v1"
+                                openAiModelInput = "llama-3.3-70b-versatile"
+                                viewModel.applyGroqPreset(apiKeyInput)
+                                Toast.makeText(context, "Groq Preset (Llama 3.3 70B) applied!", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth().testTag("groq_preset_btn"),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyanGlow)
+                        ) {
+                            Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("⚡ Use Groq Cloud Preset (Llama 3.3 70B)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = openAiBaseUrlInput,
                             onValueChange = { openAiBaseUrlInput = it },
@@ -311,7 +326,7 @@ fun SettingsScreen(
                             value = apiKeyInput,
                             onValueChange = { apiKeyInput = it },
                             label = { Text("API Key / Bearer Token") },
-                            placeholder = { Text("sk-…") },
+                            placeholder = { Text("gsk_… or sk-…") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("openai_api_key_input")
                         )
@@ -901,6 +916,72 @@ fun SettingsScreen(
                         colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f))
                     )
                 }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 5. Local Conversation Memory & Privacy Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Security, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "LOCAL CONVERSATION MEMORY",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = NexorCyanGlow,
+                        letterSpacing = 1.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Retain Local Conversation History", fontSize = 13.sp, color = NexorTextPrimary)
+                        Text(text = "Stores conversations locally in Room DB v2 for seamless session context. Zero cloud upload.", fontSize = 11.sp, color = NexorTextMuted)
+                    }
+                    Switch(
+                        checked = settings.conversationMemoryEnabled,
+                        onCheckedChange = { viewModel.updateConversationMemoryEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f)),
+                        modifier = Modifier.testTag("conversation_memory_switch")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        viewModel.clearConversationHistory()
+                        Toast.makeText(context, "Local conversation history cleared", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                    modifier = Modifier.fillMaxWidth().testTag("clear_conversation_history_button")
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Clear Conversation History", fontWeight = FontWeight.Bold)
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "🔒 Privacy Guarantee: Offline AI modes (OFFLINE_GEMMA and OFFLINE_SMART) execute 100% locally. Passwords, auth tokens, and sensitive credentials are never stored in memory.",
+                    fontSize = 10.sp,
+                    color = NexorTextMuted
+                )
             }
         }
 
