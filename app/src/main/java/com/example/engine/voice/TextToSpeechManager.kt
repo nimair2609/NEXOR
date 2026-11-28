@@ -48,10 +48,22 @@ class TextToSpeechManager(
     private var isSpeaking = false
 
     @Volatile
+    private var isPaused = false
+
+    @Volatile
     private var currentExpectedFinalUtteranceId: String? = null
 
     @Volatile
     private var activeSpeechSessionId: Long = 0L
+
+    private var queuedSentences: List<String> = emptyList()
+    @Volatile
+    private var currentSentenceIndex: Int = 0
+    private var lastSpeechRate: Float = DEFAULT_SPEECH_RATE
+    private var lastSpeechPitch: Float = DEFAULT_SPEECH_PITCH
+    private var lastLanguageCode: String = "en-IN"
+    private var lastVoiceName: String? = null
+    private var lastSentencePauseMs: Long = DEFAULT_SENTENCE_PAUSE_MS
 
     init {
         initializeTts()
@@ -78,6 +90,10 @@ class TextToSpeechManager(
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 isSpeaking = true
+                val idx = utteranceId?.substringAfterLast("_")?.toIntOrNull()
+                if (idx != null) {
+                    currentSentenceIndex = idx
+                }
                 mainHandler.post { currentOnStart?.invoke() }
             }
 
@@ -86,6 +102,9 @@ class TextToSpeechManager(
                 if (utteranceId != null && utteranceId == currentExpectedFinalUtteranceId) {
                     Log.d(TAG, "Final utterance $utteranceId completed. Finishing speaking session.")
                     isSpeaking = false
+                    isPaused = false
+                    queuedSentences = emptyList()
+                    currentSentenceIndex = 0
                     currentExpectedFinalUtteranceId = null
                     abandonAudioFocus()
                     val callback = currentOnDone
@@ -262,52 +281,99 @@ class TextToSpeechManager(
         activeSpeechSessionId = System.currentTimeMillis()
         currentOnStart = onStart
         currentOnDone = onDone
+        queuedSentences = sentences
+        currentSentenceIndex = 0
+        isPaused = false
+        lastSpeechRate = speechRate
+        lastSpeechPitch = speechPitch
+        lastLanguageCode = languageCode
+        lastVoiceName = voiceName
+        lastSentencePauseMs = sentencePauseMs
+
+        enqueueRemainingSentences(startIndex = 0)
+    }
+
+    private fun enqueueRemainingSentences(startIndex: Int) {
+        if (!isInitialized || tts == null || startIndex >= queuedSentences.size) {
+            isSpeaking = false
+            isPaused = false
+            abandonAudioFocus()
+            val cb = currentOnDone
+            currentOnDone = null
+            currentOnStart = null
+            cb?.invoke()
+            return
+        }
 
         requestAudioFocus()
         isSpeaking = true
+        isPaused = false
 
         try {
-            val targetLocale = when (languageCode) {
+            val targetLocale = when (lastLanguageCode) {
                 "hi-IN" -> Locale.forLanguageTag("hi-IN")
                 "en-US" -> Locale.US
                 "en-GB" -> Locale.UK
                 else -> Locale.forLanguageTag("en-IN")
             }
             tts?.language = targetLocale
-            tts?.setSpeechRate(speechRate.coerceIn(0.5f, 2.0f))
-            tts?.setPitch(speechPitch.coerceIn(0.5f, 2.0f))
+            tts?.setSpeechRate(lastSpeechRate.coerceIn(0.5f, 2.0f))
+            tts?.setPitch(lastSpeechPitch.coerceIn(0.5f, 2.0f))
 
-            if (!voiceName.isNullOrBlank()) {
-                val matchedVoice = getAvailableVoices().firstOrNull { it.name == voiceName }
+            if (!lastVoiceName.isNullOrBlank()) {
+                val matchedVoice = getAvailableVoices().firstOrNull { it.name == lastVoiceName }
                 if (matchedVoice != null) {
                     tts?.voice = matchedVoice
                 }
             }
 
-            val finalIdx = sentences.size - 1
+            val finalIdx = queuedSentences.size - 1
             val finalId = "utterance_${activeSpeechSessionId}_final"
             currentExpectedFinalUtteranceId = finalId
 
-            // Queue sentences with QUEUE_ADD and silence pauses
-            for (i in sentences.indices) {
-                val sentence = sentences[i]
+            // Queue remaining sentences with QUEUE_ADD and silence pauses
+            for (i in startIndex..finalIdx) {
+                val sentence = queuedSentences[i]
                 val utteranceId = if (i == finalIdx) finalId else "utterance_${activeSpeechSessionId}_$i"
-                val queueMode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val queueMode = if (i == startIndex) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 tts?.speak(sentence, queueMode, null, utteranceId)
 
-                // Add natural pause between sentences if not last sentence
-                if (i < finalIdx && sentencePauseMs > 0) {
-                    tts?.playSilentUtterance(sentencePauseMs, TextToSpeech.QUEUE_ADD, null)
+                if (i < finalIdx && lastSentencePauseMs > 0) {
+                    tts?.playSilentUtterance(lastSentencePauseMs, TextToSpeech.QUEUE_ADD, null)
                 }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error during TTS speak", e)
             isSpeaking = false
+            isPaused = false
             currentExpectedFinalUtteranceId = null
             abandonAudioFocus()
-            onDone?.invoke()
+            currentOnDone?.invoke()
         }
     }
+
+    fun pause(): Boolean {
+        if (!isSpeaking || queuedSentences.isEmpty()) return false
+        isPaused = true
+        isSpeaking = false
+        currentExpectedFinalUtteranceId = null
+        try {
+            tts?.stop()
+        } catch (e: Exception) {
+            Log.w(TAG, "Error pausing TTS", e)
+        } finally {
+            abandonAudioFocus()
+        }
+        return true
+    }
+
+    fun resume(): Boolean {
+        if (!isPaused || queuedSentences.isEmpty()) return false
+        enqueueRemainingSentences(currentSentenceIndex.coerceIn(0, queuedSentences.lastIndex))
+        return true
+    }
+
+    fun isPaused(): Boolean = isPaused
 
     fun getAvailableVoices(): List<Voice> {
         return try {
@@ -323,6 +389,9 @@ class TextToSpeechManager(
     fun stop() {
         try {
             isSpeaking = false
+            isPaused = false
+            queuedSentences = emptyList()
+            currentSentenceIndex = 0
             currentExpectedFinalUtteranceId = null
             currentOnStart = null
             currentOnDone = null

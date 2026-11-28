@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
@@ -53,6 +55,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.voice.ElevenLabsTtsEngine
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
@@ -92,8 +95,11 @@ fun SettingsScreen(
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
+    val assistantStatus by viewModel.assistantStatus.collectAsState()
     val isTesting by viewModel.isTestingConnection.collectAsState()
     val testStatus by viewModel.connectionTestStatus.collectAsState()
+    val isTestingElevenLabs by viewModel.isTestingElevenLabs.collectAsState()
+    val elevenLabsTestResult by viewModel.elevenLabsTestResult.collectAsState()
     val modelImportState by viewModel.modelImportState.collectAsState()
     var showApiKeys by remember { mutableStateOf(false) }
 
@@ -105,6 +111,7 @@ fun SettingsScreen(
     var localServerModelInput by remember(settings.localServerModel) { mutableStateOf(settings.localServerModel) }
     var openAiBaseUrlInput by remember(settings.openAiBaseUrl) { mutableStateOf(settings.openAiBaseUrl) }
     var openAiModelInput by remember(settings.openAiModel) { mutableStateOf(settings.openAiModel) }
+    var elevenLabsBackendUrlInput by remember(settings.elevenLabsBackendUrl) { mutableStateOf(settings.elevenLabsBackendUrl) }
     var testModelPromptInput by remember { mutableStateOf("Explain what makes Gemma 3 1B special in 2 sentences.") }
 
     val modelPickerLauncher = rememberLauncherForActivityResult(
@@ -1088,12 +1095,215 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = "NATURAL PROSODY",
+                            text = if (settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true)) {
+                                "ELEVENLABS STREAM"
+                            } else {
+                                "ON-DEVICE TTS"
+                            },
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             color = NexorNeonGreen,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // ElevenLabs Neural Voice Configuration
+                Surface(
+                    color = colorScheme.surface.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Voice Output Engine",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            )
+                            Surface(
+                                color = colorScheme.primary.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "Voice ID: ${ElevenLabsTtsEngine.LOCKED_VOICE_ID} (Locked)",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("elevenlabs_locked_voice_badge")
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        val ttsProviders = listOf(
+                            "ELEVENLABS" to "ElevenLabs Streaming (English & Hinglish)",
+                            "ANDROID_TTS" to "On-Device Android TTS (Offline)"
+                        )
+                        ttsProviders.forEach { (code, label) ->
+                            val isSelected = settings.ttsProvider.equals(code, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { viewModel.updateTtsProvider(code) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = { viewModel.updateTtsProvider(code) },
+                                    colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
+                                )
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    color = if (isSelected) colorScheme.primary else colorScheme.onSurface
+                                )
+                            }
+                        }
+
+                        if (settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true)) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Multilingual Model",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val elModels = listOf(
+                                ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2 to "eleven_multilingual_v2 (Best English & Hinglish)",
+                                ElevenLabsTtsEngine.MODEL_FLASH_V2_5 to "eleven_flash_v2_5 (Ultra-Low Latency)"
+                            )
+                            elModels.forEach { (modelCode, modelLabel) ->
+                                val isSelected = settings.elevenLabsModelId == modelCode
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { viewModel.updateElevenLabsModelId(modelCode) }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { viewModel.updateElevenLabsModelId(modelCode) },
+                                        colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
+                                    )
+                                    Text(
+                                        text = modelLabel,
+                                        fontSize = 11.sp,
+                                        color = if (isSelected) colorScheme.primary else colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = elevenLabsBackendUrlInput,
+                                onValueChange = { elevenLabsBackendUrlInput = it },
+                                label = { Text("Secure Backend Proxy URL (HTTPS)", fontSize = 11.sp) },
+                                placeholder = { Text("https://your-nexor-tts-proxy.run.app", fontSize = 11.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colorScheme.primary,
+                                    unfocusedBorderColor = colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("elevenlabs_backend_url_input")
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Security: ELEVENLABS_API_KEY stays exclusively on your backend server — zero credentials stored in the APK.",
+                                fontSize = 10.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        viewModel.updateElevenLabsBackendUrl(elevenLabsBackendUrlInput)
+                                        Toast.makeText(context, "Saved ElevenLabs proxy URL", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("save_elevenlabs_url_btn")
+                                ) {
+                                    Text("Save Proxy URL", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.updateElevenLabsBackendUrl(elevenLabsBackendUrlInput)
+                                        viewModel.testElevenLabsVoiceConnection(
+                                            customBackendUrl = elevenLabsBackendUrlInput,
+                                            customModelId = settings.elevenLabsModelId
+                                        )
+                                    },
+                                    enabled = !isTestingElevenLabs,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("test_elevenlabs_voice_btn")
+                                ) {
+                                    if (isTestingElevenLabs) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Testing…", fontSize = 12.sp)
+                                    } else {
+                                        Icon(Icons.Default.NetworkCheck, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Test Voice", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
+                            elevenLabsTestResult?.let { testRes ->
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Surface(
+                                    color = if (testRes.success) NexorNeonGreen.copy(alpha = 0.14f) else NexorCrimson.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (testRes.success) NexorNeonGreen.copy(alpha = 0.5f) else NexorCrimson.copy(alpha = 0.5f)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("elevenlabs_test_result_banner")
+                                ) {
+                                    Text(
+                                        text = testRes.message,
+                                        fontSize = 11.sp,
+                                        color = if (testRes.success) NexorNeonGreen else NexorCrimson,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1260,20 +1470,41 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Voice Preview Buttons
+                // Voice Preview & Playback Controls (Play / Pause / Resume / Stop)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { viewModel.previewVoice() },
+                        onClick = {
+                            if (assistantStatus.isTtsPaused) {
+                                viewModel.resumeSpeaking()
+                            } else {
+                                viewModel.previewVoice()
+                            }
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f).testTag("preview_voice_btn")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = "Preview Voice", fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (assistantStatus.isTtsPaused) "Resume" else "Play",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { viewModel.pauseSpeaking() },
+                        enabled = assistantStatus.isTtsSpeaking && !assistantStatus.isTtsPaused,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f).testTag("pause_voice_btn")
+                    ) {
+                        Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = "Pause", fontSize = 12.sp)
                     }
 
                     OutlinedButton(
@@ -1282,7 +1513,9 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f).testTag("stop_voice_btn")
                     ) {
-                        Text(text = "Stop Audio")
+                        Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(text = "Stop", fontSize = 12.sp)
                     }
                 }
             }

@@ -34,6 +34,9 @@ data class NexorSettings(
     val ttsLanguage: String = "en-IN",
     val preferredResponseLanguage: String = "AUTO", // AUTO, en-IN, hi-IN, en-US
     val ttsVoiceName: String = "",
+    val ttsProvider: String = "ELEVENLABS", // ELEVENLABS or ANDROID_TTS
+    val elevenLabsBackendUrl: String = "", // HTTPS secure proxy URL (ELEVENLABS_API_KEY lives exclusively on backend)
+    val elevenLabsModelId: String = "eleven_multilingual_v2", // eleven_multilingual_v2 or eleven_flash_v2_5
     val autoSpeakResponse: Boolean = true,
     val spokenResponseEnabled: Boolean = true,
     val emergencyMicMute: Boolean = false,
@@ -74,6 +77,9 @@ class NexorPreferencesRepository(
         val TTS_LANGUAGE = stringPreferencesKey("tts_language")
         val PREFERRED_RESPONSE_LANG = stringPreferencesKey("preferred_response_lang")
         val TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
+        val TTS_PROVIDER = stringPreferencesKey("tts_provider")
+        val ELEVENLABS_BACKEND_URL = stringPreferencesKey("elevenlabs_backend_url")
+        val ELEVENLABS_MODEL_ID = stringPreferencesKey("elevenlabs_model_id")
         val AUTO_SPEAK_RESPONSE = booleanPreferencesKey("auto_speak_response")
         val SPOKEN_RESPONSE_ENABLED = booleanPreferencesKey("spoken_response_enabled")
         val EMERGENCY_MIC_MUTE = booleanPreferencesKey("emergency_mic_mute")
@@ -117,6 +123,10 @@ class NexorPreferencesRepository(
             ttsLanguage = prefs[Keys.TTS_LANGUAGE] ?: "en-IN",
             preferredResponseLanguage = prefs[Keys.PREFERRED_RESPONSE_LANG] ?: "AUTO",
             ttsVoiceName = prefs[Keys.TTS_VOICE_NAME] ?: "",
+            ttsProvider = prefs[Keys.TTS_PROVIDER] ?: "ELEVENLABS",
+            elevenLabsBackendUrl = prefs[Keys.ELEVENLABS_BACKEND_URL] ?: "",
+            elevenLabsModelId = (prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2")
+                .ifBlank { "eleven_multilingual_v2" },
             autoSpeakResponse = prefs[Keys.AUTO_SPEAK_RESPONSE] ?: true,
             spokenResponseEnabled = prefs[Keys.SPOKEN_RESPONSE_ENABLED] ?: true,
             emergencyMicMute = prefs[Keys.EMERGENCY_MIC_MUTE] ?: false,
@@ -223,6 +233,20 @@ class NexorPreferencesRepository(
 
     suspend fun updateTtsVoiceName(voiceName: String) {
         context.dataStore.edit { it[Keys.TTS_VOICE_NAME] = voiceName }
+    }
+
+    suspend fun updateTtsProvider(provider: String) {
+        val clean = if (provider.equals("ANDROID_TTS", ignoreCase = true)) "ANDROID_TTS" else "ELEVENLABS"
+        context.dataStore.edit { it[Keys.TTS_PROVIDER] = clean }
+    }
+
+    suspend fun updateElevenLabsBackendUrl(url: String) {
+        context.dataStore.edit { it[Keys.ELEVENLABS_BACKEND_URL] = url.trim() }
+    }
+
+    suspend fun updateElevenLabsModelId(modelId: String) {
+        val clean = modelId.trim().ifBlank { "eleven_multilingual_v2" }
+        context.dataStore.edit { it[Keys.ELEVENLABS_MODEL_ID] = clean }
     }
 
     suspend fun updateAutoSpeakResponse(enabled: Boolean) {

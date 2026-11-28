@@ -23,6 +23,10 @@ data class AssistantStatus(
     val lastInferenceLatencyMs: Long = 0L,
     val currentSessionId: Long = 0L,
     val isTtsSpeaking: Boolean = false,
+    val isTtsPaused: Boolean = false,
+    val ttsPlaybackState: String = "IDLE", // IDLE, BUFFERING, PLAYING, PAUSED, ERROR
+    val activeTtsProvider: String = "ELEVENLABS",
+    val lastTtsError: String? = null,
     val audioFocusAcquired: Boolean = false,
     val hardwareEchoCancellationSupported: Boolean = false,
     val hardwareNoiseSuppressionSupported: Boolean = false,

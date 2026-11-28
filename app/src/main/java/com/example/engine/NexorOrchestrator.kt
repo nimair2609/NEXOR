@@ -27,7 +27,9 @@ import com.example.engine.control.action.ActionEngines
 import com.example.engine.control.action.ActionRegistry
 import com.example.engine.search.InternetSearchEngine
 import com.example.engine.search.SearchResultItem
+import com.example.data.repository.NexorSettings
 import com.example.engine.voice.AudioFeatures
+import com.example.engine.voice.ElevenLabsTtsEngine
 import com.example.engine.voice.SpeakerVerifier
 import com.example.engine.voice.SpeechRecognitionManager
 import com.example.engine.voice.TextToSpeechManager
@@ -95,10 +97,14 @@ class NexorOrchestrator(
     private var speechRecognizer: SpeechRecognitionManager? = null
     var ttsManager: TextToSpeechManager? = null
         private set
+    val elevenLabsTts = ElevenLabsTtsEngine(context = context, cryptoManager = cryptoManager)
     var wakeWordDetector: WakeWordDetector? = null
         private set
 
     private var isInitialized = false
+
+    private fun isAnyTtsSpeaking(): Boolean =
+        ttsManager?.isSpeaking() == true || elevenLabsTts.isSpeaking()
 
     private var sessionCounter = 0L
     @Volatile
@@ -172,7 +178,7 @@ class NexorOrchestrator(
                     Log.d(TAG, "Ignoring final recognition result for stale session $sessId")
                     return@SpeechRecognitionManager
                 }
-                if (_assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                if (_assistantStatus.value.visualState == AssistantVisualState.SPEAKING || isAnyTtsSpeaking()) {
                     Log.d(TAG, "Ignoring final recognition result during active SPEAKING state to prevent echo")
                     return@SpeechRecognitionManager
                 }
@@ -239,7 +245,7 @@ class NexorOrchestrator(
             val settings = preferencesRepository.settingsFlow.first()
             if (settings.emergencyMicMute) return@launch
 
-            if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+            if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                 Log.d(TAG, "Wake word trigger rejected: TTS is actively speaking")
                 return@launch
             }
@@ -264,11 +270,15 @@ class NexorOrchestrator(
             waitingTransitionJob?.cancel()
             pauseWakeWordListening()
             ttsManager?.stop()
+            elevenLabsTts.stop()
 
             val newSession = nextSessionId()
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.LISTENING,
                 isMicActive = true,
+                isTtsSpeaking = false,
+                isTtsPaused = false,
+                ttsPlaybackState = "IDLE",
                 statusMessage = "Hey! How can I help you?",
                 currentSessionId = newSession
             )
@@ -294,11 +304,15 @@ class NexorOrchestrator(
             waitingTransitionJob?.cancel()
             pauseWakeWordListening()
             ttsManager?.stop()
+            elevenLabsTts.stop()
 
             val newSession = nextSessionId()
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.LISTENING,
                 isMicActive = true,
+                isTtsSpeaking = false,
+                isTtsPaused = false,
+                ttsPlaybackState = "IDLE",
                 statusMessage = "Listening…",
                 currentSessionId = newSession
             )
@@ -317,12 +331,74 @@ class NexorOrchestrator(
         resumeWakeWordListening()
     }
 
-    fun stopSpeaking() {
+    fun pauseSpeaking(): Boolean {
+        val pausedElevenLabs = elevenLabsTts.pause()
+        val pausedLocal = if (!pausedElevenLabs) (ttsManager?.pause() == true) else false
+        if (!pausedElevenLabs && !pausedLocal) return false
+
         waitingTransitionJob?.cancel()
+        _assistantStatus.value = _assistantStatus.value.copy(
+            visualState = AssistantVisualState.IDLE,
+            isTtsSpeaking = false,
+            isTtsPaused = true,
+            ttsPlaybackState = "PAUSED",
+            statusMessage = "Speech paused • Tap Play to resume"
+        )
+        return true
+    }
+
+    fun resumeSpeaking(): Boolean {
+        if (elevenLabsTts.resume()) {
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.SPEAKING,
+                isTtsSpeaking = true,
+                isTtsPaused = false,
+                ttsPlaybackState = "PLAYING",
+                statusMessage = "Speaking (ElevenLabs)…"
+            )
+            return true
+        }
+        if (ttsManager?.resume() == true) {
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.SPEAKING,
+                isTtsSpeaking = true,
+                isTtsPaused = false,
+                ttsPlaybackState = "PLAYING",
+                statusMessage = "Speaking…"
+            )
+            return true
+        }
+        val lastSpoken = _assistantStatus.value.currentSpokenText
+        if (lastSpoken.isNotBlank()) {
+            replayMessage(lastSpoken)
+            return true
+        }
+        return false
+    }
+
+    fun interruptSpeakingAndListen() {
+        waitingTransitionJob?.cancel()
+        elevenLabsTts.interrupt()
         ttsManager?.stop()
         _assistantStatus.value = _assistantStatus.value.copy(
             visualState = AssistantVisualState.IDLE,
             isTtsSpeaking = false,
+            isTtsPaused = false,
+            ttsPlaybackState = "IDLE",
+            streamingText = ""
+        )
+        startManualListening()
+    }
+
+    fun stopSpeaking() {
+        waitingTransitionJob?.cancel()
+        elevenLabsTts.stop()
+        ttsManager?.stop()
+        _assistantStatus.value = _assistantStatus.value.copy(
+            visualState = AssistantVisualState.IDLE,
+            isTtsSpeaking = false,
+            isTtsPaused = false,
+            ttsPlaybackState = "IDLE",
             streamingText = "",
             statusMessage = "Ready • Say \"Hey NR\" or tap mic"
         )
@@ -331,7 +407,7 @@ class NexorOrchestrator(
 
     fun replayLastResponse() {
         val text = _assistantStatus.value.currentSpokenText
-        if (!text.isNullOrBlank()) {
+        if (text.isNotBlank()) {
             replayMessage(text)
         }
     }
@@ -343,30 +419,10 @@ class NexorOrchestrator(
             speechRecognizer?.stopListening()
             pauseWakeWordListening()
             waitingTransitionJob?.cancel()
-
-            _assistantStatus.value = _assistantStatus.value.copy(
-                visualState = AssistantVisualState.SPEAKING,
-                isTtsSpeaking = true,
-                currentSpokenText = text,
-                statusMessage = "Replaying response…"
-            )
-
-            ttsManager?.speak(
+            speakTextWithRouting(
                 text = text,
-                speechRate = settings.speechRate,
-                speechPitch = settings.speechPitch,
-                languageCode = settings.ttsLanguage,
-                voiceName = settings.ttsVoiceName.ifBlank { null },
-                sentencePauseMs = settings.sentencePauseMs,
-                onStart = {
-                    _assistantStatus.value = _assistantStatus.value.copy(
-                        visualState = AssistantVisualState.SPEAKING,
-                        isTtsSpeaking = true
-                    )
-                },
-                onDone = {
-                    handleSpeakingFinished()
-                }
+                settings = settings,
+                statusLabel = "Replaying response…"
             )
         }
     }
@@ -375,11 +431,14 @@ class NexorOrchestrator(
         waitingTransitionJob?.cancel()
         speechRecognizer?.stopListening()
         wakeWordDetector?.stopListening()
+        elevenLabsTts.stop()
         ttsManager?.stop()
         _assistantStatus.value = _assistantStatus.value.copy(
             visualState = AssistantVisualState.IDLE,
             isMicActive = false,
             isTtsSpeaking = false,
+            isTtsPaused = false,
+            ttsPlaybackState = "IDLE",
             statusMessage = "Microphone muted (Emergency shutdown)"
         )
     }
@@ -862,6 +921,9 @@ class NexorOrchestrator(
             if (!settings.spokenResponseEnabled) {
                 _assistantStatus.value = _assistantStatus.value.copy(
                     visualState = AssistantVisualState.IDLE,
+                    isTtsSpeaking = false,
+                    isTtsPaused = false,
+                    ttsPlaybackState = "IDLE",
                     currentSpokenText = responseText,
                     statusMessage = "Ready • Say \"Hey NR\" or tap mic"
                 )
@@ -871,16 +933,153 @@ class NexorOrchestrator(
 
             speechRecognizer?.stopListening()
             pauseWakeWordListening()
+            speakTextWithRouting(
+                text = responseText,
+                settings = settings,
+                statusLabel = "Speaking…"
+            )
+        }
+    }
 
+    private fun speakTextWithRouting(
+        text: String,
+        settings: NexorSettings,
+        statusLabel: String
+    ) {
+        elevenLabsTts.stop()
+        ttsManager?.stop()
+
+        val useElevenLabs = settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true)
+        if (useElevenLabs) {
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.SPEAKING,
                 isTtsSpeaking = true,
-                currentSpokenText = responseText,
-                statusMessage = "Speaking…"
+                isTtsPaused = false,
+                ttsPlaybackState = "BUFFERING",
+                activeTtsProvider = "ELEVENLABS",
+                lastTtsError = null,
+                currentSpokenText = text,
+                statusMessage = "Streaming ElevenLabs voice…"
+            )
+
+            elevenLabsTts.speakStreaming(
+                scope = scope,
+                backendUrl = settings.elevenLabsBackendUrl,
+                text = text,
+                modelId = settings.elevenLabsModelId,
+                speechRate = settings.speechRate,
+                onStateChanged = { state ->
+                    when (state) {
+                        ElevenLabsTtsEngine.PlaybackState.STREAMING_BUFFERING -> {
+                            _assistantStatus.value = _assistantStatus.value.copy(
+                                visualState = AssistantVisualState.SPEAKING,
+                                isTtsSpeaking = true,
+                                isTtsPaused = false,
+                                ttsPlaybackState = "BUFFERING"
+                            )
+                        }
+                        ElevenLabsTtsEngine.PlaybackState.PLAYING -> {
+                            _assistantStatus.value = _assistantStatus.value.copy(
+                                visualState = AssistantVisualState.SPEAKING,
+                                isTtsSpeaking = true,
+                                isTtsPaused = false,
+                                ttsPlaybackState = "PLAYING",
+                                statusMessage = statusLabel
+                            )
+                        }
+                        ElevenLabsTtsEngine.PlaybackState.PAUSED -> {
+                            _assistantStatus.value = _assistantStatus.value.copy(
+                                visualState = AssistantVisualState.IDLE,
+                                isTtsSpeaking = false,
+                                isTtsPaused = true,
+                                ttsPlaybackState = "PAUSED",
+                                statusMessage = "Speech paused • Tap Play to resume"
+                            )
+                        }
+                        ElevenLabsTtsEngine.PlaybackState.IDLE -> {
+                            _assistantStatus.value = _assistantStatus.value.copy(
+                                isTtsPaused = false,
+                                ttsPlaybackState = "IDLE"
+                            )
+                        }
+                        ElevenLabsTtsEngine.PlaybackState.ERROR -> {
+                            _assistantStatus.value = _assistantStatus.value.copy(
+                                isTtsPaused = false,
+                                ttsPlaybackState = "ERROR"
+                            )
+                        }
+                    }
+                },
+                onStart = {
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.SPEAKING,
+                        isTtsSpeaking = true,
+                        isTtsPaused = false,
+                        ttsPlaybackState = "PLAYING",
+                        statusMessage = statusLabel
+                    )
+                },
+                onDone = {
+                    handleSpeakingFinished()
+                },
+                onError = { err ->
+                    Log.w(TAG, "ElevenLabs TTS fallback triggered: $err")
+                    val stillExpectingSpeech = _assistantStatus.value.visualState == AssistantVisualState.SPEAKING ||
+                        _assistantStatus.value.ttsPlaybackState in listOf("BUFFERING", "PLAYING", "ERROR")
+                    if (!stillExpectingSpeech) return@speakStreaming
+
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        lastTtsError = err,
+                        activeTtsProvider = "ANDROID_TTS",
+                        ttsPlaybackState = "PLAYING",
+                        statusMessage = "Fallback voice active"
+                    )
+                    val localTts = ttsManager
+                    if (localTts != null) {
+                        localTts.speak(
+                            text = text,
+                            speechRate = settings.speechRate,
+                            speechPitch = settings.speechPitch,
+                            languageCode = settings.ttsLanguage,
+                            voiceName = settings.ttsVoiceName.ifBlank { null },
+                            sentencePauseMs = settings.sentencePauseMs,
+                            onStart = {
+                                _assistantStatus.value = _assistantStatus.value.copy(
+                                    visualState = AssistantVisualState.SPEAKING,
+                                    isTtsSpeaking = true,
+                                    isTtsPaused = false,
+                                    ttsPlaybackState = "PLAYING"
+                                )
+                            },
+                            onDone = {
+                                handleSpeakingFinished()
+                            }
+                        )
+                    } else {
+                        _assistantStatus.value = _assistantStatus.value.copy(
+                            visualState = AssistantVisualState.IDLE,
+                            isTtsSpeaking = false,
+                            isTtsPaused = false,
+                            ttsPlaybackState = "ERROR",
+                            statusMessage = err
+                        )
+                    }
+                }
+            )
+        } else {
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.SPEAKING,
+                isTtsSpeaking = true,
+                isTtsPaused = false,
+                ttsPlaybackState = "PLAYING",
+                activeTtsProvider = "ANDROID_TTS",
+                lastTtsError = null,
+                currentSpokenText = text,
+                statusMessage = statusLabel
             )
 
             ttsManager?.speak(
-                text = responseText,
+                text = text,
                 speechRate = settings.speechRate,
                 speechPitch = settings.speechPitch,
                 languageCode = settings.ttsLanguage,
@@ -889,7 +1088,9 @@ class NexorOrchestrator(
                 onStart = {
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.SPEAKING,
-                        isTtsSpeaking = true
+                        isTtsSpeaking = true,
+                        isTtsPaused = false,
+                        ttsPlaybackState = "PLAYING"
                     )
                 },
                 onDone = {
@@ -907,6 +1108,8 @@ class NexorOrchestrator(
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.WAITING,
                 isTtsSpeaking = false,
+                isTtsPaused = false,
+                ttsPlaybackState = "IDLE",
                 isMicActive = false,
                 statusMessage = if (settings.continuousConversationEnabled) "Waiting for speech…" else "Ready"
             )
@@ -957,7 +1160,7 @@ class NexorOrchestrator(
             if (!hasRecordAudioPermission() || isEnrollingVoice) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
-                if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                     return@launch
                 }
                 wakeWordDetector?.startListening(scope, sensitivity)
@@ -974,7 +1177,7 @@ class NexorOrchestrator(
             if (!hasRecordAudioPermission() || isEnrollingVoice) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
-                if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
+                if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                     return@launch
                 }
                 wakeWordDetector?.startListening(scope, settings.wakeWordSensitivity)
@@ -987,6 +1190,7 @@ class NexorOrchestrator(
         waitingTransitionJob?.cancel()
         speechRecognizer?.destroy()
         wakeWordDetector?.stopListening()
+        elevenLabsTts.stop()
         ttsManager?.shutdown()
         isInitialized = false
     }

@@ -30,6 +30,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.voice.ElevenLabsTtsEngine
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -156,6 +157,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     val connectionTestStatus = MutableStateFlow<String?>(null)
     val isTestingConnection = MutableStateFlow(false)
+    val isTestingElevenLabs = MutableStateFlow(false)
+    val elevenLabsTestResult = MutableStateFlow<ElevenLabsTtsEngine.ConnectionTestResult?>(null)
     val backupRestoreStatus = MutableStateFlow<String?>(null)
 
     // Temporary enrollment storage
@@ -169,13 +172,12 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onOrbTapped() {
-        val current = assistantStatus.value.visualState
-        when (current) {
-            AssistantVisualState.LISTENING -> orchestrator.stopManualListening()
-            AssistantVisualState.SPEAKING -> {
-                orchestrator.stopSpeaking()
-                orchestrator.startManualListening()
-            }
+        val status = assistantStatus.value
+        val current = status.visualState
+        when {
+            current == AssistantVisualState.LISTENING -> orchestrator.stopManualListening()
+            current == AssistantVisualState.SPEAKING || status.isTtsSpeaking || status.isTtsPaused ->
+                orchestrator.interruptSpeakingAndListen()
             else -> orchestrator.startManualListening()
         }
     }
@@ -1043,6 +1045,55 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.updateTtsVoiceName(voiceName) }
     }
 
+    fun updateTtsProvider(provider: String) {
+        viewModelScope.launch {
+            prefsRepo.updateTtsProvider(provider)
+            privacyAuditRepo.logEvent("TTS_PROVIDER_UPDATED", "Switched voice synthesis engine to $provider")
+        }
+    }
+
+    fun updateElevenLabsBackendUrl(url: String) {
+        viewModelScope.launch {
+            prefsRepo.updateElevenLabsBackendUrl(url)
+            elevenLabsTestResult.value = null
+            privacyAuditRepo.logEvent("ELEVENLABS_PROXY_UPDATED", "Updated secure ElevenLabs backend proxy URL")
+        }
+    }
+
+    fun updateElevenLabsModelId(modelId: String) {
+        viewModelScope.launch {
+            prefsRepo.updateElevenLabsModelId(modelId)
+        }
+    }
+
+    fun clearElevenLabsTestStatus() {
+        elevenLabsTestResult.value = null
+    }
+
+    fun testElevenLabsVoiceConnection(
+        customBackendUrl: String? = null,
+        customModelId: String? = null
+    ) {
+        viewModelScope.launch {
+            isTestingElevenLabs.value = true
+            val currentSettings = settings.value
+            val targetUrl = customBackendUrl?.trim() ?: currentSettings.elevenLabsBackendUrl
+            val targetModel = customModelId?.trim()?.ifBlank { currentSettings.elevenLabsModelId }
+                ?: currentSettings.elevenLabsModelId
+
+            val result = orchestrator.elevenLabsTts.testVoiceConnection(
+                backendUrl = targetUrl,
+                modelId = targetModel
+            )
+            elevenLabsTestResult.value = result
+            isTestingElevenLabs.value = false
+            privacyAuditRepo.logEvent(
+                "ELEVENLABS_VOICE_TEST",
+                "Voice ${ElevenLabsTtsEngine.LOCKED_VOICE_ID} test success=${result.success}: ${result.message}"
+            )
+        }
+    }
+
     fun updateAutoSpeakResponse(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.updateAutoSpeakResponse(enabled) }
     }
@@ -1059,16 +1110,22 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.updateCustomApiKey(key) }
     }
 
-    fun previewVoice(sampleText: String = "Hello! I am NEXOR, your personal AI assistant. How can I help you today?") {
-        val s = settings.value
-        orchestrator.ttsManager?.speak(
-            text = sampleText,
-            speechRate = s.speechRate,
-            speechPitch = s.speechPitch,
-            languageCode = s.ttsLanguage,
-            voiceName = s.ttsVoiceName.ifBlank { null },
-            sentencePauseMs = s.sentencePauseMs
-        )
+    fun previewVoice(
+        sampleText: String = "Hello! Main NEXOR hoon, your personal AI assistant. How can I help you today?"
+    ) {
+        orchestrator.replayMessage(sampleText)
+    }
+
+    fun pauseSpeaking() {
+        orchestrator.pauseSpeaking()
+    }
+
+    fun resumeSpeaking() {
+        orchestrator.resumeSpeaking()
+    }
+
+    fun interruptAndListen() {
+        orchestrator.interruptSpeakingAndListen()
     }
 
     fun stopSpeaking() {

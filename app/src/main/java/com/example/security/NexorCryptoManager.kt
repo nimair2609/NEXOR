@@ -166,11 +166,12 @@ class NexorCryptoManager {
 
     fun sanitizeErrorMessage(error: Throwable?, fallback: String = "Operation failed"): String {
         val raw = error?.localizedMessage ?: return fallback
-        // Redact any bearer tokens or key query strings
+        // Redact any bearer tokens, API keys, or query strings
         return raw
             .replace(Regex("AIza[0-9A-Za-z_-]{20,}"), "[REDACTED_KEY]")
             .replace(Regex("gsk_[0-9A-Za-z_-]{15,}"), "[REDACTED_KEY]")
-            .replace(Regex("sk-[0-9A-Za-z_-]{15,}"), "[REDACTED_KEY]")
+            .replace(Regex("sk[-_][0-9A-Za-z_-]{15,}"), "[REDACTED_KEY]")
+            .replace(Regex("(xi-api-key\\s*[:=]\\s*)[^\\s,;]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
             .replace(Regex("Bearer\\s+[0-9A-Za-z._-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
             .replace(Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
     }

@@ -11,6 +11,7 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.NexorDatabase
+import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MemoryRepository
@@ -29,6 +30,7 @@ import com.example.engine.control.action.ActionEngines
 import com.example.engine.control.action.ActionRegistry
 import com.example.engine.search.InternetSearchEngine
 import com.example.engine.search.SearchResultItem
+import com.example.engine.voice.ElevenLabsTtsEngine
 import com.example.engine.voice.SpeakerVerifier
 import com.example.engine.voice.WakeWordDetector
 import com.example.security.NexorCryptoManager
@@ -732,6 +734,199 @@ class NexorProductionUpgradeTest {
             assertTrue(
                 orchestrator.assistantStatus.value.statusMessage.contains("permission", ignoreCase = true)
             )
+        } finally {
+            orchestrator.shutdown()
+            testScope.cancel()
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. ElevenLabs Official Streaming TTS, Locked Voice & Backend-Only Key Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `elevenLabsTtsEngine locks voice P1bg08DkjqiVEzOn76yG and validates multilingual models and chunking`() {
+        val engine = ElevenLabsTtsEngine(context = context, cryptoManager = cryptoManager)
+
+        assertEquals("P1bg08DkjqiVEzOn76yG", ElevenLabsTtsEngine.LOCKED_VOICE_ID)
+        assertEquals("eleven_multilingual_v2", engine.normalizeModelId("unsupported_model"))
+        assertEquals("eleven_flash_v2_5", engine.normalizeModelId("eleven_flash_v2_5"))
+
+        val payload = engine.buildStreamRequestPayload(
+            text = "Namaste! Main NEXOR hoon.",
+            modelId = ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2,
+            speechRate = 0.92f
+        )
+        assertEquals("P1bg08DkjqiVEzOn76yG", payload.getString("voice_id"))
+        assertEquals("eleven_multilingual_v2", payload.getString("model_id"))
+        assertEquals("mp3_44100_128", payload.getString("output_format"))
+
+        val chunks = engine.splitIntoStreamingChunks(
+            "**Namaste!** Main NEXOR hoon. Aaj aap kaise hain? `code` Let's check [Google](https://google.com)."
+        )
+        assertTrue(chunks.isNotEmpty())
+        assertFalse(chunks.joinToString(" ").contains("**"))
+        assertFalse(chunks.joinToString(" ").contains("`code`"))
+        assertTrue(chunks.joinToString(" ").contains("Google"))
+    }
+
+    @Test
+    fun `elevenLabsTtsEngine never sends xi-api-key header from Android and verifies voice connection`() = runBlocking {
+        val capturedHeaders = mutableListOf<Pair<String, String>>()
+        val capturedUrls = mutableListOf<String>()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                capturedUrls.add(req.url.toString())
+                req.headers.forEach { capturedHeaders.add(it.first.lowercase() to it.second) }
+
+                val body = when {
+                    req.url.toString().contains("/api/tts/test") ->
+                        """{"ok":true,"voiceId":"P1bg08DkjqiVEzOn76yG","voiceName":"NEXOR Official","modelId":"eleven_multilingual_v2"}"""
+                    else -> """{"error":"unexpected"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val engine = ElevenLabsTtsEngine(
+            context = context,
+            cryptoManager = cryptoManager,
+            client = mockClient,
+            appCheckTokenProvider = { "mock_app_check_jwt" }
+        )
+
+        val result = engine.testVoiceConnection("https://nexor-proxy.example.com", ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2)
+        assertTrue(result.success)
+        assertEquals("P1bg08DkjqiVEzOn76yG", result.voiceId)
+        assertEquals("NEXOR Official", result.voiceName)
+        assertTrue(capturedUrls.first().contains("voice_id=P1bg08DkjqiVEzOn76yG"))
+        assertFalse("Android must never send xi-api-key header", capturedHeaders.any { it.first == "xi-api-key" })
+        assertTrue("Firebase App Check token should be forwarded to proxy", capturedHeaders.any {
+            it.first == "x-firebase-appcheck" && it.second == "mock_app_check_jwt"
+        })
+    }
+
+    @Test
+    fun `elevenLabsTtsEngine reports clear errors on missing proxy, voice mismatch, HTTP 503, and IOException`() = runBlocking {
+        val unconfiguredEngine = ElevenLabsTtsEngine(context = context, cryptoManager = cryptoManager)
+        val blankRes = unconfiguredEngine.testVoiceConnection("")
+        assertFalse(blankRes.success)
+        assertTrue(blankRes.message.contains("not set", ignoreCase = true))
+
+        val mismatchClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"ok":true,"voiceId":"OTHER_VOICE_ID"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val mismatchRes = ElevenLabsTtsEngine(context, cryptoManager, mismatchClient)
+            .testVoiceConnection("https://nexor-proxy.example.com")
+        assertFalse(mismatchRes.success)
+        assertTrue(mismatchRes.message.contains("mismatch", ignoreCase = true))
+
+        val server503Client = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(503)
+                    .message("Service Unavailable")
+                    .body("""{"error":"ELEVENLABS_API_KEY missing on backend"}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val err503 = ElevenLabsTtsEngine(context, cryptoManager, server503Client)
+            .testVoiceConnection("https://nexor-proxy.example.com")
+        assertFalse(err503.success)
+        assertEquals(503, err503.httpStatus)
+        assertTrue(err503.message.contains("ELEVENLABS_API_KEY", ignoreCase = true))
+
+        val ioErrorClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { throw IOException("Connection reset by peer") })
+            .build()
+        val ioRes = ElevenLabsTtsEngine(context, cryptoManager, ioErrorClient)
+            .testVoiceConnection("https://nexor-proxy.example.com")
+        assertFalse(ioRes.success)
+        assertTrue(ioRes.message.contains("failed", ignoreCase = true))
+    }
+
+    @Test
+    fun `preferences repository defaults to ElevenLabs multilingual and BuildConfig has zero ElevenLabs secret`() = runBlocking {
+        val prefs = NexorPreferencesRepository(context, cryptoManager)
+        val initial = prefs.settingsFlow.first()
+        assertEquals("ELEVENLABS", initial.ttsProvider)
+        assertEquals("eleven_multilingual_v2", initial.elevenLabsModelId)
+
+        prefs.updateElevenLabsBackendUrl("https://tts.nexor.internal")
+        prefs.updateElevenLabsModelId("eleven_flash_v2_5")
+        val updated = prefs.settingsFlow.first()
+        assertEquals("https://tts.nexor.internal", updated.elevenLabsBackendUrl)
+        assertEquals("eleven_flash_v2_5", updated.elevenLabsModelId)
+
+        val fieldNames = BuildConfig::class.java.declaredFields.map { it.name.uppercase() }
+        assertFalse("ELEVENLABS_API_KEY must never exist in BuildConfig", fieldNames.any { it.contains("ELEVENLABS") })
+    }
+
+    @Test
+    fun `orchestrator preserves conversation context and handles ElevenLabs fallback and playback controls`() = runBlocking {
+        val testScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+        val prefsRepo = NexorPreferencesRepository(context, cryptoManager)
+        val memoryRepo = MemoryRepository(database.memoryDao(), cryptoManager)
+        val noteRepo = NoteRepository(database.noteDao(), cryptoManager)
+        val chatRepo = ChatRepository(database.chatDao(), cryptoManager)
+        val notifRepo = NotificationRepository(database.notificationDao(), cryptoManager)
+        val voiceRepo = VoiceAuthRepository(database.voiceProfileDao())
+
+        val orchestrator = NexorOrchestrator(
+            context = context,
+            scope = testScope,
+            preferencesRepository = prefsRepo,
+            memoryRepository = memoryRepo,
+            noteRepository = noteRepo,
+            chatRepository = chatRepo,
+            notificationRepository = notifRepo,
+            voiceAuthRepository = voiceRepo
+        )
+
+        try {
+            orchestrator.initialize()
+            delay(80)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            // Process a local command while ElevenLabs backend URL is blank -> falls back gracefully while preserving chat context
+            orchestrator.processCommand("what time is it?", isVoice = false)
+            repeat(40) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                if (chatRepo.getRecentMessagesList(10).size >= 2 && orchestrator.assistantStatus.value.lastTtsError != null) {
+                    return@repeat
+                }
+                delay(50)
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+            val messages = chatRepo.getRecentMessagesList(10)
+            assertTrue("Both user turn and NEXOR reply must remain in context", messages.size >= 2)
+            assertNotNull(orchestrator.assistantStatus.value.lastTtsError)
+            assertEquals("ANDROID_TTS", orchestrator.assistantStatus.value.activeTtsProvider)
+
+            orchestrator.stopSpeaking()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(AssistantVisualState.IDLE, orchestrator.assistantStatus.value.visualState)
+            assertFalse(orchestrator.assistantStatus.value.isTtsSpeaking)
+            assertFalse(orchestrator.assistantStatus.value.isTtsPaused)
         } finally {
             orchestrator.shutdown()
             testScope.cancel()
