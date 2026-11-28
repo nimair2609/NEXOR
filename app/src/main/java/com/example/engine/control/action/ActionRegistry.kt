@@ -5,10 +5,13 @@ import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.repository.MemoryRepository
+import com.example.data.repository.NexorPreferencesRepository
 import com.example.data.repository.NoteRepository
+import com.example.data.repository.NotificationRepository
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
 import com.example.engine.control.WhatsAppMessageDraft
+import com.example.engine.search.InternetSearchEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,7 +72,7 @@ data class ActionRequest(
     var state: ActionState = ActionState.PENDING_APPROVAL,
     val parameterFingerprint: String = computeFingerprint(parameters),
     val createdAt: Long = System.currentTimeMillis(),
-    val expiresAt: Long = System.currentTimeMillis() + 180_000L, // 3 minutes expiration
+    val expiresAt: Long = System.currentTimeMillis() + 180_000L,
     var approvedAt: Long? = null,
     var executionResult: ActionExecutionResult? = null
 ) {
@@ -91,7 +94,10 @@ class ActionEngines(
     val phoneControl: PhoneControlEngine,
     val whatsApp: WhatsAppController,
     val noteRepository: NoteRepository,
-    val memoryRepository: MemoryRepository
+    val memoryRepository: MemoryRepository,
+    val notificationRepository: NotificationRepository? = null,
+    val internetSearchEngine: InternetSearchEngine? = null,
+    val preferencesRepository: NexorPreferencesRepository? = null
 )
 
 interface RegisteredAction {
@@ -128,10 +134,31 @@ class ActionRegistry(private val engines: ActionEngines) {
         const val ACTION_TORCH_CONTROL = "ACTION_TORCH_CONTROL"
         const val ACTION_VOLUME_CONTROL = "ACTION_VOLUME_CONTROL"
         const val ACTION_SET_ALARM = "ACTION_SET_ALARM"
+        const val ACTION_SHOW_ALARMS = "ACTION_SHOW_ALARMS"
         const val ACTION_SET_TIMER = "ACTION_SET_TIMER"
         const val ACTION_GET_DEVICE_INFO = "ACTION_GET_DEVICE_INFO"
         const val ACTION_GET_BATTERY = "ACTION_GET_BATTERY"
+        const val ACTION_GET_NETWORK = "ACTION_GET_NETWORK"
+        const val ACTION_GET_TIME = "ACTION_GET_TIME"
+        const val ACTION_GET_DATE = "ACTION_GET_DATE"
+        const val ACTION_GET_AIRPLANE_STATUS = "ACTION_GET_AIRPLANE_STATUS"
         const val ACTION_OPEN_SETTINGS = "ACTION_OPEN_SETTINGS"
+        const val ACTION_SAVE_MEMORY = "ACTION_SAVE_MEMORY"
+        const val ACTION_WEB_SEARCH = "ACTION_WEB_SEARCH"
+        const val ACTION_READ_NOTIFICATIONS = "ACTION_READ_NOTIFICATIONS"
+        const val ACTION_SAVE_NOTE = "ACTION_SAVE_NOTE"
+        const val ACTION_READ_NOTES = "ACTION_READ_NOTES"
+        const val ACTION_CREATE_TASK = "ACTION_CREATE_TASK"
+        const val ACTION_QUERY_TASKS = "ACTION_QUERY_TASKS"
+        const val ACTION_COMPLETE_TASK = "ACTION_COMPLETE_TASK"
+        const val ACTION_NAVIGATE_DEVICE = "ACTION_NAVIGATE_DEVICE"
+        const val ACTION_OPEN_WEBSITE = "ACTION_OPEN_WEBSITE"
+        const val ACTION_NAVIGATE_MAPS = "ACTION_NAVIGATE_MAPS"
+        const val ACTION_CREATE_REMINDER = "ACTION_CREATE_REMINDER"
+        const val ACTION_MANAGE_PREFERENCE = "ACTION_MANAGE_PREFERENCE"
+        const val ACTION_CALCULATE = "ACTION_CALCULATE"
+        const val ACTION_IDENTITY = "ACTION_IDENTITY"
+        const val ACTION_MULTI_STEP = "ACTION_MULTI_STEP"
     }
 
     init {
@@ -181,12 +208,11 @@ class ActionRegistry(private val engines: ActionEngines) {
         val action = actions[current.actionId] ?: return null
         val validated = action.validateParameters(newParams).getOrNull() ?: newParams
 
-        // Parameter modification invalidates any prior approval and resets to PENDING_APPROVAL
         val updated = current.copy(
             parameters = validated,
             state = ActionState.PENDING_APPROVAL,
             parameterFingerprint = ActionRequest.computeFingerprint(validated),
-            targetRecipient = validated["recipient"] ?: validated["contact"] ?: current.targetRecipient,
+            targetRecipient = validated["recipient"] ?: validated["contact"] ?: validated["title"] ?: current.targetRecipient,
             actionContent = validated["message"] ?: validated["content"] ?: current.actionContent,
             approvedAt = null
         )
@@ -296,7 +322,6 @@ class ActionRegistry(private val engines: ActionEngines) {
                 failureReason = "UNREGISTERED_ACTION"
             )
 
-        // Check if authorization was required but not granted
         if (action.requiresInternalAuthorization && current.state != ActionState.APPROVED) {
             return ActionExecutionResult(
                 success = false,
@@ -307,7 +332,6 @@ class ActionRegistry(private val engines: ActionEngines) {
             )
         }
 
-        // Check Android OS permissions
         for (perm in action.requiredAndroidPermissions) {
             if (ContextCompat.checkSelfPermission(engines.context, perm) != PackageManager.PERMISSION_GRANTED) {
                 current.state = ActionState.FAILED
@@ -325,7 +349,6 @@ class ActionRegistry(private val engines: ActionEngines) {
             }
         }
 
-        // Prevent duplicate execution
         if (current.state == ActionState.EXECUTING) {
             return ActionExecutionResult(
                 success = false,
@@ -382,8 +405,38 @@ class ActionRegistry(private val engines: ActionEngines) {
     }
 
     /**
-     * Executes non-sensitive actions directly through the registered pipeline (THINK -> PREPARE -> EXECUTE -> VERIFY).
+     * Records a non-sensitive action that was already executed by LocalIntentFallbackEngine
+     * without re-triggering side effects (prevents duplicate activity launches or double volume adjustments).
      */
+    fun recordPreExecutedAction(
+        actionId: String,
+        parameters: Map<String, String>,
+        message: String,
+        success: Boolean
+    ): ActionExecutionResult {
+        val action = actions[actionId]
+        val verification = if (success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
+        val res = ActionExecutionResult(
+            success = success,
+            message = message,
+            verificationStatus = verification,
+            actionId = actionId,
+            failureReason = if (success) null else "EXECUTION_FAILED",
+            details = parameters
+        )
+        addAuditRecord(
+            actionId = actionId,
+            actionName = action?.name ?: actionId,
+            params = parameters,
+            state = if (success) ActionState.SUCCESS else ActionState.FAILED,
+            message = message,
+            verification = verification,
+            failureReason = res.failureReason
+        )
+        _lastExecutionResult.value = res
+        return res
+    }
+
     suspend fun executeDirectAction(actionId: String, parameters: Map<String, String>): ActionExecutionResult {
         val action = actions[actionId] ?: return ActionExecutionResult(
             success = false,
@@ -403,7 +456,6 @@ class ActionRegistry(private val engines: ActionEngines) {
             )
         }
 
-        // If action requires authorization, it cannot be run directly without approval
         if (action.requiresInternalAuthorization) {
             return ActionExecutionResult(
                 success = false,
@@ -414,7 +466,6 @@ class ActionRegistry(private val engines: ActionEngines) {
             )
         }
 
-        // Check Android OS permissions
         for (perm in action.requiredAndroidPermissions) {
             if (ContextCompat.checkSelfPermission(engines.context, perm) != PackageManager.PERMISSION_GRANTED) {
                 return ActionExecutionResult(
@@ -484,10 +535,40 @@ class ActionRegistry(private val engines: ActionEngines) {
         _auditLogs.value = currentList
     }
 
+    private fun registerSimpleReadOnlyAction(
+        id: String,
+        name: String,
+        description: String,
+        executor: suspend (Map<String, String>, ActionEngines) -> Pair<Boolean, String>
+    ) {
+        registerAction(object : RegisteredAction {
+            override val id = id
+            override val name = name
+            override val description = description
+            override val riskLevel = ActionRiskLevel.LOW
+            override val requiredAndroidPermissions = emptyList<String>()
+            override val requiresInternalAuthorization = false
+            override fun validateParameters(params: Map<String, String>) = Result.success(params)
+            override suspend fun execute(params: Map<String, String>, engines: ActionEngines): ActionExecutionResult {
+                val (ok, msg) = executor(params, engines)
+                return ActionExecutionResult(
+                    success = ok,
+                    message = msg,
+                    verificationStatus = if (ok) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED,
+                    actionId = id,
+                    details = params
+                )
+            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
+                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
+            }
+        })
+    }
+
     private fun registerDefaultActions() {
         // 1. Launch / Open Application
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_OPEN_APP"
+            override val id = ACTION_OPEN_APP
             override val name = "Open Application"
             override val description = "Launches an installed Android application"
             override val riskLevel = ActionRiskLevel.LOW
@@ -512,14 +593,13 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
-        // 2. Make Phone Call (ACTION_CALL or ACTION_DIAL)
+        // 2. Make Phone Call
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_CALL_CONTACT"
+            override val id = ACTION_CALL_CONTACT
             override val name = "Place Phone Call"
             override val description = "Places an active cellular phone call to a recipient"
             override val riskLevel = ActionRiskLevel.HIGH
@@ -543,18 +623,17 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
-        // 3. Send SMS (Prefilled or Direct with approval)
+        // 3. Send SMS
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_SEND_SMS"
+            override val id = ACTION_SEND_SMS
             override val name = "Send SMS"
-            override val description = "Prepares and dispatches an SMS message to a recipient"
+            override val description = "Prepares an SMS message draft in Android Messages"
             override val riskLevel = ActionRiskLevel.HIGH
-            override val requiredAndroidPermissions = emptyList<String>() // Uses Intent.ACTION_SENDTO
+            override val requiredAndroidPermissions = emptyList<String>()
             override val requiresInternalAuthorization = true
 
             override fun validateParameters(params: Map<String, String>): Result<Map<String, String>> {
@@ -576,16 +655,15 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
         // 4. Send WhatsApp Message
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_SEND_WHATSAPP"
+            override val id = ACTION_SEND_WHATSAPP
             override val name = "Send WhatsApp Message"
-            override val description = "Prepares approved message and opens conversation with recipient in WhatsApp"
+            override val description = "Prepares approved message and opens conversation in WhatsApp"
             override val riskLevel = ActionRiskLevel.MEDIUM
             override val requiredAndroidPermissions = emptyList<String>()
             override val requiresInternalAuthorization = true
@@ -599,7 +677,6 @@ class ActionRegistry(private val engines: ActionEngines) {
             override suspend fun execute(params: Map<String, String>, engines: ActionEngines): ActionExecutionResult {
                 val draft = WhatsAppMessageDraft(params["recipient"] ?: "", params["message"] ?: "")
                 val (success, reply) = engines.whatsApp.sendConfirmedMessage(draft)
-                // Never claim message was delivered if handoff to WhatsApp requires user tap
                 val honestMessage = if (success) {
                     "Opened WhatsApp with your approved draft for ${draft.recipient}. Tap send inside WhatsApp to dispatch."
                 } else {
@@ -614,14 +691,47 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
-        // 5. Flashlight Control
+        // 5. Save Memory (User-approved preference / fact persistence)
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_TORCH_CONTROL"
+            override val id = ACTION_SAVE_MEMORY
+            override val name = "Save Personal Memory"
+            override val description = "Stores a user-approved personal preference or fact in encrypted local memory"
+            override val riskLevel = ActionRiskLevel.MEDIUM
+            override val requiredAndroidPermissions = emptyList<String>()
+            override val requiresInternalAuthorization = true
+
+            override fun validateParameters(params: Map<String, String>): Result<Map<String, String>> {
+                val category = params["category"] ?: MemoryRepository.CATEGORY_PERMANENT
+                val title = params["title"] ?: return Result.failure(IllegalArgumentException("Memory title required"))
+                val content = params["content"] ?: return Result.failure(IllegalArgumentException("Memory content required"))
+                return Result.success(mapOf("category" to category, "title" to title.trim(), "content" to content.trim()))
+            }
+
+            override suspend fun execute(params: Map<String, String>, engines: ActionEngines): ActionExecutionResult {
+                val category = params["category"] ?: MemoryRepository.CATEGORY_PERMANENT
+                val title = params["title"] ?: "Preference"
+                val content = params["content"] ?: ""
+                engines.memoryRepository.saveMemory(category, title, content)
+                return ActionExecutionResult(
+                    success = true,
+                    message = "Saved to encrypted memory: \"$content\". I'll keep that in mind.",
+                    verificationStatus = VerificationStatus.VERIFIED_SUCCESS,
+                    actionId = id,
+                    details = params
+                )
+            }
+
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
+        })
+
+        // 6. Flashlight Control
+        registerAction(object : RegisteredAction {
+            override val id = ACTION_TORCH_CONTROL
             override val name = "Flashlight Toggle"
             override val description = "Turns device flashlight ON or OFF"
             override val riskLevel = ActionRiskLevel.LOW
@@ -629,7 +739,7 @@ class ActionRegistry(private val engines: ActionEngines) {
             override val requiresInternalAuthorization = false
 
             override fun validateParameters(params: Map<String, String>): Result<Map<String, String>> {
-                val state = params["state"] ?: "TOGGLE"
+                val state = params["state"] ?: "ON"
                 return Result.success(mapOf("state" to state.uppercase()))
             }
 
@@ -644,14 +754,13 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
-        // 6. Volume Control
+        // 7. Volume Control
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_VOLUME_CONTROL"
+            override val id = ACTION_VOLUME_CONTROL
             override val name = "Volume Control"
             override val description = "Adjusts audio stream volume (UP, DOWN, MUTE, UNMUTE)"
             override val riskLevel = ActionRiskLevel.LOW
@@ -678,14 +787,13 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return VerificationStatus.VERIFIED_SUCCESS
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                VerificationStatus.VERIFIED_SUCCESS
         })
 
-        // 7. Alarms & Timers
+        // 8. Alarms & Timers
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_SET_ALARM"
+            override val id = ACTION_SET_ALARM
             override val name = "Set Alarm"
             override val description = "Schedules an alarm clock alert"
             override val riskLevel = ActionRiskLevel.LOW
@@ -711,13 +819,12 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_SET_TIMER"
+            override val id = ACTION_SET_TIMER
             override val name = "Set Timer"
             override val description = "Starts a countdown timer"
             override val riskLevel = ActionRiskLevel.LOW
@@ -740,70 +847,21 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
 
-        // 8. Device Hardware Information
+        // 9. Settings & Navigation
         registerAction(object : RegisteredAction {
-            override val id = "ACTION_GET_DEVICE_INFO"
-            override val name = "Get Device Information"
-            override val description = "Reads device hardware specifications and RAM"
-            override val riskLevel = ActionRiskLevel.LOW
-            override val requiredAndroidPermissions = emptyList<String>()
-            override val requiresInternalAuthorization = false
-
-            override fun validateParameters(params: Map<String, String>) = Result.success(params)
-
-            override suspend fun execute(params: Map<String, String>, engines: ActionEngines): ActionExecutionResult {
-                val info = engines.phoneControl.getDeviceHardwareInfo()
-                return ActionExecutionResult(
-                    success = true,
-                    message = info,
-                    verificationStatus = VerificationStatus.VERIFIED_SUCCESS,
-                    actionId = id
-                )
-            }
-
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) = VerificationStatus.VERIFIED_SUCCESS
-        })
-
-        // 9. Battery Status
-        registerAction(object : RegisteredAction {
-            override val id = "ACTION_GET_BATTERY"
-            override val name = "Get Battery Status"
-            override val description = "Checks battery percentage and charging state"
-            override val riskLevel = ActionRiskLevel.LOW
-            override val requiredAndroidPermissions = emptyList<String>()
-            override val requiresInternalAuthorization = false
-
-            override fun validateParameters(params: Map<String, String>) = Result.success(params)
-
-            override suspend fun execute(params: Map<String, String>, engines: ActionEngines): ActionExecutionResult {
-                val batt = engines.phoneControl.getBatteryInfo()
-                return ActionExecutionResult(
-                    success = true,
-                    message = batt,
-                    verificationStatus = VerificationStatus.VERIFIED_SUCCESS,
-                    actionId = id
-                )
-            }
-
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) = VerificationStatus.VERIFIED_SUCCESS
-        })
-
-        // 10. Open System Settings
-        registerAction(object : RegisteredAction {
-            override val id = "ACTION_OPEN_SETTINGS"
+            override val id = ACTION_OPEN_SETTINGS
             override val name = "Open System Settings"
-            override val description = "Navigates to specific Android settings (WIFI, BLUETOOTH, APPS, etc.)"
+            override val description = "Navigates to specific Android settings"
             override val riskLevel = ActionRiskLevel.LOW
             override val requiredAndroidPermissions = emptyList<String>()
             override val requiresInternalAuthorization = false
 
             override fun validateParameters(params: Map<String, String>): Result<Map<String, String>> {
-                val type = params["type"] ?: "MAIN"
+                val type = params["type"] ?: params["screen"] ?: "MAIN"
                 return Result.success(mapOf("type" to type.uppercase()))
             }
 
@@ -818,9 +876,118 @@ class ActionRegistry(private val engines: ActionEngines) {
                 )
             }
 
-            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context): VerificationStatus {
-                return if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
-            }
+            override fun verify(params: Map<String, String>, result: ActionExecutionResult, context: Context) =
+                if (result.success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED
         })
+
+        registerSimpleReadOnlyAction(ACTION_NAVIGATE_DEVICE, "Navigate Device UI", "Executes Home/Back/Recents navigation") { params, eng ->
+            eng.phoneControl.navigateDevice(params["target"] ?: "HOME")
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_DEVICE_INFO, "Get Device Information", "Reads device hardware specs") { _, eng ->
+            true to eng.phoneControl.getDeviceHardwareInfo()
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_BATTERY, "Get Battery Status", "Checks battery percentage and charging") { _, eng ->
+            true to eng.phoneControl.getBatteryInfo()
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_NETWORK, "Get Network Status", "Checks Wi-Fi and cellular status") { _, eng ->
+            true to eng.phoneControl.getNetworkInfo()
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_TIME, "Get Time", "Reads current local time") { _, eng ->
+            true to eng.phoneControl.getCurrentTime()
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_DATE, "Get Date", "Reads current calendar date") { _, eng ->
+            true to eng.phoneControl.getCurrentDate()
+        }
+        registerSimpleReadOnlyAction(ACTION_SHOW_ALARMS, "Show Alarms", "Opens Android Alarms") { _, eng ->
+            eng.phoneControl.showAlarms()
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_AIRPLANE_STATUS, "Airplane Mode Status", "Checks Airplane mode") { _, eng ->
+            true to eng.phoneControl.getAirplaneModeInfo()
+        }
+        registerSimpleReadOnlyAction(ACTION_WEB_SEARCH, "Live Internet Search", "Executes live HTTPS internet search") { params, eng ->
+            val q = params["query"] ?: ""
+            val res = eng.internetSearchEngine?.search(q)
+            if (res == null) Pair(false, "Search engine unavailable")
+            else Pair(res.isSuccess, res.summary)
+        }
+        registerSimpleReadOnlyAction(ACTION_READ_NOTIFICATIONS, "Read Notifications", "Reads recent cached notifications") { _, eng ->
+            val repo = eng.notificationRepository
+            if (repo == null) Pair(true, eng.whatsApp.getWhatsAppSummary())
+            else {
+                val recent = repo.getRecentNotifications(5)
+                if (recent.isEmpty()) Pair(true, "You have no recent cached notifications.")
+                else Pair(true, recent.joinToString(". ") { "${it.appName}: ${it.senderOrTitle} — ${it.messageContent}" })
+            }
+        }
+        registerSimpleReadOnlyAction(ACTION_SAVE_NOTE, "Save Note", "Saves a local encrypted note") { params, _ ->
+            true to "Saved note ${params["tag"] ?: ""}".trim()
+        }
+        registerSimpleReadOnlyAction(ACTION_READ_NOTES, "Read Notes", "Reads saved notes") { _, _ ->
+            true to "Retrieved saved notes"
+        }
+        registerSimpleReadOnlyAction(ACTION_CREATE_TASK, "Create Task", "Creates a task item") { _, _ ->
+            true to "Created task"
+        }
+        registerSimpleReadOnlyAction(ACTION_QUERY_TASKS, "Query Tasks", "Checks pending tasks") { _, _ ->
+            true to "Queried pending tasks"
+        }
+        registerSimpleReadOnlyAction(ACTION_COMPLETE_TASK, "Complete Task", "Marks a task completed") { _, _ ->
+            true to "Completed task"
+        }
+        registerSimpleReadOnlyAction(ACTION_CALCULATE, "Math Calculation", "Evaluates arithmetic locally") { _, _ ->
+            true to "Evaluated arithmetic"
+        }
+        registerSimpleReadOnlyAction(ACTION_IDENTITY, "Assistant Identity", "Replies with NEXOR identity") { _, _ ->
+            true to "NEXOR Identity"
+        }
+        registerSimpleReadOnlyAction(ACTION_MULTI_STEP, "Multi-Step Command", "Executes chained commands") { _, _ ->
+            true to "Executed multi-step command"
+        }
+        registerSimpleReadOnlyAction(ACTION_OPEN_WEBSITE, "Open Website", "Opens a validated HTTPS/HTTP URL") { params, eng ->
+            val url = params["url"] ?: return@registerSimpleReadOnlyAction false to "URL required"
+            eng.phoneControl.openWebsite(url)
+        }
+        registerSimpleReadOnlyAction(ACTION_NAVIGATE_MAPS, "Navigate with Maps", "Launches Google Maps navigation") { params, eng ->
+            val dest = params["destination"] ?: return@registerSimpleReadOnlyAction false to "Destination required"
+            eng.phoneControl.navigateMaps(dest)
+        }
+        registerSimpleReadOnlyAction(ACTION_CREATE_REMINDER, "Create Reminder", "Saves a reminder to planner & Calendar") { params, eng ->
+            val title = params["title"] ?: return@registerSimpleReadOnlyAction false to "Reminder title required"
+            val whenText = params["time"] ?: ""
+            eng.noteRepository.saveNote(title = title, content = if (whenText.isBlank()) title else "$title ($whenText)", tag = "REMINDER")
+            eng.phoneControl.createCalendarReminder(title, whenText)
+        }
+        registerSimpleReadOnlyAction(ACTION_MANAGE_PREFERENCE, "Manage Assistant Preference", "Updates supported local assistant settings") { params, eng ->
+            val repo = eng.preferencesRepository ?: return@registerSimpleReadOnlyAction false to "Preferences unavailable"
+            val pref = params["preference"]?.lowercase()?.trim().orEmpty()
+            val value = params["value"]?.lowercase()?.trim().orEmpty()
+            when (pref) {
+                "dark_theme", "theme" -> {
+                    val dark = value in listOf("dark", "true", "on", "enable")
+                    repo.updateDarkTheme(dark)
+                    true to "Switched NEXOR to ${if (dark) "Dark" else "Light"} theme."
+                }
+                "spoken_response", "voice_output", "tts" -> {
+                    val enabled = value in listOf("on", "true", "enable", "enabled")
+                    repo.updateSpokenResponseEnabled(enabled)
+                    true to "Spoken voice responses turned ${if (enabled) "on" else "off"}."
+                }
+                "speech_rate", "speed" -> {
+                    val rate = value.toFloatOrNull()?.coerceIn(0.6f, 1.8f) ?: 0.92f
+                    repo.updateSpeechRate(rate)
+                    true to "Updated speaking speed to ${rate}x."
+                }
+                "language", "tts_language" -> {
+                    val lang = when {
+                        value.contains("hi") || value.contains("hindi") -> "hi-IN"
+                        value.contains("us") -> "en-US"
+                        else -> "en-IN"
+                    }
+                    repo.updateTtsLanguage(lang)
+                    true to "Updated speech language to $lang."
+                }
+                else -> false to "Unsupported preference '$pref'."
+            }
+        }
     }
 }

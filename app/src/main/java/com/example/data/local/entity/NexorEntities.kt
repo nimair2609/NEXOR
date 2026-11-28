@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 data class MemoryEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
-    val category: String, // PROFILE, CONTACT, INSTRUCTION, PROJECT, PREFERENCE
+    val category: String, // PROFILE, CONTACT, INSTRUCTION, PROJECT, PREFERENCE, PERMANENT, WORKING, KNOWLEDGE
     val title: String,
     val content: String,
     val isProtected: Boolean = false,
@@ -33,7 +33,8 @@ data class ChatMessageEntity(
     val message: String,
     val timestamp: Long = System.currentTimeMillis(),
     val isVoice: Boolean = true,
-    val intentAction: String? = null
+    val intentAction: String? = null,
+    val searchResultsJson: String? = null
 )
 
 @Entity(tableName = "notifications_cache")
@@ -62,4 +63,13 @@ data class VoiceProfileEntity(
     val isEnrolled: Boolean = false,
     val pinFallbackHash: String? = null,
     val enrolledTimestamp: Long = 0L
+)
+
+@Entity(tableName = "privacy_audit_logs")
+data class PrivacyAuditEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val eventType: String, // ENCRYPTION_INIT, DATA_EXPORT, DATA_WIPE, PERMISSION_CHECK, SEARCH_QUERY
+    val details: String,
+    val timestamp: Long = System.currentTimeMillis()
 )

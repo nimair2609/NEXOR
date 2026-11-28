@@ -3,17 +3,46 @@ package com.example.service
 import android.accessibilityservice.AccessibilityService
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
+import java.lang.ref.WeakReference
 
 class NexorAccessibilityService : AccessibilityService() {
-    private val TAG = "NexorAccessibility"
+    private val tag = "NexorAccessibility"
+
+    companion object {
+        @Volatile
+        private var serviceRef: WeakReference<NexorAccessibilityService>? = null
+
+        fun isServiceEnabled(): Boolean = serviceRef?.get() != null
+
+        fun performNavigationAction(globalAction: Int): Boolean {
+            val service = serviceRef?.get() ?: return false
+            return try {
+                service.performGlobalAction(globalAction)
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        serviceRef = WeakReference(this)
+        Log.d(tag, "Accessibility service connected")
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        // Optional automation assistance for WhatsApp UI interaction when explicitly permitted by user
+        // Reserved strictly for user-authorized UI navigation actions
     }
 
     override fun onInterrupt() {
-        Log.d(TAG, "Accessibility service interrupted")
+        Log.d(tag, "Accessibility service interrupted")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (serviceRef?.get() === this) {
+            serviceRef = null
+        }
     }
 }

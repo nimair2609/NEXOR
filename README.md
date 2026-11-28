@@ -8,34 +8,30 @@ NEXOR is a native Android voice-first personal AI assistant engineered for execu
 
 ## 1. Key Capabilities
 
-- **Always-Available Wake Phrase**: Offline acoustic detection for **"Hey NR"** (and optional short **"NR"**).
+- **Always-Available Wake Phrase**: Offline acoustic detection for **"Hey NR"** (with **"Hey NEXOR"** alias).
 - **Owner Voice Biometrics**: Local acoustic pitch ($F_0$), spectral centroid, and energy feature verification. Rejects unauthorized voices from issuing sensitive phone commands.
-- **Multilingual Conversation (English, Hindi, Hinglish)**: Natural two-way conversation with Google's Gemini 2.5 Flash. Remembers session context.
-- **WhatsApp Integration**:
-  - Reads unread WhatsApp notifications aloud.
-  - Composes WhatsApp messages verbally to contacts or groups (e.g. *JCS Group*).
-  - Explicit audio confirmation guard (*"Confirm sending to JCS Group?"*) before launching transfer.
-  - Safe & transparent: uses official Android `NotificationListenerService` and Intent actions. Zero private database scraping.
-- **Phone Control Center**:
+- **Multilingual Conversation (English, Hindi, Hinglish)**: Natural two-way conversation with Gemini, Groq, OpenAI-compatible, Ollama local servers, LiteRT-LM Gemma 3, or built-in offline intelligence — preserving conversation history and user-approved memory.
+- **Live HTTPS Internet Search**: Keyless live web search powered by Google News RSS, DuckDuckGo, Wikipedia, and YouTube search cards right inside chat with clickable source links and contextual follow-up Q&A. Zero fabricated results.
+- **WhatsApp & Notification Integration**:
+  - Reads unread WhatsApp and recent notifications aloud (with explicit Notification Access).
+  - Composes WhatsApp messages and SMS drafts with explicit user confirmation before launching or sending.
+  - Safe & transparent: uses official Android `NotificationListenerService` and Intent actions.
+- **Phone Control & Accessibility Navigation**:
   - Direct app launching (WhatsApp, YouTube, Camera, Settings, Contacts, VYBE, etc.).
-  - Battery percentage and charging status queries.
-  - Internet and Wi-Fi connectivity diagnostics.
-  - Direct phone calling and contact resolution.
-  - Alarms and countdown timers.
-  - Media volume adjustment.
-- **Personal Memory Hub**:
-  - Encrypted on-device Room storage for owner profiles, favorite projects (e.g., *Project VYBE*), communication preferences, and custom instructions.
-  - View, edit, add, delete, export, or clear memory at any time.
-- **Privacy First**:
-  - Local-first architecture.
-  - Automatic OTP and banking SMS filter.
-  - Instant One-Tap Emergency Microphone Shutdown switch.
+  - Battery percentage, network diagnostics, flashlight toggle, alarms/timers, and media volume adjustment.
+  - Optional opt-in Accessibility-assisted device navigation (Home, Back, Recents).
+- **Personal Memory & Notes Hub**:
+  - Hardware-backed **Android Keystore AES-256-GCM** encrypted Room storage (`version 3` with non-destructive migrations) for memories, notes, chat history, and API credentials.
+- **Privacy & Security Dashboard + Adaptive Light/Dark UI**:
+  - Dedicated Privacy Dashboard showing Keystore status, permission transparency, JSON backup export, privacy audit trail, and granular/full data wipe.
+  - Adaptive Material 3 Dark and Light themes selectable in Settings.
+  - Automatic OTP and banking SMS filter + One-Tap Emergency Microphone Shutdown switch.
 
 ---
 
-## 2. Hardware Profile: OPPO CPH2639 & ColorOS Setup
+## 2. Hardware Profile: OPPO CPH2667 & ColorOS Setup
 
-NEXOR includes a dedicated **Device Diagnostics** screen configured to detect **OPPO CPH2639** hardware and ColorOS background restrictions.
+NEXOR includes a dedicated **Device Diagnostics** screen configured to detect **OPPO CPH2667** (as well as legacy CPH2639 / OPPO ColorOS profiles) hardware and background restrictions.
 
 To ensure "Hey NR" wake-word detection runs smoothly in the background and with screen off:
 
@@ -72,13 +68,13 @@ Whenever you push updated code or create a version tag on GitHub, GitHub Actions
 2. **Pushing a Version Tag (e.g. `v1.0.0`)**: Automatically builds the APK, verifies it, uploads the artifact, and creates a **GitHub Release** with the APK attached.
 3. **Manual Trigger (`workflow_dispatch`)**: Go to the **Actions** tab in GitHub > **NEXOR Android APK Build & Release** > **Run workflow** > Select `debug` or `release`.
 
-### How to Download & Install the APK on your OPPO CPH2639:
+### How to Download & Install the APK on your OPPO CPH2667:
 1. In your GitHub repository, tap on the **Actions** tab at the top.
 2. Select the latest workflow run (e.g., *NEXOR Android APK Build & Release*).
 3. Scroll down to the **Artifacts** section at the bottom of the page.
 4. Click on **`NEXOR-APK-debug`** (or `NEXOR-APK-release`).
 5. A `.zip` file will download to your phone or computer. Extract it to get `app-debug.apk`.
-6. Open the APK on your OPPO CPH2639:
+6. Open the APK on your OPPO CPH2667:
    - When prompted with *"Install unknown apps"*, tap **Settings** and enable **Allow from this source**.
    - Tap **Install**.
 7. Launch **NEXOR** and complete the 3-step voice setup!
@@ -99,10 +95,12 @@ If you wish to sign release builds with a persistent production keystore, add th
 
 | Data Type | Storage | Cloud Transfer |
 | :--- | :--- | :--- |
-| **Voice Biometrics (Pitch, Centroid)** | Local Room DB (Encrypted) | **Never uploaded** |
-| **Personal Memories** | Local Room DB (Encrypted) | Injected into Gemini prompt context only for user queries |
-| **WhatsApp Notifications** | Local memory cache | **Never uploaded** |
+| **API Keys & Fallback PIN** | DataStore encrypted via Android Keystore AES-256-GCM | Sent only as `x-goog-api-key` / `Authorization` HTTPS headers when selected |
+| **Voice Biometrics (Pitch, Centroid)** | Local Room DB (v3) | **Never uploaded** |
+| **Personal Memories, Notes & Chat** | Local Room DB (AES-256-GCM encrypted content) | User-approved memories injected into AI context only during active prompts |
+| **Notification Cache** | Local Room DB (AES-256-GCM encrypted content) | **Never uploaded** |
 | **SMS OTP Codes** | **Automatically filtered and discarded** | **Never stored or read** |
+| **Device Backups** | `allowBackup="false"` + exclusion rules | Excluded from cloud/device-to-device unencrypted transfers |
 
 ---
 

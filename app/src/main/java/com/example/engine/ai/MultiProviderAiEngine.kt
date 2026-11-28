@@ -1,10 +1,12 @@
 package com.example.engine.ai
 
 import android.util.Log
-import com.example.BuildConfig
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.repository.NexorSettings
+import com.example.engine.search.SearchResultItem
+import com.example.security.NexorCryptoManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,20 +21,21 @@ import java.util.concurrent.TimeUnit
 /**
  * Intelligent AI Orchestration Engine for NEXOR.
  * Supports:
- * 1. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via Google AI Edge LiteRT-LM runtime
- * 2. OFFLINE_SMART: 100% on-device neural reasoning, zero cloud or network access
- * 3. GROQ: High-speed cloud intelligence (llama-3.3-70b-versatile, mixtral-8x7b-32768)
- * 4. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM
- * 5. GEMINI: Gemini Flash models
- * 6. OPENAI_COMPATIBLE: Any standard endpoint
+ * 1. GEMINI: Google Gemini via Firebase AI Logic + App Check (zero embedded API key)
+ * 2. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via Google AI Edge LiteRT-LM runtime
+ * 3. OFFLINE_SMART: 100% on-device reasoning, zero cloud or network access
+ * 4. GROQ: High-speed cloud intelligence (llama-3.3-70b-versatile, mixtral)
+ * 5. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM
+ * 6. OPENAI_COMPATIBLE: Any standard HTTPS endpoint
  *
- * NEXOR's conversational personality is warm, intelligent, calm, respectful,
- * emotionally aware, and naturally bilingual (English, Hindi, Hinglish).
+ * Naturally bilingual across English, Hindi, and Hinglish, with live search follow-up context.
  */
 class MultiProviderAiEngine(
-    private val liteRtLmEngine: LiteRtLmEngine? = null
+    private val liteRtLmEngine: LiteRtLmEngine? = null,
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
 ) {
     private val TAG = "MultiProviderAiEngine"
+    val geminiAiEngine = GeminiAiEngine(cryptoManager)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -46,33 +49,40 @@ class MultiProviderAiEngine(
         userPrompt: String,
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
-        settings: NexorSettings
+        settings: NexorSettings,
+        recentSearchContext: List<SearchResultItem> = emptyList()
     ): String = withContext(Dispatchers.IO) {
         val provider = settings.aiProvider.uppercase(Locale.ROOT)
 
         when (provider) {
             "OFFLINE_GEMMA" -> {
-                // Strict 100% local inference with LiteRT-LM Gemma 3 1B model
                 if (liteRtLmEngine != null && liteRtLmEngine.currentState == LiteRtLmEngine.State.READY) {
                     try {
-                        val response = liteRtLmEngine.generateResponse(userPrompt)
-                        return@withContext response
+                        val enrichedPrompt = if (recentSearchContext.isNotEmpty()) {
+                            val refs = recentSearchContext.take(3).mapIndexed { idx, item ->
+                                "${idx + 1}. ${item.title} (${item.source}): ${item.description}"
+                            }.joinToString("\n")
+                            "Context from recent web search:\n$refs\n\nUser question: $userPrompt"
+                        } else {
+                            userPrompt
+                        }
+                        return@withContext liteRtLmEngine.generateResponse(enrichedPrompt)
                     } catch (e: Exception) {
-                        Log.w(TAG, "Gemma 3 LiteRT local inference error: ${e.message}")
-                        val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
-                        return@withContext "[Gemma 3 local inference error: ${e.localizedMessage ?: "Engine error"}]\n\n$offline"
+                        Log.w(TAG, "Gemma 3 LiteRT local inference error: ${cryptoManager.sanitizeErrorMessage(e)}")
+                        val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                        return@withContext "[Gemma 3 local inference error — using local fallback]\n\n$offline"
                     }
                 } else {
-                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
                     val modelName = settings.offlineModelName.ifBlank { "gemma3-1b-it-int4.litertlm" }
-                    return@withContext "[Gemma 3 model \"$modelName\" not ready in LiteRT runtime - running local fallback]\n\n$offline"
+                    return@withContext "[Gemma 3 model \"$modelName\" not loaded — running local intelligence]\n\n$offline"
                 }
             }
 
             "GROQ" -> {
                 val apiKey = settings.groqApiKey.ifBlank { settings.customApiKey }.trim()
                 if (apiKey.isBlank()) {
-                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
                     return@withContext "[Groq API key not configured in Settings — using local intelligence]\n\n$offline"
                 }
 
@@ -84,12 +94,13 @@ class MultiProviderAiEngine(
                         userPrompt = userPrompt,
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
+                        recentSearchContext = recentSearchContext,
                         isLocal = false
                     )
                 } catch (e: Exception) {
-                    Log.w(TAG, "Groq cloud intelligence request failed: ${e.message}")
-                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
-                    return@withContext "[Groq cloud service unavailable: ${e.localizedMessage ?: "Network error"}]\n\n$offline"
+                    Log.w(TAG, "Groq cloud intelligence request failed: ${cryptoManager.sanitizeErrorMessage(e)}")
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                    return@withContext "[Groq cloud service unavailable: ${cryptoManager.sanitizeErrorMessage(e, "Network error")}]\n\n$offline"
                 }
             }
 
@@ -102,12 +113,13 @@ class MultiProviderAiEngine(
                         userPrompt = userPrompt,
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
+                        recentSearchContext = recentSearchContext,
                         isLocal = true
                     )
                 } catch (e: Exception) {
-                    Log.w(TAG, "Local server failed (${e.message}), falling back to Offline Smart Engine")
-                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
-                    return@withContext "[Local AI Server unavailable: ${e.localizedMessage ?: "Connection failed"}]\n\n$offline"
+                    Log.w(TAG, "Local server failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                    return@withContext "[Local AI Server unavailable: ${cryptoManager.sanitizeErrorMessage(e, "Connection failed")}]\n\n$offline"
                 }
             }
 
@@ -120,74 +132,115 @@ class MultiProviderAiEngine(
                         userPrompt = userPrompt,
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
+                        recentSearchContext = recentSearchContext,
                         isLocal = false
                     )
                 } catch (e: Exception) {
-                    Log.w(TAG, "OpenAI-compatible endpoint failed (${e.message}), falling back to Offline Smart")
-                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                    Log.w(TAG, "OpenAI-compatible endpoint failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
                     return@withContext "[Cloud AI endpoint unavailable]\n\n$offline"
                 }
             }
 
             "GEMINI" -> {
-                val apiKey = when {
-                    settings.customApiKey.isNotBlank() -> settings.customApiKey.trim()
-                    BuildConfig.GEMINI_API_KEY.isNotBlank() && BuildConfig.GEMINI_API_KEY != "MY_GEMINI_API_KEY" -> BuildConfig.GEMINI_API_KEY
-                    else -> ""
-                }
-
-                if (apiKey.isBlank()) {
-                    return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
-                }
-
                 try {
-                    return@withContext callGemini(apiKey, userPrompt, conversationHistory, personalMemories)
+                    return@withContext geminiAiEngine.generateResponse(
+                        userPrompt = userPrompt,
+                        conversationHistory = conversationHistory,
+                        personalMemories = personalMemories,
+                        recentSearchContext = recentSearchContext,
+                        modelName = settings.geminiModel
+                    )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    Log.w(TAG, "Gemini failed (${e.message}), falling back to Offline Smart")
-                    return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                    val err = cryptoManager.sanitizeErrorMessage(e, "Firebase AI unavailable")
+                    Log.w(TAG, "Gemini Firebase AI Logic failed ($err), falling back to Offline Smart")
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                    return@withContext "[Gemini cloud unavailable: $err]\n\n$offline"
                 }
             }
 
             else -> {
-                // Default: OFFLINE_SMART - 100% on-device
-                return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
+                return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
             }
         }
     }
 
-    /**
-     * Detects if user prompt is predominantly Hindi or Hinglish.
-     */
+    suspend fun generateGeminiTurnWithTools(
+        userPrompt: String,
+        conversationHistory: List<ChatMessageEntity>,
+        personalMemories: List<MemoryEntity>,
+        settings: NexorSettings,
+        recentSearchContext: List<SearchResultItem> = emptyList(),
+        toolExecutor: GeminiToolExecutor? = null,
+        onPartialToken: (String) -> Unit = {}
+    ): GeminiTurnResult {
+        return geminiAiEngine.generateTurnWithTools(
+            userPrompt = userPrompt,
+            conversationHistory = conversationHistory,
+            personalMemories = personalMemories,
+            recentSearchContext = recentSearchContext,
+            modelName = settings.geminiModel,
+            preferredLanguage = settings.preferredResponseLanguage,
+            toolExecutor = toolExecutor,
+            onPartialToken = onPartialToken
+        )
+    }
+
     private fun isHindiOrHinglish(text: String): Boolean {
         val lower = text.lowercase(Locale.ROOT)
         val hindiKeywords = listOf(
             "kya", "hai", "hain", "kaise", "karo", "batao", "tum", "mera", "meri", "mere",
             "kaun", "kahan", "kab", "kyun", "theek", "shukriya", "dhanyawad", "namaste",
-            "aap", "hum", "bhejo", "likho", "padho", "karna", "chahiye", "aur", "pehle"
+            "aap", "hum", "bhejo", "likho", "padho", "karna", "chahiye", "aur", "pehle",
+            "yaad", "rakho", "samjhao", "baare"
         )
-        // Check for Devanagari script unicode range 0900-097F
         val hasDevanagari = text.any { it in '\u0900'..'\u097F' }
         if (hasDevanagari) return true
 
         val words = lower.split(Regex("\\s+"))
-        val matchCount = words.count { it in hindiKeywords }
-        return matchCount >= 1
+        return words.any { it in hindiKeywords }
     }
 
-    /**
-     * Highly capable, friendly, natural offline reasoning and response synthesizer.
-     * Generates human-like warm answers without sounding robotic or formal.
-     */
     fun generateOfflineResponse(
         prompt: String,
         memories: List<MemoryEntity>,
-        conversationHistory: List<ChatMessageEntity> = emptyList()
+        conversationHistory: List<ChatMessageEntity> = emptyList(),
+        recentSearchContext: List<SearchResultItem> = emptyList()
     ): String {
         val clean = prompt.lowercase(Locale.ROOT).trim()
         val isHindi = isHindiOrHinglish(clean)
 
+        // 0. Search follow-up awareness using actual fetched search results (never fabricated)
+        if (recentSearchContext.isNotEmpty() && isSearchFollowUp(clean)) {
+            val targetIdx = when {
+                clean.contains("first") || clean.contains("1") || clean.contains("pehla") -> 0
+                clean.contains("second") || clean.contains("2") || clean.contains("doosra") -> 1
+                clean.contains("third") || clean.contains("3") || clean.contains("teesra") -> 2
+                else -> -1
+            }
+
+            if (clean.contains("summarize") || clean.contains("summary") || clean.contains("samjhao") || targetIdx == -1) {
+                val summaryLines = recentSearchContext.take(3).mapIndexed { idx, item ->
+                    "${idx + 1}. ${item.title} (${item.source}): ${item.description.take(120)}"
+                }.joinToString("\n")
+                return if (isHindi) {
+                    "Pichhle search results ka summary:\n$summaryLines"
+                } else {
+                    "Here is a summary from those search results:\n$summaryLines"
+                }
+            } else {
+                val item = recentSearchContext.getOrNull(targetIdx) ?: recentSearchContext.first()
+                return if (isHindi) {
+                    "Result ${targetIdx + 1} (${item.source}): ${item.title} — ${item.description}. Link: ${item.url}"
+                } else {
+                    "From ${item.source} — ${item.title}: ${item.description}. Link: ${item.url}"
+                }
+            }
+        }
+
         // 1. Follow-up detection from conversation history
-        val lastAssistantMessage = conversationHistory.lastOrNull { it.sender == "NEXOR" }?.message?.lowercase() ?: ""
         if (clean == "do that" || clean == "haan kar do" || clean == "kar do" || clean == "yes please") {
             return if (isHindi) "Theek hai! Main ise execute kar raha hoon." else "On it! I'm taking care of that for you."
         }
@@ -211,12 +264,12 @@ class MultiProviderAiEngine(
             }
         }
 
-        // 3. Identity & Creator (warm & confident)
+        // 3. Identity & Creator
         if (clean.contains("who are you") || clean.contains("kya ho tum") || clean.contains("tum kaun ho") || clean.contains("about yourself")) {
             return if (isHindi) {
                 "Main NEXOR hoon — aapka personal AI assistant, NR Group dwara banaya gaya. Main aapke phone par bina internet ke bhi kaam karta hoon."
             } else {
-                "I'm NEXOR, your personal AI assistant engineered by NR Group. I'm here to manage your tasks, phone controls, and day-to-day work smoothly."
+                "I'm NEXOR, your personal AI assistant engineered by NR Group. I'm here to manage your tasks, live search, phone controls, and daily work smoothly."
             }
         }
 
@@ -224,7 +277,7 @@ class MultiProviderAiEngine(
             return if (isHindi) {
                 "Mujhe NR Group ne develop kiya hai, taaki aapko complete privacy aur direct phone control mil sake."
             } else {
-                "I was created by NR Group. The goal is complete voice control over your mobile world with total privacy and zero cloud dependence."
+                "I was created by NR Group. The goal is complete voice control over your mobile world with strong local privacy."
             }
         }
 
@@ -245,7 +298,7 @@ class MultiProviderAiEngine(
             }
         }
 
-        // 5. How are you / Sab theek?
+        // 5. How are you
         if (clean.contains("how are you") || clean.contains("kaise ho") || clean.contains("sab theek") || clean.contains("kya haal")) {
             return if (isHindi) {
                 "Main badhiya hoon, bilkul ready! Aap bataiye, din kaisa ja raha hai?"
@@ -266,23 +319,36 @@ class MultiProviderAiEngine(
         // 7. General help & capabilities
         if (clean.contains("what can you do") || clean.contains("help") || clean.contains("kya kar sakte ho") || clean.contains("features")) {
             return if (isHindi) {
-                "Main aapke liye tasks bana sakta hoon, notes likh sakta hoon, WhatsApp messages draft kar sakta hoon, calls laga sakta hoon, aur phone controls sambhal sakta hoon."
+                "Main live internet search kar sakta hoon, tasks aur notes save kar sakta hoon, WhatsApp messages draft kar sakta hoon, calls laga sakta hoon, aur phone controls sambhal sakta hoon."
             } else {
-                "I can organize your tasks, take quick notes, calculate numbers, control your phone settings, and prepare WhatsApp messages — all with your approval."
+                "I can search the live web, organize your tasks and notes, remember approved preferences, control phone settings, and prepare WhatsApp messages — always with your approval."
             }
         }
 
-        // 8. General conversational fallback (warm, polite, admitting uncertainty)
+        // 8. Polite conversational fallback
         return if (isHindi) {
-            "Maine aapki baat samajh li hai. Agar aap chahein toh main is baare mein details note kar sakta hoon ya phone action le sakta hoon."
+            "Maine aapki baat samajh li hai. Agar aap live jaankari chahte hain toh \"Search ...\" bolein, ya Settings mein Gemini/Groq/Gemma 3 enable karein."
         } else {
-            "Got it! I understand what you're asking. For complex open-ended research, you can also toggle Groq or Gemma 3 in Settings, or I can help you save this as a task right now."
+            "Got it! For live web answers you can say \"Search ...\", or enable Gemini, Groq, or Gemma 3 in Settings for deep open-ended reasoning."
         }
     }
 
-    /**
-     * Calls an OpenAI-compatible endpoint (Groq, Ollama, LM Studio, vLLM, OpenRouter, etc.)
-     */
+    private fun isSearchFollowUp(clean: String): Boolean {
+        val triggers = listOf(
+            "first result", "second result", "third result", "these results", "that article",
+            "more about", "explain", "summarize", "detail", "aur batao", "samjhao", "pehla", "doosra"
+        )
+        return triggers.any { clean.contains(it) }
+    }
+
+    private fun buildSearchContextBlock(recentSearchContext: List<SearchResultItem>): String {
+        if (recentSearchContext.isEmpty()) return ""
+        val lines = recentSearchContext.take(5).mapIndexed { index, item ->
+            "${index + 1}. [${item.source}] ${item.title} — ${item.description} (${item.url})"
+        }.joinToString("\n")
+        return "\nRecent Live Search Results (use for follow-up questions without inventing links):\n$lines"
+    }
+
     private suspend fun callOpenAiCompatible(
         baseUrl: String,
         modelName: String,
@@ -290,27 +356,33 @@ class MultiProviderAiEngine(
         userPrompt: String,
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
+        recentSearchContext: List<SearchResultItem>,
         isLocal: Boolean
     ): String = withContext(Dispatchers.IO) {
-        val normalizedUrl = if (baseUrl.endsWith("/chat/completions")) {
-            baseUrl
+        val validatedBase = cryptoManager.validateEndpointUrl(baseUrl, allowLocalLan = isLocal)
+            .getOrElse { throw IllegalStateException(it.message ?: "Blocked unsafe endpoint URL") }
+
+        val normalizedUrl = if (validatedBase.endsWith("/chat/completions")) {
+            validatedBase
         } else {
-            "${baseUrl.trimEnd('/')}/chat/completions"
+            "${validatedBase.trimEnd('/')}/chat/completions"
         }
 
         val memoriesSummary = personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
+        val searchBlock = buildSearchContextBlock(recentSearchContext)
         val systemPrompt = """
-            You are NEXOR, a warm, intelligent, friendly, calm, and respectful personal AI assistant developed by NR Group for an Android smartphone.
+            You are NEXOR, a warm, intelligent, friendly, calm, and respectful personal AI assistant developed by NR Group for an Android smartphone (OPPO CPH2667).
             Core Personality:
             - Friendly, conversational, natural, emotionally aware, and helpful.
             - Never sound robotic, repetitive, or overly formal.
             - Give direct answers first. Explain complex ideas clearly.
-            - Never invent completed actions or fake facts.
+            - Never invent completed actions, fake URLs, or fake facts.
             - Language: Automatically adapt to whether the user speaks English, Hindi, or natural Hinglish. Respond in the user's preferred language.
             - Continuity: Maintain conversation context and understand follow-ups.
             
             Authorized User Memories:
             $memoriesSummary
+            $searchBlock
         """.trimIndent()
 
         val messagesArray = JSONArray()
@@ -351,7 +423,7 @@ class MultiProviderAiEngine(
         client.newCall(requestBuilder.build()).execute().use { response ->
             val body = response.body?.string() ?: ""
             if (!response.isSuccessful) {
-                Log.w(TAG, "OpenAI-compatible endpoint returned ${response.code}: $body")
+                Log.w(TAG, "OpenAI-compatible endpoint returned HTTP ${response.code}")
                 throw IllegalStateException("Server returned HTTP ${response.code}")
             }
             val jsonResponse = JSONObject(body)
@@ -364,84 +436,6 @@ class MultiProviderAiEngine(
         }
     }
 
-    /**
-     * Cloud Gemini API call.
-     */
-    private suspend fun callGemini(
-        apiKey: String,
-        userPrompt: String,
-        conversationHistory: List<ChatMessageEntity>,
-        personalMemories: List<MemoryEntity>
-    ): String = withContext(Dispatchers.IO) {
-        val memoriesSummary = personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
-        val systemInstruction = """
-            You are NEXOR, a warm, intelligent, friendly personal AI assistant developed by NR Group.
-            Tone: Friendly, natural, calm, respectful, human-like.
-            Support English, Hindi, and Hinglish automatically.
-            Direct answers first, no robotic clichés.
-            User Memories:
-            $memoriesSummary
-        """.trimIndent()
-
-        val contentsArray = JSONArray()
-        for (item in conversationHistory.takeLast(6)) {
-            val role = if (item.sender == "USER") "user" else "model"
-            contentsArray.put(JSONObject().apply {
-                put("role", role)
-                put("parts", JSONArray().put(JSONObject().put("text", item.message)))
-            })
-        }
-
-        contentsArray.put(JSONObject().apply {
-            put("role", "user")
-            put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-        })
-
-        val rootJson = JSONObject().apply {
-            put("system_instruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
-            })
-            put("contents", contentsArray)
-            put("generationConfig", JSONObject().apply {
-                put("temperature", 0.7)
-                put("maxOutputTokens", 350)
-            })
-        }
-
-        val models = listOf("gemini-2.5-flash", "gemini-1.5-flash")
-        val body = rootJson.toString().toRequestBody(mediaTypeJson)
-
-        for (modelName in models) {
-            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$apiKey"
-            val request = Request.Builder().url(endpoint).post(body).build()
-
-            try {
-                client.newCall(request).execute().use { response ->
-                    val responseBody = response.body?.string() ?: ""
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "Gemini $modelName returned ${response.code}")
-                        return@use
-                    }
-                    val jsonResponse = JSONObject(responseBody)
-                    val candidates = jsonResponse.optJSONArray("candidates")
-                    if (candidates != null && candidates.length() > 0) {
-                        val content = candidates.getJSONObject(0).optJSONObject("content")
-                        val parts = content?.optJSONArray("parts")
-                        if (parts != null && parts.length() > 0) {
-                            return@withContext parts.getJSONObject(0).optString("text", "I'm here.").trim()
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Gemini attempt failed for $modelName: ${e.message}")
-            }
-        }
-        return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory)
-    }
-
-    /**
-     * Test connection for Settings screen health check
-     */
     suspend fun testConnection(
         provider: String,
         url: String,
@@ -494,12 +488,17 @@ class MultiProviderAiEngine(
                         }
                     }
                 } catch (e: Exception) {
-                    Pair(false, "Groq connection failed: ${e.localizedMessage ?: "Network error"}")
+                    Pair(false, "Groq connection failed: ${cryptoManager.sanitizeErrorMessage(e, "Network error")}")
                 }
             }
 
             "LOCAL_SERVER" -> {
-                val testUrl = if (url.endsWith("/chat/completions")) url else "${url.trimEnd('/')}/chat/completions"
+                val validated = cryptoManager.validateEndpointUrl(url, allowLocalLan = true)
+                if (validated.isFailure) {
+                    return@withContext Pair(false, validated.exceptionOrNull()?.message ?: "Invalid server URL")
+                }
+                val base = validated.getOrThrow()
+                val testUrl = if (base.endsWith("/chat/completions")) base else "${base.trimEnd('/')}/chat/completions"
                 val json = JSONObject().apply {
                     put("model", model.ifBlank { "llama3" })
                     put("messages", JSONArray().put(JSONObject().apply {
@@ -518,33 +517,20 @@ class MultiProviderAiEngine(
                         }
                     }
                 } catch (e: Exception) {
-                    Pair(false, "Connection failed: ${e.localizedMessage ?: "Unknown network error"}")
+                    Pair(false, "Connection failed: ${cryptoManager.sanitizeErrorMessage(e, "Network error")}")
                 }
             }
 
             "GEMINI" -> {
-                val effectiveKey = apiKey.ifBlank { BuildConfig.GEMINI_API_KEY }.trim()
-                if (effectiveKey.isBlank() || effectiveKey == "MY_GEMINI_API_KEY") {
-                    return@withContext Pair(false, "No Gemini API key configured. Enter your key to test.")
+                geminiAiEngine.testFirebaseAiConnection(model.ifBlank { GeminiAiEngine.DEFAULT_MODEL })
+            }
+
+            "OPENAI_COMPATIBLE" -> {
+                val validated = cryptoManager.validateEndpointUrl(url, allowLocalLan = false)
+                if (validated.isFailure) {
+                    return@withContext Pair(false, validated.exceptionOrNull()?.message ?: "HTTPS URL required")
                 }
-                val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$effectiveKey"
-                val json = JSONObject().apply {
-                    put("contents", JSONArray().put(JSONObject().apply {
-                        put("parts", JSONArray().put(JSONObject().put("text", "ping")))
-                    }))
-                }
-                try {
-                    val req = Request.Builder().url(endpoint).post(json.toString().toRequestBody(mediaTypeJson)).build()
-                    client.newCall(req).execute().use { res ->
-                        if (res.isSuccessful) {
-                            Pair(true, "Gemini API key is active and operational!")
-                        } else {
-                            Pair(false, "Gemini returned HTTP ${res.code}")
-                        }
-                    }
-                } catch (e: Exception) {
-                    Pair(false, "Gemini connection error: ${e.localizedMessage}")
-                }
+                Pair(true, "HTTPS endpoint validated.")
             }
 
             else -> Pair(true, "Provider configured.")

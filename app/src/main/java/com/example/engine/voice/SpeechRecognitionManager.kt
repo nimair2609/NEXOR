@@ -1,12 +1,15 @@
 package com.example.engine.voice
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -140,6 +143,12 @@ class SpeechRecognitionManager(
 
     fun startListening(sessionId: Long, languagePreference: String = "en-IN") {
         stopListening()
+
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Log.w(TAG, "Cannot start SpeechRecognizer: RECORD_AUDIO permission not granted")
+            onError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS, "Microphone permission required", sessionId)
+            return
+        }
 
         activeSessionId = sessionId
         resultDispatchedForSession = 0L

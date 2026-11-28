@@ -1,8 +1,10 @@
 package com.example.ui.viewmodel
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -16,12 +18,14 @@ import com.example.NexorApplication
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NotificationRecordEntity
+import com.example.data.local.entity.PrivacyAuditEntity
 import com.example.data.local.entity.VoiceProfileEntity
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
 import com.example.data.repository.NexorSettings
 import com.example.engine.voice.SpeakerVerifier
+import com.example.service.NexorAccessibilityService
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -76,12 +80,18 @@ data class EnrollmentState(
 
 data class DiagnosticsReport(
     val deviceModel: String = "${Build.MANUFACTURER} ${Build.MODEL}",
-    val isTargetOppo: Boolean = Build.MODEL.contains("CPH2639", ignoreCase = true) || Build.MANUFACTURER.contains("OPPO", ignoreCase = true),
+    val isTargetOppo: Boolean = Build.MODEL.contains("CPH2667", ignoreCase = true) ||
+        Build.MODEL.contains("CPH2639", ignoreCase = true) ||
+        Build.MANUFACTURER.contains("OPPO", ignoreCase = true),
     val androidVersion: String = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
     val hasMicPermission: Boolean = false,
     val hasNotificationPermission: Boolean = false,
     val hasNotificationListenerAccess: Boolean = false,
-    val isBatteryOptimizedIgnored: Boolean = false
+    val isBatteryOptimizedIgnored: Boolean = false,
+    val hasContactsPermission: Boolean = false,
+    val hasCallPermission: Boolean = false,
+    val hasCameraPermission: Boolean = false,
+    val hasAccessibilityEnabled: Boolean = false
 )
 
 class NexorViewModel(application: Application) : AndroidViewModel(application) {
@@ -97,8 +107,17 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val noteRepo = app.noteRepository
     private val backupMgr = app.backupManager
+    private val privacyAuditRepo = app.privacyAuditRepository
     val liteRtLmEngine = app.liteRtLmEngine
     private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine(liteRtLmEngine)
+    val isHardwareKeystoreAvailable: Boolean
+        get() = app.cryptoManager.isHardwareKeystoreAvailable
+    val appCheckConfigured: Boolean
+        get() = com.example.security.AppCheckStatus.isConfigured
+    val appCheckProviderMode: String
+        get() = com.example.security.AppCheckStatus.providerMode
+    val appCheckLastError: String?
+        get() = com.example.security.AppCheckStatus.lastError
 
     val assistantStatus: StateFlow<AssistantStatus> = orchestrator.assistantStatus
     val audioWaveRms: StateFlow<Float> = orchestrator.audioWaveRms
@@ -120,6 +139,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<NexorSettings> = prefsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NexorSettings())
+
+    val privacyAuditLogs: StateFlow<List<PrivacyAuditEntity>> = privacyAuditRepo.auditLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val actionAuditLogs: StateFlow<List<com.example.engine.control.action.ActionAuditRecord>> = orchestrator.actionRegistry.auditLogs
 
@@ -148,10 +170,13 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onOrbTapped() {
         val current = assistantStatus.value.visualState
-        if (current == AssistantVisualState.LISTENING) {
-            orchestrator.stopManualListening()
-        } else {
-            orchestrator.startManualListening()
+        when (current) {
+            AssistantVisualState.LISTENING -> orchestrator.stopManualListening()
+            AssistantVisualState.SPEAKING -> {
+                orchestrator.stopSpeaking()
+                orchestrator.startManualListening()
+            }
+            else -> orchestrator.startManualListening()
         }
     }
 
@@ -178,37 +203,114 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         orchestrator.cancelPendingAction()
     }
 
+    fun onAudioPermissionGranted() {
+        orchestrator.onAudioPermissionGranted()
+    }
+
     // Voice Enrollment Workflow
     fun startVoiceEnrollmentSample(stepNumber: Int) {
         viewModelScope.launch(Dispatchers.IO) {
+            if (ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                withContext(Dispatchers.Main) {
+                    _enrollmentState.value = _enrollmentState.value.copy(
+                        isRecording = false,
+                        statusMessage = "Microphone permission is required for voice enrollment. Please grant mic access."
+                    )
+                }
+                return@launch
+            }
+
             _enrollmentState.value = _enrollmentState.value.copy(
                 step = stepNumber,
                 isRecording = true,
                 statusMessage = "Listening… Say \"Hey NR, authorize NEXOR assistant\""
             )
 
-            val sampleRate = 16000
-            val bufferSize = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            orchestrator.pauseWakeWordForEnrollment()
+
+            val candidates = listOf(
+                MediaRecorder.AudioSource.MIC to 16000,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to 16000,
+                MediaRecorder.AudioSource.MIC to 44100,
+                MediaRecorder.AudioSource.DEFAULT to 8000
+            )
             var audioRecord: AudioRecord? = null
+            var activeSampleRate = 16000
 
             try {
-                audioRecord = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    sampleRate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    bufferSize
-                )
-                audioRecord.startRecording()
+                for ((source, rate) in candidates) {
+                    val minBuf = try {
+                        AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+                    } catch (_: Exception) {
+                        AudioRecord.ERROR_BAD_VALUE
+                    }
+                    if (minBuf <= 0) continue
 
-                val buffer = ShortArray(16000 * 2) // 2 seconds sample
-                var totalRead = 0
-                while (totalRead < buffer.size) {
-                    val read = audioRecord.read(buffer, totalRead, buffer.size - totalRead)
-                    if (read > 0) totalRead += read
+                    val chosenBufferSize = maxOf(minBuf * 2, 4096)
+                    val candidate = try {
+                        AudioRecord(
+                            source,
+                            rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            chosenBufferSize
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
+                        audioRecord = candidate
+                        activeSampleRate = rate
+                        break
+                    } else {
+                        try {
+                            candidate?.release()
+                        } catch (_: Exception) {}
+                    }
                 }
 
-                val features = speakerVerifier.extractFeatures(buffer, sampleRate)
+                val initializedRecord = audioRecord
+                if (initializedRecord == null) {
+                    withContext(Dispatchers.Main) {
+                        _enrollmentState.value = _enrollmentState.value.copy(
+                            isRecording = false,
+                            statusMessage = "Microphone audio track unavailable on this device. Tap to retry."
+                        )
+                    }
+                    return@launch
+                }
+
+                initializedRecord.startRecording()
+                if (initializedRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    withContext(Dispatchers.Main) {
+                        _enrollmentState.value = _enrollmentState.value.copy(
+                            isRecording = false,
+                            statusMessage = "Could not start microphone recording. Tap to retry."
+                        )
+                    }
+                    return@launch
+                }
+
+                val buffer = ShortArray(activeSampleRate * 2) // 2 seconds sample
+                var totalRead = 0
+                while (totalRead < buffer.size) {
+                    val read = initializedRecord.read(buffer, totalRead, buffer.size - totalRead)
+                    if (read <= 0) break
+                    totalRead += read
+                }
+
+                if (totalRead <= 0) {
+                    withContext(Dispatchers.Main) {
+                        _enrollmentState.value = _enrollmentState.value.copy(
+                            isRecording = false,
+                            statusMessage = "No audio captured from microphone. Tap to retry."
+                        )
+                    }
+                    return@launch
+                }
+
+                val capturedSlice = if (totalRead == buffer.size) buffer else buffer.copyOf(totalRead)
+                val features = speakerVerifier.extractFeatures(capturedSlice, activeSampleRate)
                 enrollmentPitchSamples.add(features.estimatedPitchHz)
                 enrollmentCentroidSamples.add(features.spectralCentroid)
                 enrollmentEnergySamples.add(features.rmsEnergy)
@@ -257,9 +359,15 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 }
             } finally {
                 try {
-                    audioRecord?.stop()
-                    audioRecord?.release()
-                } catch (e: Exception) {}
+                    val rec = audioRecord
+                    if (rec != null) {
+                        if (rec.state == AudioRecord.STATE_INITIALIZED && rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            rec.stop()
+                        }
+                        rec.release()
+                    }
+                } catch (_: Exception) {}
+                orchestrator.resumeWakeWordAfterEnrollment()
             }
         }
     }
@@ -378,6 +486,12 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateGeminiModel(model: String) {
+        viewModelScope.launch {
+            prefsRepo.updateGeminiModel(model)
+        }
+    }
+
     fun testAiConnection() {
         val currentSettings = settings.value
         isTestingConnection.value = true
@@ -385,8 +499,16 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             val url = if (currentSettings.aiProvider == "LOCAL_SERVER") currentSettings.localServerUrl else currentSettings.openAiBaseUrl
-            val model = if (currentSettings.aiProvider == "LOCAL_SERVER") currentSettings.localServerModel else currentSettings.openAiModel
-            val apiKey = currentSettings.customApiKey
+            val model = when (currentSettings.aiProvider.uppercase()) {
+                "GEMINI" -> currentSettings.geminiModel
+                "GROQ" -> currentSettings.groqModel
+                "LOCAL_SERVER" -> currentSettings.localServerModel
+                else -> currentSettings.openAiModel
+            }
+            val apiKey = when (currentSettings.aiProvider.uppercase()) {
+                "GROQ" -> currentSettings.groqApiKey.ifBlank { currentSettings.customApiKey }
+                else -> currentSettings.customApiKey
+            }
 
             val (success, message) = multiProviderEngine.testConnection(
                 provider = currentSettings.aiProvider,
@@ -469,9 +591,15 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         val hasNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
         } else true
+        val hasContacts = ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasCall = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val hasCamera = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
         val enabledListeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: ""
         val hasNotifListener = enabledListeners.contains(context.packageName)
+
+        val enabledAccessibility = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
+        val hasAccessibility = NexorAccessibilityService.isServiceEnabled() || enabledAccessibility.contains(context.packageName)
 
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isIgnoringBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
@@ -480,7 +608,11 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             hasMicPermission = hasMic,
             hasNotificationPermission = hasNotif,
             hasNotificationListenerAccess = hasNotifListener,
-            isBatteryOptimizedIgnored = isIgnoringBattery
+            isBatteryOptimizedIgnored = isIgnoringBattery,
+            hasContactsPermission = hasContacts,
+            hasCallPermission = hasCall,
+            hasCameraPermission = hasCamera,
+            hasAccessibilityEnabled = hasAccessibility
         )
     }
 
@@ -940,7 +1072,15 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopSpeaking() {
-        orchestrator.ttsManager?.stop()
+        orchestrator.stopSpeaking()
+    }
+
+    fun replayLastResponse() {
+        orchestrator.replayLastResponse()
+    }
+
+    fun replayMessage(text: String) {
+        orchestrator.replayMessage(text)
     }
 
     fun updateConversationMemoryEnabled(enabled: Boolean) {
@@ -952,6 +1092,50 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     fun clearConversationHistory() {
         viewModelScope.launch {
             chatRepo.clearHistory()
+            privacyAuditRepo.logEvent("CHAT_CLEARED", "User cleared local conversation history.")
+        }
+    }
+
+    fun updateDarkTheme(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateDarkTheme(enabled)
+        }
+    }
+
+    fun clearAllNotifications() {
+        viewModelScope.launch {
+            notifRepo.clearAll()
+            privacyAuditRepo.logEvent("NOTIFICATIONS_CLEARED", "User cleared cached notification records.")
+        }
+    }
+
+    fun clearAllCredentials() {
+        viewModelScope.launch {
+            prefsRepo.clearAllCredentials()
+            privacyAuditRepo.logEvent("CREDENTIALS_CLEARED", "User wiped encrypted API keys and PIN from DataStore.")
+        }
+    }
+
+    fun logPrivacyExport(detail: String) {
+        viewModelScope.launch {
+            privacyAuditRepo.logEvent("DATA_EXPORTED", detail)
+        }
+    }
+
+    fun wipeAllLocalData() {
+        viewModelScope.launch {
+            chatRepo.clearHistory()
+            notifRepo.clearAll()
+            noteRepo.clearAll()
+            memoryRepo.clearAll()
+            voiceRepo.resetProfile()
+            prefsRepo.updateVoiceAuthEnabled(false)
+            prefsRepo.clearAllCredentials()
+            enrollmentPitchSamples.clear()
+            enrollmentCentroidSamples.clear()
+            enrollmentEnergySamples.clear()
+            _enrollmentState.value = EnrollmentState(statusMessage = "Profile reset. Tap to enroll voice.")
+            privacyAuditRepo.logEvent("FULL_DATA_WIPE", "User wiped all local chat, notifications, notes, memories, voice profile, and keys.")
         }
     }
 }

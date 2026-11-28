@@ -2,19 +2,39 @@ package com.example.data.repository
 
 import com.example.data.local.dao.NoteDao
 import com.example.data.local.entity.NoteEntity
+import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.Locale
 
-class NoteRepository(private val noteDao: NoteDao) {
-    val allNotes: Flow<List<NoteEntity>> = noteDao.getAllNotesFlow()
+class NoteRepository(
+    private val noteDao: NoteDao,
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
+) {
+    private fun NoteEntity.decrypted(): NoteEntity =
+        copy(content = cryptoManager.decrypt(content))
 
-    suspend fun getNotesSnapshot(): List<NoteEntity> = noteDao.getAllNotes()
+    val allNotes: Flow<List<NoteEntity>> = noteDao.getAllNotesFlow().map { list ->
+        list.map { it.decrypted() }
+    }
 
-    suspend fun searchNotes(query: String): List<NoteEntity> = noteDao.searchNotes(query)
+    suspend fun getNotesSnapshot(): List<NoteEntity> =
+        noteDao.getAllNotes().map { it.decrypted() }
+
+    suspend fun searchNotes(query: String): List<NoteEntity> {
+        val lower = query.trim().lowercase(Locale.ROOT)
+        if (lower.isBlank()) return getNotesSnapshot()
+        return getNotesSnapshot().filter {
+            it.title.lowercase(Locale.ROOT).contains(lower) ||
+                it.content.lowercase(Locale.ROOT).contains(lower) ||
+                it.tag.lowercase(Locale.ROOT).contains(lower)
+        }
+    }
 
     suspend fun saveNote(title: String, content: String, tag: String = "GENERAL", isPinned: Boolean = false): Long {
         val entity = NoteEntity(
             title = title.trim(),
-            content = content.trim(),
+            content = cryptoManager.encrypt(content.trim()),
             tag = tag.uppercase().trim(),
             isPinned = isPinned
         )
@@ -22,7 +42,7 @@ class NoteRepository(private val noteDao: NoteDao) {
     }
 
     suspend fun updateNote(note: NoteEntity) {
-        noteDao.updateNote(note)
+        noteDao.updateNote(note.copy(content = cryptoManager.encrypt(note.content)))
     }
 
     suspend fun deleteNote(note: NoteEntity) {

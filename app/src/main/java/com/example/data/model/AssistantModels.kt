@@ -12,8 +12,9 @@ enum class AssistantVisualState {
 data class AssistantStatus(
     val visualState: AssistantVisualState = AssistantVisualState.IDLE,
     val currentSpokenText: String = "",
+    val streamingText: String = "",
     val lastRecognizedText: String = "",
-    val statusMessage: String = "Ready • Say \"Hey NEXOR\" or tap mic",
+    val statusMessage: String = "Ready • Say \"Hey NR\" or tap mic",
     val isMicActive: Boolean = false,
     val isWakeWordListening: Boolean = true,
     val isSpeakerVerified: Boolean = true,
@@ -26,6 +27,8 @@ data class AssistantStatus(
     val hardwareEchoCancellationSupported: Boolean = false,
     val hardwareNoiseSuppressionSupported: Boolean = false,
     val lastRecognitionError: String? = null,
+    val lastAiError: String? = null,
+    val aiConnectionState: String = "READY", // READY, STREAMING, OFFLINE, ERROR
     val lastActionId: String = "NONE",
     val lastActionStatus: String = "IDLE",
     val lastVerificationResult: String = "NONE"
@@ -45,7 +48,7 @@ sealed class PendingConfirmationAction {
         override val actionTitle: String = "Send WhatsApp Message"
         override val targetRecipient: String = recipientOrGroup
         override val actionContent: String = message
-        override val consequences: String = "Will send a live WhatsApp message directly from your phone to $recipientOrGroup."
+        override val consequences: String = "Will open WhatsApp with your prepared draft for $recipientOrGroup. Tap Send inside WhatsApp to deliver."
         override val parameters: Map<String, String> = mapOf("recipient" to recipientOrGroup, "message" to message)
     }
 
@@ -56,7 +59,7 @@ sealed class PendingConfirmationAction {
         override val actionTitle: String = "Send SMS"
         override val targetRecipient: String = recipientOrNumber
         override val actionContent: String = message
-        override val consequences: String = "Will transmit an SMS text via carrier network to $recipientOrNumber. Carrier charges may apply."
+        override val consequences: String = "Will open your SMS app with a prepared message for $recipientOrNumber. Carrier charges may apply."
         override val parameters: Map<String, String> = mapOf("recipient" to recipientOrNumber, "message" to message)
     }
 
@@ -69,6 +72,22 @@ sealed class PendingConfirmationAction {
         override val actionContent: String = "Initiate voice call to $contactName"
         override val consequences: String = "Will place an active cellular phone call to $contactName."
         override val parameters: Map<String, String> = mapOf("contact" to contactName, "phone" to (phoneNumber ?: "default"))
+    }
+
+    data class SaveMemory(
+        val category: String,
+        val title: String,
+        val content: String
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = "Save Personal Memory"
+        override val targetRecipient: String = "Encrypted Local Vault ($category)"
+        override val actionContent: String = "$title: $content"
+        override val consequences: String = "Will store this personal fact/preference encrypted in on-device memory for future conversations."
+        override val parameters: Map<String, String> = mapOf(
+            "category" to category,
+            "title" to title,
+            "content" to content
+        )
     }
 
     data class ClearMemory(
@@ -108,5 +127,6 @@ data class CommandResult(
     val pendingAction: PendingConfirmationAction? = null,
     val success: Boolean = true,
     val actionId: String = "ACTION_DEFAULT",
-    val parameters: Map<String, String> = emptyMap()
+    val parameters: Map<String, String> = emptyMap(),
+    val searchResultsJson: String? = null
 )

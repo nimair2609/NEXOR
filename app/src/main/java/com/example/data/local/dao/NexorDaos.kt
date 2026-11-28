@@ -10,6 +10,7 @@ import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.NotificationRecordEntity
+import com.example.data.local.entity.PrivacyAuditEntity
 import com.example.data.local.entity.VoiceProfileEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -90,6 +91,9 @@ interface NotificationDao {
     @Query("SELECT * FROM notifications_cache ORDER BY postTime DESC LIMIT 100")
     fun getAllNotificationsFlow(): Flow<List<NotificationRecordEntity>>
 
+    @Query("SELECT * FROM notifications_cache ORDER BY postTime DESC LIMIT :limit")
+    suspend fun getRecentNotifications(limit: Int = 10): List<NotificationRecordEntity>
+
     @Query("SELECT * FROM notifications_cache WHERE isWhatsApp = 1 ORDER BY postTime DESC")
     fun getWhatsAppNotificationsFlow(): Flow<List<NotificationRecordEntity>>
 
@@ -125,4 +129,16 @@ interface VoiceProfileDao {
 
     @Query("DELETE FROM voice_profile")
     suspend fun deleteProfile()
+}
+
+@Dao
+interface PrivacyAuditDao {
+    @Query("SELECT * FROM privacy_audit_logs ORDER BY timestamp DESC LIMIT 50")
+    fun getAuditLogsFlow(): Flow<List<PrivacyAuditEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAuditLog(log: PrivacyAuditEntity): Long
+
+    @Query("DELETE FROM privacy_audit_logs")
+    suspend fun clearAuditLogs()
 }

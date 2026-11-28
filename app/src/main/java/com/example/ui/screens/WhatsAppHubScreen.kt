@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
@@ -28,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -46,15 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceCardBorder
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
-import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,6 +61,7 @@ fun WhatsAppHubScreen(
     val context = LocalContext.current
     val whatsAppNotifications by viewModel.whatsAppNotifications.collectAsState()
     val diagnostics by viewModel.diagnostics.collectAsState()
+    val colorScheme = MaterialTheme.colorScheme
 
     var testRecipient by remember { mutableStateOf("JCS Group") }
     var testMessage by remember { mutableStateOf("Today I am busy, I will be late.") }
@@ -75,10 +69,9 @@ fun WhatsAppHubScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(NexorObsidian)
+            .background(colorScheme.background)
             .padding(16.dp)
     ) {
-        // Header
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.Chat,
@@ -92,24 +85,23 @@ fun WhatsAppHubScreen(
                     text = "WHATSAPP & NOTIFICATIONS",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorTextPrimary,
+                    color = colorScheme.onBackground,
                     letterSpacing = 1.sp
                 )
                 Text(
-                    text = "Permission-based reading & voice composition",
+                    text = "Permission-based reading & confirmed composition",
                     fontSize = 12.sp,
-                    color = NexorTextMuted
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Notification Listener Permission Status
         if (!diagnostics.hasNotificationListenerAccess) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NexorCyan),
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, colorScheme.primary),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -118,13 +110,13 @@ fun WhatsAppHubScreen(
                         text = "Notification Access Required",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyan
+                        color = colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "To allow NEXOR to read WhatsApp messages aloud when you ask, grant Notification Listener permission.",
+                        text = "To allow NEXOR to read WhatsApp and other notifications aloud when you ask, grant Notification Listener permission.",
                         fontSize = 12.sp,
-                        color = NexorTextSecondary
+                        color = colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
@@ -134,7 +126,7 @@ fun WhatsAppHubScreen(
                             }
                             context.startActivity(intent)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         modifier = Modifier.testTag("enable_notification_access_button")
                     ) {
                         Text("Enable Notification Access", fontWeight = FontWeight.Bold)
@@ -144,20 +136,19 @@ fun WhatsAppHubScreen(
             Spacer(modifier = Modifier.height(12.dp))
         }
 
-        // WhatsApp Voice Message Composer Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = "TEST VOICE MESSAGE COMPOSER",
+                    text = "MESSAGE COMPOSER (CONFIRMATION GATED)",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorCyanGlow,
-                    letterSpacing = 1.sp
+                    color = colorScheme.primary,
+                    letterSpacing = 0.8.sp
                 )
                 Spacer(modifier = Modifier.height(8.dp))
 
@@ -167,10 +158,8 @@ fun WhatsAppHubScreen(
                     label = { Text("Contact or Group", fontSize = 12.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexorCyan,
-                        unfocusedBorderColor = NexorSurfaceCardBorder,
-                        focusedTextColor = NexorTextPrimary,
-                        unfocusedTextColor = NexorTextPrimary
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.6f)
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("whatsapp_recipient_input")
                 )
@@ -182,10 +171,8 @@ fun WhatsAppHubScreen(
                     onValueChange = { testMessage = it },
                     label = { Text("Message Body", fontSize = 12.sp) },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NexorCyan,
-                        unfocusedBorderColor = NexorSurfaceCardBorder,
-                        focusedTextColor = NexorTextPrimary,
-                        unfocusedTextColor = NexorTextPrimary
+                        focusedBorderColor = colorScheme.primary,
+                        unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.6f)
                     ),
                     modifier = Modifier.fillMaxWidth().testTag("whatsapp_message_input")
                 )
@@ -197,7 +184,7 @@ fun WhatsAppHubScreen(
                         val command = "Send message to $testRecipient saying $testMessage"
                         viewModel.submitTextCommand(command)
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = NexorObsidian),
+                    colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = androidx.compose.ui.graphics.Color(0xFF070B12)),
                     modifier = Modifier.fillMaxWidth().testTag("test_compose_whatsapp_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -209,7 +196,6 @@ fun WhatsAppHubScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // WhatsApp Notification Feed Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -219,13 +205,13 @@ fun WhatsAppHubScreen(
                 text = "CACHED NOTIFICATIONS (${whatsAppNotifications.size})",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = NexorTextSecondary,
+                color = colorScheme.onSurfaceVariant,
                 letterSpacing = 1.sp
             )
 
             OutlinedButton(
                 onClick = { viewModel.submitTextCommand("Check my WhatsApp notifications") },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
                 modifier = Modifier.testTag("read_notifications_aloud_button")
             ) {
                 Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -238,18 +224,18 @@ fun WhatsAppHubScreen(
 
         if (whatsAppNotifications.isEmpty()) {
             Surface(
-                color = NexorSurfaceCard,
+                color = colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(Icons.Default.Notifications, contentDescription = null, tint = NexorTextMuted, modifier = Modifier.size(36.dp))
+                    Icon(Icons.Default.Notifications, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("No WhatsApp notifications received yet.", fontSize = 13.sp, color = NexorTextMuted)
+                    Text("No WhatsApp notifications received yet.", fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
                 }
             }
         } else {
@@ -259,8 +245,8 @@ fun WhatsAppHubScreen(
             ) {
                 items(whatsAppNotifications) { notif ->
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -273,20 +259,20 @@ fun WhatsAppHubScreen(
                                     text = notif.senderOrTitle,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = NexorCyan
+                                    color = colorScheme.primary
                                 )
                                 val timeStr = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(notif.postTime))
                                 Text(
                                     text = timeStr,
                                     fontSize = 11.sp,
-                                    color = NexorTextMuted
+                                    color = colorScheme.onSurfaceVariant
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = notif.messageContent,
                                 fontSize = 13.sp,
-                                color = NexorTextPrimary
+                                color = colorScheme.onSurface
                             )
                         }
                     }
@@ -296,17 +282,16 @@ fun WhatsAppHubScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Transparent Privacy Notice
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 4.dp)
         ) {
-            Icon(Icons.Default.Info, contentDescription = null, tint = NexorTextMuted, modifier = Modifier.size(16.dp))
+            Icon(Icons.Default.Info, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = "Reports only notifications exposed by Android. Zero undocumented private APIs.",
                 fontSize = 11.sp,
-                color = NexorTextMuted
+                color = colorScheme.onSurfaceVariant
             )
         }
     }

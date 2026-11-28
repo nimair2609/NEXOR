@@ -2,10 +2,15 @@ package com.example.data.repository
 
 import com.example.data.local.dao.MemoryDao
 import com.example.data.local.entity.MemoryEntity
+import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.Locale
 
-class MemoryRepository(private val memoryDao: MemoryDao) {
+class MemoryRepository(
+    private val memoryDao: MemoryDao,
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
+) {
 
     companion object {
         const val CATEGORY_PERMANENT = "PERMANENT" // User preferences, long-term goals, communication style
@@ -13,21 +18,35 @@ class MemoryRepository(private val memoryDao: MemoryDao) {
         const val CATEGORY_KNOWLEDGE = "KNOWLEDGE" // Personal notes, meeting summaries, decisions, project info
     }
 
-    val allMemories: Flow<List<MemoryEntity>> = memoryDao.getAllMemoriesFlow()
+    private fun MemoryEntity.decrypted(): MemoryEntity {
+        return copy(content = cryptoManager.decrypt(content))
+    }
 
-    suspend fun getMemoriesSnapshot(): List<MemoryEntity> = memoryDao.getAllMemories()
+    val allMemories: Flow<List<MemoryEntity>> = memoryDao.getAllMemoriesFlow().map { list ->
+        list.map { it.decrypted() }
+    }
 
-    suspend fun searchMemories(query: String): List<MemoryEntity> = memoryDao.searchMemories(query)
+    suspend fun getMemoriesSnapshot(): List<MemoryEntity> =
+        memoryDao.getAllMemories().map { it.decrypted() }
+
+    suspend fun searchMemories(query: String): List<MemoryEntity> {
+        val lower = query.trim().lowercase(Locale.ROOT)
+        if (lower.isBlank()) return getMemoriesSnapshot()
+        return getMemoriesSnapshot().filter {
+            it.title.lowercase(Locale.ROOT).contains(lower) ||
+                it.content.lowercase(Locale.ROOT).contains(lower) ||
+                it.category.lowercase(Locale.ROOT).contains(lower)
+        }
+    }
 
     suspend fun getMemoriesByCategory(category: String): List<MemoryEntity> {
         val all = getMemoriesSnapshot()
         val target = category.uppercase(Locale.ROOT)
         return all.filter {
             it.category.uppercase(Locale.ROOT) == target ||
-                    // Backward-compat mapping
-                    (target == CATEGORY_PERMANENT && (it.category == "PREFERENCE" || it.category == "PROFILE" || it.category == "INSTRUCTION")) ||
-                    (target == CATEGORY_WORKING && (it.category == "PROJECT" || it.category == "TASK")) ||
-                    (target == CATEGORY_KNOWLEDGE && (it.category == "CONTACT" || it.category == "ORGANIZATION" || it.category == "COMMUNICATION"))
+                (target == CATEGORY_PERMANENT && (it.category == "PREFERENCE" || it.category == "PROFILE" || it.category == "INSTRUCTION")) ||
+                (target == CATEGORY_WORKING && (it.category == "PROJECT" || it.category == "TASK")) ||
+                (target == CATEGORY_KNOWLEDGE && (it.category == "CONTACT" || it.category == "ORGANIZATION" || it.category == "COMMUNICATION"))
         }
     }
 
@@ -35,14 +54,14 @@ class MemoryRepository(private val memoryDao: MemoryDao) {
         val entity = MemoryEntity(
             category = category.uppercase().trim(),
             title = title.trim(),
-            content = content.trim(),
+            content = cryptoManager.encrypt(content.trim()),
             isProtected = isProtected
         )
         return memoryDao.insertMemory(entity)
     }
 
     suspend fun updateMemory(memory: MemoryEntity) {
-        memoryDao.updateMemory(memory)
+        memoryDao.updateMemory(memory.copy(content = cryptoManager.encrypt(memory.content)))
     }
 
     suspend fun deleteMemory(memory: MemoryEntity) {

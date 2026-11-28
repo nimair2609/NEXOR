@@ -2,12 +2,18 @@ package com.example
 
 import android.app.Application
 import com.example.data.local.NexorDatabase
+import com.example.data.repository.BackupManager
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NexorPreferencesRepository
+import com.example.data.repository.NoteRepository
 import com.example.data.repository.NotificationRepository
+import com.example.data.repository.PrivacyAuditRepository
 import com.example.data.repository.VoiceAuthRepository
 import com.example.engine.NexorOrchestrator
+import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.search.InternetSearchEngine
+import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,15 +22,18 @@ class NexorApplication : Application() {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    val cryptoManager by lazy { NexorCryptoManager() }
     val database by lazy { NexorDatabase.getDatabase(this) }
-    val preferencesRepository by lazy { NexorPreferencesRepository(this) }
-    val memoryRepository by lazy { MemoryRepository(database.memoryDao()) }
-    val noteRepository by lazy { com.example.data.repository.NoteRepository(database.noteDao()) }
-    val backupManager by lazy { com.example.data.repository.BackupManager(memoryRepository, noteRepository) }
-    val chatRepository by lazy { ChatRepository(database.chatDao()) }
-    val notificationRepository by lazy { NotificationRepository(database.notificationDao()) }
+    val preferencesRepository by lazy { NexorPreferencesRepository(this, cryptoManager) }
+    val memoryRepository by lazy { MemoryRepository(database.memoryDao(), cryptoManager) }
+    val noteRepository by lazy { NoteRepository(database.noteDao(), cryptoManager) }
+    val backupManager by lazy { BackupManager(memoryRepository, noteRepository) }
+    val chatRepository by lazy { ChatRepository(database.chatDao(), cryptoManager) }
+    val notificationRepository by lazy { NotificationRepository(database.notificationDao(), cryptoManager) }
     val voiceAuthRepository by lazy { VoiceAuthRepository(database.voiceProfileDao()) }
-    val liteRtLmEngine by lazy { com.example.engine.ai.LiteRtLmEngine(this) }
+    val privacyAuditRepository by lazy { PrivacyAuditRepository(database.privacyAuditDao()) }
+    val liteRtLmEngine by lazy { LiteRtLmEngine(this) }
+    val internetSearchEngine by lazy { InternetSearchEngine() }
 
     val orchestrator by lazy {
         NexorOrchestrator(
@@ -36,7 +45,9 @@ class NexorApplication : Application() {
             chatRepository = chatRepository,
             notificationRepository = notificationRepository,
             voiceAuthRepository = voiceAuthRepository,
-            liteRtLmEngine = liteRtLmEngine
+            liteRtLmEngine = liteRtLmEngine,
+            internetSearchEngine = internetSearchEngine,
+            privacyAuditRepository = privacyAuditRepository
         )
     }
 

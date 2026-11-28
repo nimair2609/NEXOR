@@ -1,70 +1,90 @@
 package com.example.engine
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
-import com.example.data.local.entity.ChatMessageEntity
+import androidx.core.content.ContextCompat
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NexorPreferencesRepository
-import com.example.data.repository.NexorSettings
+import com.example.data.repository.NoteRepository
 import com.example.data.repository.NotificationRepository
+import com.example.data.repository.PrivacyAuditRepository
 import com.example.data.repository.VoiceAuthRepository
-import com.example.engine.ai.GeminiAiEngine
+import com.example.engine.ai.GeminiToolExecutor
+import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.ai.LocalIntentFallbackEngine
+import com.example.engine.ai.MultiProviderAiEngine
+import com.example.engine.ai.ToolExecutionFeedback
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
 import com.example.engine.control.WhatsAppMessageDraft
 import com.example.engine.control.action.ActionEngines
-import com.example.engine.control.action.ActionExecutionResult
 import com.example.engine.control.action.ActionRegistry
-import com.example.engine.control.action.ActionRequest
-import com.example.engine.control.action.ActionState
-import com.example.engine.control.action.VerificationStatus
+import com.example.engine.search.InternetSearchEngine
+import com.example.engine.search.SearchResultItem
 import com.example.engine.voice.AudioFeatures
 import com.example.engine.voice.SpeakerVerifier
 import com.example.engine.voice.SpeechRecognitionManager
 import com.example.engine.voice.TextToSpeechManager
 import com.example.engine.voice.WakeWordDetector
+import com.example.security.NexorCryptoManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class NexorOrchestrator(
     private val context: Context,
     private val scope: CoroutineScope,
     private val preferencesRepository: NexorPreferencesRepository,
     private val memoryRepository: MemoryRepository,
-    private val noteRepository: com.example.data.repository.NoteRepository,
+    private val noteRepository: NoteRepository,
     private val chatRepository: ChatRepository,
     private val notificationRepository: NotificationRepository,
     private val voiceAuthRepository: VoiceAuthRepository,
-    val liteRtLmEngine: com.example.engine.ai.LiteRtLmEngine? = null
+    val liteRtLmEngine: LiteRtLmEngine? = null,
+    val internetSearchEngine: InternetSearchEngine = InternetSearchEngine(),
+    private val privacyAuditRepository: PrivacyAuditRepository? = null
 ) {
     private val TAG = "NexorOrchestrator"
 
     val phoneControl = PhoneControlEngine(context)
     val whatsAppController = WhatsAppController(context, notificationRepository)
     private val speakerVerifier = SpeakerVerifier()
-    val multiProviderAiEngine = com.example.engine.ai.MultiProviderAiEngine(liteRtLmEngine)
-    private val localIntentEngine = LocalIntentFallbackEngine(phoneControl, whatsAppController, noteRepository)
+    val multiProviderAiEngine = MultiProviderAiEngine(liteRtLmEngine)
+    private val localIntentEngine = LocalIntentFallbackEngine(
+        phoneControlEngine = phoneControl,
+        whatsAppController = whatsAppController,
+        noteRepository = noteRepository,
+        notificationRepository = notificationRepository,
+        internetSearchEngine = internetSearchEngine
+    )
 
     val actionEngines = ActionEngines(
         context = context,
         phoneControl = phoneControl,
         whatsApp = whatsAppController,
         noteRepository = noteRepository,
-        memoryRepository = memoryRepository
+        memoryRepository = memoryRepository,
+        notificationRepository = notificationRepository,
+        internetSearchEngine = internetSearchEngine,
+        preferencesRepository = preferencesRepository
     )
     val actionRegistry = ActionRegistry(actionEngines)
+    private val cryptoManager = NexorCryptoManager()
 
     private val _assistantStatus = MutableStateFlow(AssistantStatus())
     val assistantStatus: StateFlow<AssistantStatus> = _assistantStatus.asStateFlow()
@@ -80,7 +100,6 @@ class NexorOrchestrator(
 
     private var isInitialized = false
 
-    // Authoritative Voice Session Counter & ID
     private var sessionCounter = 0L
     @Volatile
     private var currentSessionId: Long = 0L
@@ -88,6 +107,24 @@ class NexorOrchestrator(
     private var pendingAction: PendingConfirmationAction? = null
     private var currentActionRequestId: String? = null
     private var waitingTransitionJob: Job? = null
+    private var activeCommandJob: Job? = null
+    @Volatile
+    private var lastCommandText: String = ""
+    @Volatile
+    private var lastCommandTimestampMs: Long = 0L
+
+    @Volatile
+    private var lastSearchResults: List<SearchResultItem> = emptyList()
+
+    @Volatile
+    private var isEnrollingVoice: Boolean = false
+
+    private fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
 
     private fun nextSessionId(): Long {
         sessionCounter++
@@ -106,12 +143,8 @@ class NexorOrchestrator(
 
         ttsManager = TextToSpeechManager(
             context = context,
-            onInitSuccess = {
-                Log.d(TAG, "TTS initialized successfully")
-            },
-            onInitError = { err ->
-                Log.e(TAG, "TTS initialization error: $err")
-            }
+            onInitSuccess = { Log.d(TAG, "TTS initialized successfully") },
+            onInitError = { err -> Log.e(TAG, "TTS initialization error: $err") }
         )
 
         speechRecognizer = SpeechRecognitionManager(
@@ -131,14 +164,12 @@ class NexorOrchestrator(
             },
             onPartialResult = { partial, sessId ->
                 if (sessId != currentSessionId) return@SpeechRecognitionManager
-                _assistantStatus.value = _assistantStatus.value.copy(
-                    lastRecognizedText = partial
-                )
+                _assistantStatus.value = _assistantStatus.value.copy(lastRecognizedText = partial)
             },
             onFinalResult = { text, sessId ->
                 _audioWaveRms.value = 0f
                 if (sessId != currentSessionId) {
-                    Log.d(TAG, "Ignoring final recognition result for stale session $sessId (active: $currentSessionId)")
+                    Log.d(TAG, "Ignoring final recognition result for stale session $sessId")
                     return@SpeechRecognitionManager
                 }
                 if (_assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
@@ -147,7 +178,7 @@ class NexorOrchestrator(
                 }
                 handleRecognizedSpeech(text, isVoice = true)
             },
-            onError = { code, errorMsg, sessId ->
+            onError = { _, errorMsg, sessId ->
                 _audioWaveRms.value = 0f
                 if (sessId != currentSessionId) return@SpeechRecognitionManager
                 Log.w(TAG, "SpeechRecognizer reported error: $errorMsg for session $sessId")
@@ -155,7 +186,7 @@ class NexorOrchestrator(
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.IDLE,
                         isMicActive = false,
-                        statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic",
+                        statusMessage = "Ready • Say \"Hey NR\" or tap mic",
                         lastRecognitionError = errorMsg
                     )
                 }
@@ -164,6 +195,7 @@ class NexorOrchestrator(
         )
 
         wakeWordDetector = WakeWordDetector(
+            context = context,
             speakerVerifier = speakerVerifier,
             onWakeWordDetected = { phrase, features ->
                 handleWakeWordTrigger(phrase, features)
@@ -175,13 +207,11 @@ class NexorOrchestrator(
             }
         )
 
-        // Populate initial hardware audio feature diagnostics
         _assistantStatus.value = _assistantStatus.value.copy(
             hardwareEchoCancellationSupported = wakeWordDetector?.isEchoCancellationSupported ?: false,
             hardwareNoiseSuppressionSupported = wakeWordDetector?.isNoiseSuppressionSupported ?: false
         )
 
-        // Observe settings changes
         scope.launch {
             preferencesRepository.settingsFlow.collect { settings ->
                 wakeWordDetector?.setMuted(settings.emergencyMicMute)
@@ -195,11 +225,9 @@ class NexorOrchestrator(
             }
         }
 
-        // Auto-initialize existing Gemma 3 model from private app storage in background
         scope.launch(Dispatchers.IO) {
             val existing = liteRtLmEngine?.findExistingModelFile()
-            if (existing != null && liteRtLmEngine?.currentState == com.example.engine.ai.LiteRtLmEngine.State.UNINITIALIZED) {
-                Log.d(TAG, "Found existing local model: ${existing.name}, initializing LiteRT-LM in background...")
+            if (existing != null && liteRtLmEngine?.currentState == LiteRtLmEngine.State.UNINITIALIZED) {
                 liteRtLmEngine.initialize(existing)
             }
         }
@@ -207,16 +235,15 @@ class NexorOrchestrator(
 
     private fun handleWakeWordTrigger(phrase: String, features: AudioFeatures) {
         scope.launch(Dispatchers.Main) {
+            if (!hasRecordAudioPermission()) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (settings.emergencyMicMute) return@launch
 
-            // If TTS is speaking, reject wake-word to prevent self-triggering
             if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                 Log.d(TAG, "Wake word trigger rejected: TTS is actively speaking")
                 return@launch
             }
 
-            // Check voice authentication
             if (settings.voiceAuthEnabled) {
                 val profile = voiceAuthRepository.getProfile()
                 val authResult = speakerVerifier.verifySpeaker(features, profile, settings.voiceAuthStrictness)
@@ -234,7 +261,6 @@ class NexorOrchestrator(
                 }
             }
 
-            // Activated by wake phrase
             waitingTransitionJob?.cancel()
             pauseWakeWordListening()
             ttsManager?.stop()
@@ -252,6 +278,16 @@ class NexorOrchestrator(
 
     fun startManualListening() {
         scope.launch(Dispatchers.Main) {
+            if (!hasRecordAudioPermission()) {
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    visualState = AssistantVisualState.IDLE,
+                    isMicActive = false,
+                    statusMessage = "Microphone permission required — grant mic access in Settings",
+                    lastRecognitionError = "Microphone permission not granted"
+                )
+                return@launch
+            }
+
             val settings = preferencesRepository.settingsFlow.first()
             if (settings.emergencyMicMute) return@launch
 
@@ -276,7 +312,7 @@ class NexorOrchestrator(
         _assistantStatus.value = _assistantStatus.value.copy(
             visualState = AssistantVisualState.IDLE,
             isMicActive = false,
-            statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+            statusMessage = "Ready • Say \"Hey NR\" or tap mic"
         )
         resumeWakeWordListening()
     }
@@ -287,9 +323,52 @@ class NexorOrchestrator(
         _assistantStatus.value = _assistantStatus.value.copy(
             visualState = AssistantVisualState.IDLE,
             isTtsSpeaking = false,
-            statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+            streamingText = "",
+            statusMessage = "Ready • Say \"Hey NR\" or tap mic"
         )
         resumeWakeWordListening()
+    }
+
+    fun replayLastResponse() {
+        val text = _assistantStatus.value.currentSpokenText
+        if (!text.isNullOrBlank()) {
+            replayMessage(text)
+        }
+    }
+
+    fun replayMessage(text: String) {
+        if (text.isBlank()) return
+        scope.launch(Dispatchers.Main) {
+            val settings = preferencesRepository.settingsFlow.first()
+            speechRecognizer?.stopListening()
+            pauseWakeWordListening()
+            waitingTransitionJob?.cancel()
+
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.SPEAKING,
+                isTtsSpeaking = true,
+                currentSpokenText = text,
+                statusMessage = "Replaying response…"
+            )
+
+            ttsManager?.speak(
+                text = text,
+                speechRate = settings.speechRate,
+                speechPitch = settings.speechPitch,
+                languageCode = settings.ttsLanguage,
+                voiceName = settings.ttsVoiceName.ifBlank { null },
+                sentencePauseMs = settings.sentencePauseMs,
+                onStart = {
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.SPEAKING,
+                        isTtsSpeaking = true
+                    )
+                },
+                onDone = {
+                    handleSpeakingFinished()
+                }
+            )
+        }
     }
 
     fun stopAllAudioProcessing() {
@@ -305,9 +384,6 @@ class NexorOrchestrator(
         )
     }
 
-    /**
-     * Clean public entry point for text or voice command dispatch.
-     */
     fun processCommand(commandText: String, isVoice: Boolean = false) {
         handleRecognizedSpeech(commandText, isVoice)
     }
@@ -319,53 +395,67 @@ class NexorOrchestrator(
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.IDLE,
                 isMicActive = false,
-                statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+                statusMessage = "Ready • Say \"Hey NR\" or tap mic"
             )
             resumeWakeWordListening()
             return
         }
 
-        // Strip wake phrase prefix if user spoke "Hey NEXOR ..." or "Hey NR ..."
-        val cleanCommand = text.replace(Regex("^(?:hey\\s+nexor|hey\\s+nr|nexor|nexora)[,\\s]+", RegexOption.IGNORE_CASE), "").trim().ifBlank { text.trim() }
+        // Strip primary wake phrase "Hey NR" and compatible "Hey NEXOR" alias
+        val cleanCommand = text.replace(
+            Regex("^(?:hey\\s+nr|hey\\s+nexor|nexor|nexora|nr)[,\\s]+", RegexOption.IGNORE_CASE),
+            ""
+        ).trim().ifBlank { text.trim() }
 
-        scope.launch(Dispatchers.Main) {
+        val now = System.currentTimeMillis()
+        if (activeCommandJob?.isActive == true &&
+            cleanCommand.equals(lastCommandText, ignoreCase = true) &&
+            (now - lastCommandTimestampMs) < 800L
+        ) {
+            Log.d(TAG, "Ignoring duplicate rapid command submission: $cleanCommand")
+            return
+        }
+        lastCommandText = cleanCommand
+        lastCommandTimestampMs = now
+        activeCommandJob?.cancel()
+
+        activeCommandJob = scope.launch(Dispatchers.Main) {
             val settings = preferencesRepository.settingsFlow.first()
 
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.PROCESSING,
                 isMicActive = false,
                 lastRecognizedText = cleanCommand,
+                streamingText = "",
+                lastAiError = null,
                 statusMessage = "Processing \"$cleanCommand\"…"
             )
 
-            // Save user message to chat history if conversation memory is enabled
             if (settings.conversationMemoryEnabled) {
                 chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = isVoice)
             }
 
-            // 1. Check for Pending Confirmation Action ("yes", "send", "confirm", "theek hai" / "cancel", "no", "nahi")
+            // 1. Check for Pending Confirmation Action
             val pending = pendingAction
             if (pending != null) {
                 handlePendingConfirmation(cleanCommand, pending)
                 return@launch
             }
 
-            // 2. Try Local Intent Engine first (instant execution for phone controls, WhatsApp, SMS, alarms, battery, time)
+            // 2. Local Intent Engine & Live Web Search
             val startTime = System.currentTimeMillis()
             val memories = memoryRepository.getMemoriesSnapshot()
             val localResult = localIntentEngine.processIntent(cleanCommand, memories)
 
             if (localResult.handled) {
                 val latency = System.currentTimeMillis() - startTime
-                _assistantStatus.value = _assistantStatus.value.copy(
-                    lastInferenceLatencyMs = latency,
-                    lastActionId = localResult.actionId,
-                    lastActionStatus = if (localResult.requiresConfirmation) "PENDING_APPROVAL" else "EXECUTED"
-                )
+                if (!localResult.searchResultsJson.isNullOrBlank()) {
+                    lastSearchResults = InternetSearchEngine.deserializeResults(localResult.searchResultsJson)
+                    privacyAuditRepository?.logEvent("SEARCH_QUERY", "Live search query: ${localResult.parameters["query"] ?: cleanCommand}")
+                }
 
                 if (localResult.requiresConfirmation && localResult.pendingAction != null) {
                     pendingAction = localResult.pendingAction
-                    // Create structured ActionRequest in ActionRegistry
                     val reqResult = actionRegistry.createActionRequest(
                         actionId = localResult.actionId,
                         parameters = localResult.parameters,
@@ -377,48 +467,280 @@ class NexorOrchestrator(
                     currentActionRequestId = reqResult.getOrNull()?.requestId
 
                     _assistantStatus.value = _assistantStatus.value.copy(
+                        lastInferenceLatencyMs = latency,
+                        lastActionId = localResult.actionId,
+                        lastActionStatus = "PENDING_APPROVAL",
                         pendingAction = localResult.pendingAction
                     )
                 } else {
-                    // Record direct action in ActionRegistry audit log
-                    actionRegistry.executeDirectAction(localResult.actionId, localResult.parameters)
+                    val auditRes = actionRegistry.recordPreExecutedAction(
+                        actionId = localResult.actionId,
+                        parameters = localResult.parameters,
+                        message = localResult.speechResponse,
+                        success = localResult.success
+                    )
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        lastInferenceLatencyMs = latency,
+                        lastActionId = localResult.actionId,
+                        lastActionStatus = if (localResult.success) "EXECUTED" else "FAILED",
+                        lastVerificationResult = auditRes.verificationStatus.name
+                    )
                 }
 
-                speakAndDisplayResponse(localResult.speechResponse, localResult.actionType)
+                speakAndDisplayResponse(
+                    responseText = localResult.speechResponse,
+                    actionType = localResult.actionType,
+                    searchResultsJson = localResult.searchResultsJson
+                )
                 return@launch
             }
 
-            // 3. Multi-Provider AI Engine (Offline Gemma 3 1B, Offline Smart, Local Server, or Cloud)
+            // 3. Multi-Provider AI Engine (Firebase AI Logic Gemini, Offline Gemma 3, Offline Smart, Groq, Local Server)
             try {
                 val chatHistory = if (settings.conversationMemoryEnabled) {
-                    chatRepository.getRecentMessagesList(6)
+                    chatRepository.getRecentMessagesList(8)
                 } else emptyList()
 
-                val aiResponse = multiProviderAiEngine.generateResponse(
-                    userPrompt = cleanCommand,
-                    conversationHistory = chatHistory,
-                    personalMemories = memories,
-                    settings = settings
-                )
-                val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
-                _assistantStatus.value = _assistantStatus.value.copy(
-                    lastInferenceLatencyMs = latency,
-                    lastActionId = "AI_QUERY",
-                    lastActionStatus = "SUCCESS"
-                )
+                if (settings.aiProvider.equals("GEMINI", ignoreCase = true)) {
+                    val turn = multiProviderAiEngine.generateGeminiTurnWithTools(
+                        userPrompt = cleanCommand,
+                        conversationHistory = chatHistory,
+                        personalMemories = memories,
+                        settings = settings,
+                        recentSearchContext = lastSearchResults,
+                        toolExecutor = createGeminiToolExecutor(),
+                        onPartialToken = { partial ->
+                            _assistantStatus.value = _assistantStatus.value.copy(
+                                streamingText = partial,
+                                aiConnectionState = "STREAMING",
+                                statusMessage = "NEXOR is responding…"
+                            )
+                        }
+                    )
 
-                val actionTag = if (settings.aiProvider == "OFFLINE_GEMMA") "OFFLINE_GEMMA_RESPONSE" else "AI_CONVERSATION"
-                speakAndDisplayResponse(aiResponse, actionTag)
+                    val latency = System.currentTimeMillis() - startTime
+                    if (!turn.searchResultsJson.isNullOrBlank()) {
+                        lastSearchResults = InternetSearchEngine.deserializeResults(turn.searchResultsJson)
+                    }
+
+                    if (turn.pendingConfirmation != null) {
+                        pendingAction = turn.pendingConfirmation
+                        val reqResult = actionRegistry.createActionRequest(
+                            actionId = turn.actionId,
+                            parameters = turn.actionParameters,
+                            actionTitle = turn.pendingConfirmation.actionTitle,
+                            targetRecipient = turn.pendingConfirmation.targetRecipient,
+                            actionContent = turn.pendingConfirmation.actionContent,
+                            consequences = turn.pendingConfirmation.consequences
+                        )
+                        currentActionRequestId = reqResult.getOrNull()?.requestId
+                    }
+
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        streamingText = "",
+                        lastInferenceLatencyMs = latency,
+                        lastActionId = turn.actionId,
+                        lastActionStatus = if (turn.pendingConfirmation != null) "PENDING_APPROVAL" else if (turn.isSuccess) "SUCCESS" else "FAILED",
+                        pendingAction = turn.pendingConfirmation,
+                        aiConnectionState = if (turn.isSuccess) "READY" else "ERROR",
+                        lastAiError = turn.errorMessage
+                    )
+
+                    speakAndDisplayResponse(
+                        responseText = turn.responseText,
+                        actionType = turn.actionId,
+                        searchResultsJson = turn.searchResultsJson
+                    )
+                } else {
+                    val aiResponse = multiProviderAiEngine.generateResponse(
+                        userPrompt = cleanCommand,
+                        conversationHistory = chatHistory,
+                        personalMemories = memories,
+                        settings = settings,
+                        recentSearchContext = lastSearchResults
+                    )
+                    val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        streamingText = "",
+                        lastInferenceLatencyMs = latency,
+                        lastActionId = "AI_QUERY",
+                        lastActionStatus = "SUCCESS",
+                        aiConnectionState = "READY",
+                        lastAiError = null
+                    )
+
+                    val actionTag = if (settings.aiProvider == "OFFLINE_GEMMA") "OFFLINE_GEMMA_RESPONSE" else "AI_CONVERSATION"
+                    speakAndDisplayResponse(aiResponse, actionTag)
+                }
+            } catch (e: CancellationException) {
+                _assistantStatus.value = _assistantStatus.value.copy(streamingText = "")
+                throw e
             } catch (e: Exception) {
-                Log.w(TAG, "AI processing failed: ${e.message}")
-                val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(cleanCommand, memories)
+                val safeError = cryptoManager.sanitizeErrorMessage(e, "Cloud AI unavailable")
+                val friendlyError = when {
+                    e is TimeoutCancellationException || safeError.contains("timeout", ignoreCase = true) ->
+                        "Request timed out. Switching to offline fallback."
+                    safeError.contains("429") || safeError.contains("quota", ignoreCase = true) ->
+                        "Gemini quota limit reached right now. Using offline fallback."
+                    safeError.contains("app check", ignoreCase = true) || safeError.contains("403") ->
+                        "Firebase App Check verification failed. Using offline fallback."
+                    safeError.contains("network", ignoreCase = true) || safeError.contains("unavailable", ignoreCase = true) || e is java.io.IOException ->
+                        "Network unavailable. Running offline fallback."
+                    else -> "Gemini unavailable ($safeError). Using offline fallback."
+                }
+                Log.w(TAG, "AI processing failed: $safeError")
+
+                val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(
+                    prompt = cleanCommand,
+                    memories = memories,
+                    recentSearchContext = lastSearchResults
+                )
                 val latency = System.currentTimeMillis() - startTime
                 _assistantStatus.value = _assistantStatus.value.copy(
+                    streamingText = "",
                     lastInferenceLatencyMs = latency,
                     lastActionId = "OFFLINE_FALLBACK",
-                    lastActionStatus = "SUCCESS"
+                    lastActionStatus = "FALLBACK",
+                    aiConnectionState = if (friendlyError.contains("Network", ignoreCase = true)) "OFFLINE" else "ERROR",
+                    lastAiError = friendlyError
                 )
-                speakAndDisplayResponse(fallbackResponse, "OFFLINE_RESPONSE")
+                speakAndDisplayResponse(
+                    responseText = "[$friendlyError]\n\n$fallbackResponse",
+                    actionType = "OFFLINE_RESPONSE"
+                )
+            }
+        }
+    }
+
+    private fun createGeminiToolExecutor(): GeminiToolExecutor {
+        return object : GeminiToolExecutor {
+            override suspend fun executeTool(name: String, validatedArgs: Map<String, String>): ToolExecutionFeedback {
+                return when (name) {
+                    "open_app" -> {
+                        val appName = validatedArgs["app_name"].orEmpty()
+                        val (success, msg) = phoneControl.openApp(appName)
+                        actionRegistry.recordPreExecutedAction(
+                            ActionRegistry.ACTION_OPEN_APP,
+                            mapOf("appName" to appName),
+                            msg,
+                            success
+                        )
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_OPEN_APP, mapOf("appName" to appName))
+                    }
+                    "open_settings" -> {
+                        val settingType = validatedArgs["setting_type"].orEmpty()
+                        val (success, msg) = phoneControl.openDeviceSettings(settingType)
+                        actionRegistry.recordPreExecutedAction(
+                            ActionRegistry.ACTION_OPEN_SETTINGS,
+                            mapOf("type" to settingType),
+                            msg,
+                            success
+                        )
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_OPEN_SETTINGS, mapOf("type" to settingType))
+                    }
+                    "set_alarm" -> {
+                        val hour = validatedArgs["hour"]?.toIntOrNull() ?: 7
+                        val minute = validatedArgs["minute"]?.toIntOrNull() ?: 0
+                        val label = validatedArgs["label"] ?: "NEXOR Alarm"
+                        val (success, msg) = phoneControl.setAlarm(hour, minute, label)
+                        val params = mapOf("hour" to hour.toString(), "minute" to minute.toString(), "label" to label)
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_SET_ALARM, params, msg, success)
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_SET_ALARM, params)
+                    }
+                    "create_reminder" -> {
+                        val title = validatedArgs["title"].orEmpty()
+                        val timeHint = validatedArgs["time_hint"].orEmpty()
+                        val content = if (timeHint.isBlank()) title else "$title ($timeHint)"
+                        noteRepository.saveNote(title = title, content = content, tag = "REMINDER")
+                        val (success, msg) = phoneControl.createCalendarReminder(title, timeHint)
+                        val params = mapOf("title" to title, "time" to timeHint)
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_CREATE_REMINDER, params, msg, success)
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_CREATE_REMINDER, params)
+                    }
+                    "open_website" -> {
+                        val url = validatedArgs["url"].orEmpty()
+                        val (success, msg) = phoneControl.openWebsite(url)
+                        val params = mapOf("url" to url)
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_OPEN_WEBSITE, params, msg, success)
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_OPEN_WEBSITE, params)
+                    }
+                    "dial_phone" -> {
+                        val target = validatedArgs["contact_or_number"].orEmpty()
+                        val resolvedNumber = if (target.any { it.isDigit() }) target else {
+                            try {
+                                phoneControl.findContactPhoneNumber(target).first
+                            } catch (_: SecurityException) {
+                                null
+                            }
+                        }
+                        val pending = PendingConfirmationAction.CallContact(contactName = target, phoneNumber = resolvedNumber)
+                        val params = mapOf("contact" to target, "number" to (resolvedNumber ?: ""))
+                        ToolExecutionFeedback(
+                            success = true,
+                            summary = "I've prepared a call to $target. Please review and approve to place the call.",
+                            actionId = ActionRegistry.ACTION_CALL_CONTACT,
+                            parameters = params,
+                            pendingConfirmation = pending
+                        )
+                    }
+                    "navigate_maps" -> {
+                        val dest = validatedArgs["destination"].orEmpty()
+                        val (success, msg) = phoneControl.navigateMaps(dest)
+                        val params = mapOf("destination" to dest)
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_NAVIGATE_MAPS, params, msg, success)
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_NAVIGATE_MAPS, params)
+                    }
+                    "get_time_date" -> {
+                        val msg = "${phoneControl.getCurrentTime()} ${phoneControl.getCurrentDate()}"
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_GET_TIME, emptyMap(), msg, true)
+                        ToolExecutionFeedback(true, msg, ActionRegistry.ACTION_GET_TIME)
+                    }
+                    "web_search" -> {
+                        val query = validatedArgs["query"].orEmpty()
+                        val res = internetSearchEngine.search(query)
+                        val json = if (res.results.isNotEmpty()) InternetSearchEngine.serializeResults(res.results) else null
+                        privacyAuditRepository?.logEvent("SEARCH_QUERY", "Gemini live search query: $query")
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_WEB_SEARCH, mapOf("query" to query), res.summary, res.isSuccess)
+                        ToolExecutionFeedback(
+                            success = res.isSuccess,
+                            summary = res.summary,
+                            actionId = ActionRegistry.ACTION_WEB_SEARCH,
+                            parameters = mapOf("query" to query),
+                            searchResultsJson = json
+                        )
+                    }
+                    "save_user_preference" -> {
+                        val title = validatedArgs["title"] ?: "Preference"
+                        val content = validatedArgs["content"].orEmpty()
+                        val pending = PendingConfirmationAction.SaveMemory(
+                            category = "Preference",
+                            title = title,
+                            content = content
+                        )
+                        ToolExecutionFeedback(
+                            success = true,
+                            summary = "Should I remember \"$content\" in your encrypted local memory? Please tap Approve to save.",
+                            actionId = ActionRegistry.ACTION_SAVE_MEMORY,
+                            parameters = mapOf("category" to "Preference", "title" to title, "content" to content),
+                            pendingConfirmation = pending
+                        )
+                    }
+                    "manage_preference" -> {
+                        val action = actionRegistry.getAction(ActionRegistry.ACTION_MANAGE_PREFERENCE)
+                        val res = action?.execute(validatedArgs, actionEngines)
+                        val success = res?.success ?: false
+                        val msg = res?.message ?: "Could not update preference."
+                        actionRegistry.recordPreExecutedAction(ActionRegistry.ACTION_MANAGE_PREFERENCE, validatedArgs, msg, success)
+                        ToolExecutionFeedback(success, msg, ActionRegistry.ACTION_MANAGE_PREFERENCE, validatedArgs)
+                    }
+                    else -> {
+                        ToolExecutionFeedback(
+                            success = false,
+                            summary = "Blocked disallowed tool call: $name",
+                            actionId = "TOOL_BLOCKED"
+                        )
+                    }
+                }
             }
         }
     }
@@ -426,10 +748,10 @@ class NexorOrchestrator(
     private fun handlePendingConfirmation(response: String, action: PendingConfirmationAction) {
         val clean = response.lowercase().trim()
         val isConfirmed = clean.contains("yes") || clean.contains("send") || clean.contains("confirm") ||
-                clean.contains("haan") || clean.contains("bhej do") || clean.contains("ok") || clean.contains("theek hai") ||
-                clean.contains("kar do") || clean.contains("call karo") || clean.contains("approve")
+            clean.contains("haan") || clean.contains("bhej do") || clean.contains("ok") || clean.contains("theek hai") ||
+            clean.contains("kar do") || clean.contains("call karo") || clean.contains("approve") || clean.contains("save")
         val isCancelled = clean.contains("no") || clean.contains("cancel") || clean.contains("nahi") ||
-                clean.contains("mat bhejo") || clean.contains("reject") || clean.contains("ruk jao")
+            clean.contains("mat bhejo") || clean.contains("reject") || clean.contains("ruk jao")
 
         val reqId = currentActionRequestId
         pendingAction = null
@@ -438,7 +760,6 @@ class NexorOrchestrator(
 
         scope.launch(Dispatchers.Main) {
             if (isConfirmed) {
-                // Execute via ActionRegistry pipeline
                 if (reqId != null) {
                     val approved = actionRegistry.approveAction(reqId)
                     if (approved) {
@@ -452,7 +773,6 @@ class NexorOrchestrator(
                     }
                 }
 
-                // Fallback direct execution if request ID was not tracked
                 when (action) {
                     is PendingConfirmationAction.SendWhatsAppMessage -> {
                         val draft = WhatsAppMessageDraft(action.recipientOrGroup, action.message)
@@ -461,12 +781,16 @@ class NexorOrchestrator(
                         speakAndDisplayResponse(msg, "WHATSAPP_SENT")
                     }
                     is PendingConfirmationAction.SendSms -> {
-                        val (success, reply) = phoneControl.sendSms(action.recipientOrNumber, action.message)
+                        val (_, reply) = phoneControl.sendSms(action.recipientOrNumber, action.message)
                         speakAndDisplayResponse(reply, "SMS_SENT")
                     }
                     is PendingConfirmationAction.CallContact -> {
-                        val (success, reply) = phoneControl.makeCall(action.phoneNumber ?: action.contactName)
+                        val (_, reply) = phoneControl.makeCall(action.phoneNumber ?: action.contactName)
                         speakAndDisplayResponse(reply, "CALL_PLACED")
+                    }
+                    is PendingConfirmationAction.SaveMemory -> {
+                        memoryRepository.saveMemory(action.category, action.title, action.content)
+                        speakAndDisplayResponse("Saved to encrypted memory: \"${action.content}\".", "MEMORY_SAVED")
                     }
                     is PendingConfirmationAction.ClearMemory -> {
                         memoryRepository.clearAll()
@@ -478,14 +802,10 @@ class NexorOrchestrator(
                     }
                 }
             } else if (isCancelled) {
-                if (reqId != null) {
-                    actionRegistry.cancelAction(reqId)
-                }
+                if (reqId != null) actionRegistry.cancelAction(reqId)
                 speakAndDisplayResponse("Action cancelled.", "CANCELLED")
             } else {
-                if (reqId != null) {
-                    actionRegistry.cancelAction(reqId)
-                }
+                if (reqId != null) actionRegistry.cancelAction(reqId)
                 speakAndDisplayResponse("I didn't catch your confirmation. Action cancelled for security.", "CANCELLED")
             }
         }
@@ -500,10 +820,11 @@ class NexorOrchestrator(
                 PendingConfirmationAction.SendSms(newRecipient.trim(), newMessage.trim())
             is PendingConfirmationAction.CallContact ->
                 PendingConfirmationAction.CallContact(newRecipient.trim(), current.phoneNumber)
+            is PendingConfirmationAction.SaveMemory ->
+                PendingConfirmationAction.SaveMemory(current.category, newRecipient.trim(), newMessage.trim())
             else -> current
         }
 
-        // Invalidate prior approval in ActionRegistry
         currentActionRequestId?.let { reqId ->
             actionRegistry.updateActionDraft(reqId, updated.parameters)
         }
@@ -521,24 +842,33 @@ class NexorOrchestrator(
         handlePendingConfirmation("cancel", current)
     }
 
-    private fun speakAndDisplayResponse(responseText: String, actionType: String) {
+    private fun speakAndDisplayResponse(
+        responseText: String,
+        actionType: String,
+        searchResultsJson: String? = null
+    ) {
         scope.launch(Dispatchers.Main) {
             val settings = preferencesRepository.settingsFlow.first()
             if (settings.conversationMemoryEnabled) {
-                chatRepository.addMessage(sender = "NEXOR", message = responseText, isVoice = true, intentAction = actionType)
+                chatRepository.addMessage(
+                    sender = "NEXOR",
+                    message = responseText,
+                    isVoice = true,
+                    intentAction = actionType,
+                    searchResultsJson = searchResultsJson
+                )
             }
 
             if (!settings.spokenResponseEnabled) {
                 _assistantStatus.value = _assistantStatus.value.copy(
                     visualState = AssistantVisualState.IDLE,
                     currentSpokenText = responseText,
-                    statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+                    statusMessage = "Ready • Say \"Hey NR\" or tap mic"
                 )
                 resumeWakeWordListening()
                 return@launch
             }
 
-            // CRITICAL ECHO PREVENTION: Pause speech recognition and wake word while speaking
             speechRecognizer?.stopListening()
             pauseWakeWordListening()
 
@@ -569,9 +899,6 @@ class NexorOrchestrator(
         }
     }
 
-    /**
-     * Authoritative transition from SPEAKING -> WAITING -> (Continuous Listening or IDLE).
-     */
     private fun handleSpeakingFinished() {
         waitingTransitionJob?.cancel()
         waitingTransitionJob = scope.launch(Dispatchers.Main) {
@@ -585,9 +912,7 @@ class NexorOrchestrator(
             )
 
             if (settings.continuousConversationEnabled && !settings.emergencyMicMute) {
-                // Wait 500 ms (400-700ms window prescribed in guidelines) to avoid hearing trailing echo
                 delay(550)
-
                 if (_assistantStatus.value.visualState == AssistantVisualState.WAITING && !settings.emergencyMicMute) {
                     val newSession = nextSessionId()
                     _assistantStatus.value = _assistantStatus.value.copy(
@@ -602,18 +927,36 @@ class NexorOrchestrator(
                 _assistantStatus.value = _assistantStatus.value.copy(
                     visualState = AssistantVisualState.IDLE,
                     isMicActive = false,
-                    statusMessage = "Ready • Say \"Hey NEXOR\" or tap mic"
+                    statusMessage = "Ready • Say \"Hey NR\" or tap mic"
                 )
                 resumeWakeWordListening()
             }
         }
     }
 
+    fun onAudioPermissionGranted() {
+        _assistantStatus.value = _assistantStatus.value.copy(
+            hardwareEchoCancellationSupported = wakeWordDetector?.isEchoCancellationSupported ?: false,
+            hardwareNoiseSuppressionSupported = wakeWordDetector?.isNoiseSuppressionSupported ?: false
+        )
+        resumeWakeWordListening()
+    }
+
+    fun pauseWakeWordForEnrollment() {
+        isEnrollingVoice = true
+        pauseWakeWordListening()
+    }
+
+    fun resumeWakeWordAfterEnrollment() {
+        isEnrollingVoice = false
+        resumeWakeWordListening()
+    }
+
     private fun startWakeWordListening(sensitivity: Float) {
         scope.launch {
+            if (!hasRecordAudioPermission() || isEnrollingVoice) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
-                // Do not start wake word if TTS is actively speaking
                 if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                     return@launch
                 }
@@ -628,6 +971,7 @@ class NexorOrchestrator(
 
     private fun resumeWakeWordListening() {
         scope.launch {
+            if (!hasRecordAudioPermission() || isEnrollingVoice) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
                 if (ttsManager?.isSpeaking() == true || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
@@ -639,6 +983,7 @@ class NexorOrchestrator(
     }
 
     fun shutdown() {
+        activeCommandJob?.cancel()
         waitingTransitionJob?.cancel()
         speechRecognizer?.destroy()
         wakeWordDetector?.stopListening()

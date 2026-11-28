@@ -140,7 +140,7 @@ jobs:
           echo "- **Variant:** $BUILD_VARIANT" >> $GITHUB_STEP_SUMMARY
           echo "- **File:** \`$(basename "$APK_FILE")\`" >> $GITHUB_STEP_SUMMARY
           echo "- **Size:** $FILE_SIZE" >> $GITHUB_STEP_SUMMARY
-          echo "- **Target Device:** OPPO CPH2639" >> $GITHUB_STEP_SUMMARY
+          echo "- **Target Device:** OPPO CPH2667" >> $GITHUB_STEP_SUMMARY
           echo "- **SHA-256:** \`$SHA256\`" >> $GITHUB_STEP_SUMMARY
 
       - name: 9. Upload APK Artifact

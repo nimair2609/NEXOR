@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Computer
@@ -37,6 +38,9 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +48,9 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import com.example.engine.ai.LiteRtLmEngine
 import androidx.compose.material3.OutlinedTextField
@@ -69,33 +75,30 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceCardBorder
-import com.example.ui.theme.NexorSurfaceDark
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
-import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 
 @Composable
 fun SettingsScreen(
     viewModel: NexorViewModel,
+    onOpenPrivacyDashboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val isTesting by viewModel.isTestingConnection.collectAsState()
     val testStatus by viewModel.connectionTestStatus.collectAsState()
     val modelImportState by viewModel.modelImportState.collectAsState()
+    var showApiKeys by remember { mutableStateOf(false) }
 
     var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
+    var geminiModelInput by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var groqApiKeyInput by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
     var groqModelInput by remember(settings.groqModel) { mutableStateOf(settings.groqModel) }
     var localServerUrlInput by remember(settings.localServerUrl) { mutableStateOf(settings.localServerUrl) }
@@ -115,7 +118,7 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(NexorObsidian)
+            .background(colorScheme.background)
             .padding(16.dp)
             .imePadding()
             .verticalScroll(rememberScrollState())
@@ -125,7 +128,7 @@ fun SettingsScreen(
             Icon(
                 imageVector = Icons.Default.Settings,
                 contentDescription = null,
-                tint = NexorCyan,
+                tint = colorScheme.primary,
                 modifier = Modifier.size(28.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -134,14 +137,70 @@ fun SettingsScreen(
                     text = "NEXOR SETTINGS",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorTextPrimary,
+                    color = colorScheme.onBackground,
                     letterSpacing = 1.sp
                 )
                 Text(
-                    text = "Independent AI engines, voice synthesis & privacy",
+                    text = "Independent AI engines, theme, voice synthesis & privacy",
                     fontSize = 12.sp,
-                    color = NexorTextMuted
+                    color = colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Appearance & Privacy Quick Card
+        Card(
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Brightness4, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "Dark Cyber Theme",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (settings.darkTheme) "Obsidian & Cyan dark mode active" else "Clean high-contrast light mode active",
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = settings.darkTheme,
+                        onCheckedChange = { viewModel.updateDarkTheme(it) },
+                        modifier = Modifier.testTag("dark_theme_switch")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Button(
+                    onClick = onOpenPrivacyDashboard,
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_privacy_button")
+                ) {
+                    Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Privacy & Security Dashboard", fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -149,29 +208,29 @@ fun SettingsScreen(
 
         // 1. Modular AI Architecture Selector (Independent AI Engine)
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Computer, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Computer, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "AI ENGINE ARCHITECTURE",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyanGlow,
+                        color = colorScheme.primary,
                         letterSpacing = 1.sp
                     )
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Select your AI provider. NEXOR can operate 100% offline without any API key, connect to your self-hosted Ollama server, or use cloud models.",
+                    text = "Select your AI provider. NEXOR operates 100% offline for device commands and supports encrypted cloud keys or self-hosted Ollama.",
                     fontSize = 12.sp,
-                    color = NexorTextSecondary,
+                    color = colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp
                 )
 
@@ -179,11 +238,11 @@ fun SettingsScreen(
 
                 // Provider Options
                 val providers = listOf(
+                    Triple("GEMINI", "Google Gemini (Firebase AI Logic)", "Cloud intelligence via Firebase AI Logic & App Check with zero embedded API key."),
                     Triple("OFFLINE_GEMMA", "Offline Gemma 3 1B (LiteRT-LM On-Device)", "Compatible with gemma3-1b-it-int4.litertlm. 100% local neural model with zero cloud fallback."),
                     Triple("OFFLINE_SMART", "Offline Smart (Rules & Memory)", "Zero cloud or API key. 100% on-device commands & math."),
                     Triple("GROQ", "Groq Cloud Intelligence (Optional)", "Ultra-fast cloud AI with Llama 3.3 70B. Only runs when explicitly chosen."),
                     Triple("LOCAL_SERVER", "Self-Hosted Local Server", "Connect to Ollama, LM Studio, or vLLM at your local IP."),
-                    Triple("GEMINI", "Google Gemini Flash", "Cloud intelligence using Gemini 2.5 Flash API."),
                     Triple("OPENAI_COMPATIBLE", "OpenAI Compatible Endpoint", "Custom cloud endpoint (OpenRouter, DeepSeek, etc.).")
                 )
 
@@ -194,8 +253,8 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) NexorSurfaceDark else androidx.compose.ui.graphics.Color.Transparent)
-                            .border(1.dp, if (isSelected) NexorCyan else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
+                            .background(if (isSelected) colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent)
+                            .border(1.dp, if (isSelected) colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
                             .clickable {
                                 viewModel.updateAiProvider(id)
                                 viewModel.clearConnectionTestStatus()
@@ -209,7 +268,7 @@ fun SettingsScreen(
                                 viewModel.updateAiProvider(id)
                                 viewModel.clearConnectionTestStatus()
                             },
-                            colors = RadioButtonDefaults.colors(selectedColor = NexorCyan, unselectedColor = NexorTextMuted)
+                            colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary, unselectedColor = colorScheme.onSurfaceVariant)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
@@ -217,12 +276,12 @@ fun SettingsScreen(
                                 text = title,
                                 fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) NexorCyan else NexorTextPrimary
+                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface
                             )
                             Text(
                                 text = desc,
                                 fontSize = 11.sp,
-                                color = NexorTextMuted
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -233,7 +292,7 @@ fun SettingsScreen(
                 // Specific Fields based on selected Provider
                 when (settings.aiProvider) {
                     "GROQ" -> {
-                        Text("Groq Cloud Intelligence Configuration", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
+                        Text("Groq Cloud Intelligence Configuration (AES-256 Encrypted)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedTextField(
                             value = groqApiKeyInput,
@@ -241,12 +300,12 @@ fun SettingsScreen(
                             label = { Text("Groq API Key") },
                             placeholder = { Text("gsk_…") },
                             singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = NexorCyan,
-                                unfocusedBorderColor = NexorSurfaceCardBorder,
-                                focusedTextColor = NexorTextPrimary,
-                                unfocusedTextColor = NexorTextPrimary
-                            ),
+                            visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showApiKeys = !showApiKeys }) {
+                                    Icon(if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "Toggle key visibility")
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth().testTag("groq_api_key_input")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -256,21 +315,15 @@ fun SettingsScreen(
                             label = { Text("Groq Model") },
                             placeholder = { Text("llama-3.3-70b-versatile") },
                             singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = NexorCyan,
-                                unfocusedBorderColor = NexorSurfaceCardBorder,
-                                focusedTextColor = NexorTextPrimary,
-                                unfocusedTextColor = NexorTextPrimary
-                            ),
                             modifier = Modifier.fillMaxWidth().testTag("groq_model_input")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = {
                                 viewModel.updateGroqConfig(groqApiKeyInput, groqModelInput)
-                                Toast.makeText(context, "Groq configuration saved", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Encrypted Groq configuration saved", Toast.LENGTH_SHORT).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                             modifier = Modifier.fillMaxWidth().testTag("save_groq_config_btn")
                         ) {
                             Text("Save Groq Configuration", fontWeight = FontWeight.Bold)
@@ -278,7 +331,7 @@ fun SettingsScreen(
                     }
 
                     "LOCAL_SERVER" -> {
-                        Text("Local Inference Endpoint", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
+                        Text("Local Inference Endpoint", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedTextField(
                             value = localServerUrlInput,
@@ -303,7 +356,7 @@ fun SettingsScreen(
                                 viewModel.updateLocalServerConfig(localServerUrlInput, localServerModelInput)
                                 Toast.makeText(context, "Local server settings saved", Toast.LENGTH_SHORT).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                             modifier = Modifier.fillMaxWidth().testTag("save_local_server_btn")
                         ) {
                             Text("Save Local Server Config", fontWeight = FontWeight.Bold)
@@ -311,31 +364,112 @@ fun SettingsScreen(
                     }
 
                     "GEMINI" -> {
-                        Text("Google Gemini API", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = apiKeyInput,
-                            onValueChange = { apiKeyInput = it },
-                            label = { Text("Gemini API Key (Optional Override)") },
-                            placeholder = { Text("AIzaSy…") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("gemini_api_key_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                viewModel.updateApiKey(apiKeyInput)
-                                Toast.makeText(context, "Gemini API key saved", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
-                            modifier = Modifier.fillMaxWidth().testTag("save_gemini_key_btn")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.surface)
+                                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .padding(14.dp)
                         ) {
-                            Text("Save Gemini Key", fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Firebase AI Logic • Zero API Key in APK",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary
+                                )
+                                Surface(
+                                    color = (if (viewModel.appCheckConfigured) NexorNeonGreen else NexorCrimson).copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (viewModel.appCheckConfigured) "App Check Active" else "App Check Issue",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (viewModel.appCheckConfigured) NexorNeonGreen else NexorCrimson,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Attestation: ${viewModel.appCheckProviderMode}. Gemini calls go through Firebase AI SDK with no hardcoded or user-entered Gemini API keys.",
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 16.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Active Gemini Model (Runtime Configurable)",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                com.example.engine.ai.GeminiAiEngine.SUPPORTED_MODELS.forEach { presetModel ->
+                                    val selected = settings.geminiModel == presetModel
+                                    Surface(
+                                        color = if (selected) colorScheme.primary.copy(alpha = 0.18f) else colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                geminiModelInput = presetModel
+                                                viewModel.updateGeminiModel(presetModel)
+                                                viewModel.clearConnectionTestStatus()
+                                                Toast.makeText(context, "Model set to $presetModel", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .testTag("gemini_preset_$presetModel")
+                                    ) {
+                                        Text(
+                                            text = presetModel.removePrefix("gemini-"),
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = geminiModelInput,
+                                onValueChange = { geminiModelInput = it },
+                                label = { Text("Custom Gemini Model ID") },
+                                placeholder = { Text("gemini-3.8-flash") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("gemini_model_input")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    viewModel.updateGeminiModel(geminiModelInput)
+                                    viewModel.clearConnectionTestStatus()
+                                    Toast.makeText(context, "Gemini model updated at runtime", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                                modifier = Modifier.fillMaxWidth().testTag("save_gemini_model_btn")
+                            ) {
+                                Text("Apply Gemini Model", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
 
                     "OPENAI_COMPATIBLE" -> {
-                        Text("OpenAI-Compatible Cloud Endpoint", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCyan)
+                        Text("OpenAI-Compatible Cloud Endpoint (HTTPS)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = {
@@ -345,17 +479,17 @@ fun SettingsScreen(
                                 Toast.makeText(context, "Groq Preset (Llama 3.3 70B) applied!", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.fillMaxWidth().testTag("groq_preset_btn"),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyanGlow)
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
                         ) {
                             Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("⚡ Use Groq Cloud Preset (Llama 3.3 70B)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Use Groq Cloud Preset (Llama 3.3 70B)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = openAiBaseUrlInput,
                             onValueChange = { openAiBaseUrlInput = it },
-                            label = { Text("Endpoint Base URL") },
+                            label = { Text("Endpoint Base URL (HTTPS required)") },
                             placeholder = { Text("https://api.openai.com/v1") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().testTag("openai_url_input")
@@ -376,6 +510,12 @@ fun SettingsScreen(
                             label = { Text("API Key / Bearer Token") },
                             placeholder = { Text("gsk_… or sk-…") },
                             singleLine = true,
+                            visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showApiKeys = !showApiKeys }) {
+                                    Icon(if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "Toggle key visibility")
+                                }
+                            },
                             modifier = Modifier.fillMaxWidth().testTag("openai_api_key_input")
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -383,9 +523,9 @@ fun SettingsScreen(
                             onClick = {
                                 viewModel.updateOpenAiConfig(openAiBaseUrlInput, openAiModelInput)
                                 viewModel.updateApiKey(apiKeyInput)
-                                Toast.makeText(context, "OpenAI-compatible settings saved", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "Encrypted endpoint settings saved", Toast.LENGTH_SHORT).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                             modifier = Modifier.fillMaxWidth().testTag("save_openai_config_btn")
                         ) {
                             Text("Save Endpoint Config", fontWeight = FontWeight.Bold)
@@ -398,8 +538,8 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(NexorSurfaceDark)
-                                .border(1.dp, NexorSurfaceCardBorder, RoundedCornerShape(12.dp))
+                                .background(colorScheme.surface)
+                                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                                 .padding(14.dp)
                         ) {
                             Row(
@@ -411,7 +551,7 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Default.Computer,
                                         contentDescription = null,
-                                        tint = NexorCyan,
+                                        tint = colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -419,16 +559,16 @@ fun SettingsScreen(
                                         text = "GEMMA 3 1B INT4 (LITERT-LM)",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = NexorCyanGlow
+                                        color = colorScheme.primary
                                     )
                                 }
 
                                 // Status Badge
                                 val badgeColor = when (modelImportState.modelState) {
                                     LiteRtLmEngine.State.READY -> NexorNeonGreen
-                                    LiteRtLmEngine.State.INITIALIZING -> NexorCyan
+                                    LiteRtLmEngine.State.INITIALIZING -> colorScheme.primary
                                     LiteRtLmEngine.State.ERROR -> NexorCrimson
-                                    LiteRtLmEngine.State.UNINITIALIZED -> if (modelImportState.modelFileName != null) NexorCyan else NexorTextMuted
+                                    LiteRtLmEngine.State.UNINITIALIZED -> if (modelImportState.modelFileName != null) colorScheme.primary else colorScheme.onSurfaceVariant
                                 }
                                 val badgeText = when (modelImportState.modelState) {
                                     LiteRtLmEngine.State.READY -> "✓ Ready"
@@ -459,31 +599,31 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(NexorObsidian.copy(alpha = 0.6f))
+                                    .background(colorScheme.background)
                                     .padding(10.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Model File:", fontSize = 11.sp, color = NexorTextMuted)
+                                    Text("Model File:", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                     Text(
                                         text = modelImportState.modelFileName ?: "gemma3-1b-it-int4.litertlm",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (modelImportState.modelFileName != null) NexorTextPrimary else NexorCrimson
+                                        color = if (modelImportState.modelFileName != null) colorScheme.onSurface else NexorCrimson
                                     )
                                 }
 
                                 if (modelImportState.modelFilePath != null) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Column {
-                                        Text("Destination Path:", fontSize = 10.sp, color = NexorTextMuted)
+                                        Text("Destination Path:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
                                         Text(
                                             text = modelImportState.modelFilePath ?: "",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Normal,
-                                            color = NexorCyanGlow
+                                            color = colorScheme.primary
                                         )
                                     }
                                 }
@@ -491,11 +631,11 @@ fun SettingsScreen(
                                 if (modelImportState.sourceUri != null) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Column {
-                                        Text("Source URI (SAF):", fontSize = 10.sp, color = NexorTextMuted)
+                                        Text("Source URI (SAF):", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
                                         Text(
                                             text = modelImportState.sourceUri ?: "",
                                             fontSize = 10.sp,
-                                            color = NexorTextSecondary,
+                                            color = colorScheme.onSurfaceVariant,
                                             maxLines = 1
                                         )
                                     }
@@ -507,12 +647,12 @@ fun SettingsScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("Exact Size:", fontSize = 11.sp, color = NexorTextMuted)
+                                        Text("Exact Size:", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                         Text(
                                             text = "${modelImportState.modelFileSizeBytes} bytes (${String.format(java.util.Locale.US, "%.1f MB", modelImportState.modelFileSizeBytes / (1024.0 * 1024.0))})",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = NexorTextPrimary
+                                            color = colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -524,13 +664,13 @@ fun SettingsScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text("SHA-256 Digest:", fontSize = 10.sp, color = NexorTextMuted)
+                                            Text("SHA-256 Digest:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
                                             Text("Verified Match", fontSize = 10.sp, color = NexorNeonGreen)
                                         }
                                         Text(
                                             text = modelImportState.modelSha256 ?: "",
                                             fontSize = 9.sp,
-                                            color = NexorTextSecondary
+                                            color = colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -538,11 +678,11 @@ fun SettingsScreen(
                                 if (modelImportState.modelInfoSummary != null) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Column {
-                                        Text("Container Metadata:", fontSize = 10.sp, color = NexorTextMuted)
+                                        Text("Container Metadata:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
                                         Text(
                                             text = modelImportState.modelInfoSummary ?: "",
                                             fontSize = 10.sp,
-                                            color = NexorCyan
+                                            color = colorScheme.primary
                                         )
                                     }
                                 }
@@ -552,7 +692,7 @@ fun SettingsScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Inference Runtime:", fontSize = 11.sp, color = NexorTextMuted)
+                                    Text("Inference Runtime:", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                     Text(
                                         text = "Official LiteRT-LM 0.18.0 (CPU)",
                                         fontSize = 11.sp,
@@ -567,7 +707,7 @@ fun SettingsScreen(
                                 Text(
                                     text = modelImportState.statusMessage.ifBlank { "Copying model file to private storage..." },
                                     fontSize = 11.sp,
-                                    color = NexorCyan
+                                    color = colorScheme.primary
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 LinearProgressIndicator(
@@ -576,8 +716,8 @@ fun SettingsScreen(
                                         .fillMaxWidth()
                                         .height(6.dp)
                                         .clip(RoundedCornerShape(3.dp)),
-                                    color = NexorCyan,
-                                    trackColor = NexorSurfaceCard
+                                    color = colorScheme.primary,
+                                    trackColor = colorScheme.surfaceVariant
                                 )
                             }
 
@@ -610,17 +750,17 @@ fun SettingsScreen(
                                         Text(
                                             text = modelImportState.errorMessage ?: "",
                                             fontSize = 11.sp,
-                                            color = NexorTextPrimary,
+                                            color = colorScheme.onSurface,
                                             lineHeight = 16.sp
                                         )
 
                                         if (!modelImportState.technicalDetails.isNullOrBlank()) {
                                             Spacer(modifier = Modifier.height(6.dp))
-                                            Text("Native Trace / Root Cause:", fontSize = 10.sp, color = NexorTextMuted)
+                                            Text("Native Trace / Root Cause:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
                                             Text(
                                                 text = modelImportState.technicalDetails ?: "",
                                                 fontSize = 9.sp,
-                                                color = NexorTextSecondary,
+                                                color = colorScheme.onSurfaceVariant,
                                                 maxLines = 6
                                             )
                                         }
@@ -637,8 +777,8 @@ fun SettingsScreen(
                                 },
                                 enabled = !modelImportState.isImporting,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = NexorCyan,
-                                    contentColor = NexorObsidian
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary
                                 ),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
@@ -648,7 +788,7 @@ fun SettingsScreen(
                                 if (modelImportState.isImporting) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
-                                        color = NexorObsidian,
+                                        color = colorScheme.onPrimary,
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -670,7 +810,7 @@ fun SettingsScreen(
                             Text(
                                 text = "Select your downloaded gemma3-1b-it-int4.litertlm file via Android Storage Access Framework. It will be copied into NEXOR's private application storage.",
                                 fontSize = 10.sp,
-                                color = NexorTextMuted,
+                                color = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
                                 lineHeight = 14.sp
                             )
@@ -685,12 +825,12 @@ fun SettingsScreen(
                                     OutlinedButton(
                                         onClick = { viewModel.initializeLocalModel() },
                                         enabled = modelImportState.modelState != LiteRtLmEngine.State.INITIALIZING,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
                                         shape = RoundedCornerShape(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         if (modelImportState.modelState == LiteRtLmEngine.State.INITIALIZING) {
-                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), color = NexorCyan, strokeWidth = 2.dp)
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), color = colorScheme.primary, strokeWidth = 2.dp)
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Loading…", fontSize = 11.sp)
                                         } else {
@@ -719,7 +859,7 @@ fun SettingsScreen(
                                 text = "TEST LOCAL MODEL INFERENCE",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = NexorCyan,
+                                color = colorScheme.primary,
                                 letterSpacing = 0.5.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -731,12 +871,12 @@ fun SettingsScreen(
                                 singleLine = false,
                                 maxLines = 3,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = NexorCyan,
-                                    unfocusedBorderColor = NexorSurfaceCardBorder,
-                                    focusedTextColor = NexorTextPrimary,
-                                    unfocusedTextColor = NexorTextPrimary,
-                                    focusedContainerColor = NexorSurfaceDark,
-                                    unfocusedContainerColor = NexorSurfaceDark
+                                    focusedBorderColor = colorScheme.primary,
+                                    unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.5f),
+                                    focusedTextColor = colorScheme.onSurface,
+                                    unfocusedTextColor = colorScheme.onSurface,
+                                    focusedContainerColor = colorScheme.surface,
+                                    unfocusedContainerColor = colorScheme.surface
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -751,10 +891,10 @@ fun SettingsScreen(
                                 },
                                 enabled = !modelImportState.isTesting && modelImportState.modelState == LiteRtLmEngine.State.READY,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (modelImportState.modelState == LiteRtLmEngine.State.READY) NexorNeonGreen else NexorSurfaceCard,
-                                    contentColor = NexorObsidian,
-                                    disabledContainerColor = NexorSurfaceCard,
-                                    disabledContentColor = NexorTextMuted
+                                    containerColor = if (modelImportState.modelState == LiteRtLmEngine.State.READY) NexorNeonGreen else colorScheme.surfaceVariant,
+                                    contentColor = colorScheme.onPrimary,
+                                    disabledContainerColor = colorScheme.surfaceVariant,
+                                    disabledContentColor = colorScheme.onSurfaceVariant
                                 ),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
@@ -764,7 +904,7 @@ fun SettingsScreen(
                                 if (modelImportState.isTesting) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
-                                        color = NexorObsidian,
+                                        color = colorScheme.onPrimary,
                                         strokeWidth = 2.dp
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -787,7 +927,7 @@ fun SettingsScreen(
                             if (modelImportState.testResponse != null) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Card(
-                                    colors = CardDefaults.cardColors(containerColor = NexorObsidian),
+                                    colors = CardDefaults.cardColors(containerColor = colorScheme.onPrimary),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.5f)),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth()
@@ -812,7 +952,7 @@ fun SettingsScreen(
                                         Text(
                                             text = modelImportState.testResponse ?: "",
                                             fontSize = 12.sp,
-                                            color = NexorTextPrimary,
+                                            color = colorScheme.onSurface,
                                             lineHeight = 18.sp
                                         )
                                     }
@@ -828,11 +968,11 @@ fun SettingsScreen(
                 OutlinedButton(
                     onClick = { viewModel.testAiConnection() },
                     enabled = !isTesting,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
                     modifier = Modifier.fillMaxWidth().testTag("test_ai_connection_button")
                 ) {
                     if (isTesting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NexorCyan, strokeWidth = 2.dp)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = colorScheme.primary, strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Testing Connection…")
                     } else {
@@ -857,8 +997,8 @@ fun SettingsScreen(
 
         // 2. Wake Word Engine Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -869,20 +1009,20 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Mic, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Mic, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
                             Text(
-                                text = "WAKE WORD ENGINE",
+                                text = "VOICE ACTIVITY GUARD (\"Hey NR\")",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = NexorCyanGlow,
+                                color = colorScheme.primary,
                                 letterSpacing = 1.sp
                             )
                             Text(
-                                text = "Phrase: \"Hey NR\" or \"NR\"",
+                                text = "Foreground acoustic energy trigger -> Android SpeechRecognizer (no background neural hotword DSP)",
                                 fontSize = 11.sp,
-                                color = NexorTextMuted
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -890,10 +1030,10 @@ fun SettingsScreen(
                         checked = settings.wakeWordEnabled,
                         onCheckedChange = { viewModel.updateWakeWordEnabled(it) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = NexorCyan,
-                            checkedTrackColor = NexorCyan.copy(alpha = 0.3f),
-                            uncheckedThumbColor = NexorTextMuted,
-                            uncheckedTrackColor = NexorSurfaceDark
+                            checkedThumbColor = colorScheme.primary,
+                            checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f),
+                            uncheckedThumbColor = colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = colorScheme.surface
                         ),
                         modifier = Modifier.testTag("wake_word_switch")
                     )
@@ -906,11 +1046,11 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "Screen-Off Listening", fontSize = 13.sp, color = NexorTextPrimary)
+                    Text(text = "Screen-Off Listening", fontSize = 13.sp, color = colorScheme.onSurface)
                     Switch(
                         checked = settings.screenOffListening,
                         onCheckedChange = { viewModel.updateScreenOffListening(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
                     )
                 }
             }
@@ -920,8 +1060,8 @@ fun SettingsScreen(
 
         // 3. Voice & Human Personality Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().testTag("voice_personality_card")
         ) {
@@ -932,13 +1072,13 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "VOICE & HUMAN PERSONALITY",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = NexorCyanGlow,
+                            color = colorScheme.primary,
                             letterSpacing = 1.sp
                         )
                     }
@@ -968,19 +1108,19 @@ fun SettingsScreen(
                         text = "Speech Rate (Delivery Pace)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = NexorTextPrimary
+                        color = colorScheme.onSurface
                     )
                     Text(
                         text = "${String.format(java.util.Locale.US, "%.2f", settings.speechRate)}x ${if (settings.speechRate in 0.90f..0.94f) "(Natural)" else ""}",
                         fontSize = 12.sp,
-                        color = NexorCyan
+                        color = colorScheme.primary
                     )
                 }
                 Slider(
                     value = settings.speechRate,
                     onValueChange = { viewModel.updateSpeechRate(it) },
                     valueRange = 0.75f..1.4f,
-                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan),
+                    colors = SliderDefaults.colors(thumbColor = colorScheme.primary, activeTrackColor = colorScheme.primary),
                     modifier = Modifier.testTag("speech_rate_slider")
                 )
 
@@ -995,19 +1135,19 @@ fun SettingsScreen(
                         text = "Voice Pitch (Tone Warmth)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = NexorTextPrimary
+                        color = colorScheme.onSurface
                     )
                     Text(
                         text = "${String.format(java.util.Locale.US, "%.2f", settings.speechPitch)}x ${if (settings.speechPitch in 1.01f..1.03f) "(Warm)" else ""}",
                         fontSize = 12.sp,
-                        color = NexorCyan
+                        color = colorScheme.primary
                     )
                 }
                 Slider(
                     value = settings.speechPitch,
                     onValueChange = { viewModel.updateSpeechPitch(it) },
                     valueRange = 0.8f..1.3f,
-                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan),
+                    colors = SliderDefaults.colors(thumbColor = colorScheme.primary, activeTrackColor = colorScheme.primary),
                     modifier = Modifier.testTag("speech_pitch_slider")
                 )
 
@@ -1022,25 +1162,25 @@ fun SettingsScreen(
                         text = "Sentence Pause Rhythm",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        color = NexorTextPrimary
+                        color = colorScheme.onSurface
                     )
                     Text(
                         text = "${settings.sentencePauseMs} ms",
                         fontSize = 12.sp,
-                        color = NexorCyan
+                        color = colorScheme.primary
                     )
                 }
                 Slider(
                     value = settings.sentencePauseMs.toFloat(),
                     onValueChange = { viewModel.updateSentencePauseMs(it.toLong()) },
                     valueRange = 100f..700f,
-                    colors = SliderDefaults.colors(thumbColor = NexorCyan, activeTrackColor = NexorCyan)
+                    colors = SliderDefaults.colors(thumbColor = colorScheme.primary, activeTrackColor = colorScheme.primary)
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Preferred Response Language selector
-                Text(text = "Preferred Response Language", fontSize = 12.sp, color = NexorTextMuted)
+                Text(text = "Preferred Response Language", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(4.dp))
                 val languages = listOf(
                     "AUTO" to "Auto-Detect (English / Hindi / Hinglish)",
@@ -1068,13 +1208,13 @@ fun SettingsScreen(
                                 viewModel.updatePreferredResponseLanguage(code)
                                 if (code != "AUTO") viewModel.updateTtsLanguage(code)
                             },
-                            colors = RadioButtonDefaults.colors(selectedColor = NexorCyan)
+                            colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = label,
                             fontSize = 12.sp,
-                            color = if (isSelected) NexorCyan else NexorTextPrimary
+                            color = if (isSelected) colorScheme.primary else colorScheme.onSurface
                         )
                     }
                 }
@@ -1088,13 +1228,13 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Speak Responses Aloud", fontSize = 13.sp, color = NexorTextPrimary)
-                        Text(text = "Use natural Android TTS for voice answers", fontSize = 11.sp, color = NexorTextMuted)
+                        Text(text = "Speak Responses Aloud", fontSize = 13.sp, color = colorScheme.onSurface)
+                        Text(text = "Use natural Android TTS for voice answers", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.spokenResponseEnabled,
                         onCheckedChange = { viewModel.updateSpokenResponseEnabled(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
                     )
                 }
 
@@ -1107,8 +1247,8 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Continuous Conversation Mode", fontSize = 13.sp, color = NexorTextPrimary)
-                        Text(text = "Automatically listens for your follow-up reply 500ms after speaking finishes", fontSize = 11.sp, color = NexorTextMuted)
+                        Text(text = "Continuous Conversation Mode", fontSize = 13.sp, color = colorScheme.onSurface)
+                        Text(text = "Automatically listens for your follow-up reply 500ms after speaking finishes", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.continuousConversationEnabled,
@@ -1127,7 +1267,7 @@ fun SettingsScreen(
                 ) {
                     Button(
                         onClick = { viewModel.previewVoice() },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.weight(1f).testTag("preview_voice_btn")
                     ) {
@@ -1152,20 +1292,20 @@ fun SettingsScreen(
 
         // 4. WhatsApp Automation & Privacy Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "WHATSAPP & PRIVACY",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyanGlow,
+                        color = colorScheme.primary,
                         letterSpacing = 1.sp
                     )
                 }
@@ -1178,13 +1318,13 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Read WhatsApp Notifications", fontSize = 13.sp, color = NexorTextPrimary)
-                        Text(text = "Allows voice readout of messages upon request", fontSize = 11.sp, color = NexorTextMuted)
+                        Text(text = "Read WhatsApp Notifications", fontSize = 13.sp, color = colorScheme.onSurface)
+                        Text(text = "Allows voice readout of messages upon request", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.readWhatsAppNotifications,
                         onCheckedChange = { viewModel.updateReadWhatsApp(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
                     )
                 }
 
@@ -1196,13 +1336,13 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Filter OTPs & Bank Codes", fontSize = 13.sp, color = NexorTextPrimary)
-                        Text(text = "Prevents speaking sensitive financial codes aloud", fontSize = 11.sp, color = NexorTextMuted)
+                        Text(text = "Filter OTPs & Bank Codes", fontSize = 13.sp, color = colorScheme.onSurface)
+                        Text(text = "Prevents speaking sensitive financial codes aloud", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.filterOtpNotifications,
                         onCheckedChange = { viewModel.updateFilterOtp(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
                     )
                 }
             }
@@ -1212,20 +1352,20 @@ fun SettingsScreen(
 
         // 5. Local Conversation Memory & Privacy Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "LOCAL CONVERSATION MEMORY",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyanGlow,
+                        color = colorScheme.primary,
                         letterSpacing = 1.sp
                     )
                 }
@@ -1238,13 +1378,13 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Retain Local Conversation History", fontSize = 13.sp, color = NexorTextPrimary)
-                        Text(text = "Stores conversations locally in Room DB v2 for seamless session context. Zero cloud upload.", fontSize = 11.sp, color = NexorTextMuted)
+                        Text(text = "Retain Local Conversation History", fontSize = 13.sp, color = colorScheme.onSurface)
+                        Text(text = "Stores conversations locally in Room DB v2 for seamless session context. Zero cloud upload.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.conversationMemoryEnabled,
                         onCheckedChange = { viewModel.updateConversationMemoryEnabled(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NexorCyan, checkedTrackColor = NexorCyan.copy(alpha = 0.3f)),
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f)),
                         modifier = Modifier.testTag("conversation_memory_switch")
                     )
                 }
@@ -1269,7 +1409,7 @@ fun SettingsScreen(
                 Text(
                     text = "🔒 Privacy Guarantee: Offline AI modes (OFFLINE_GEMMA and OFFLINE_SMART) execute 100% locally. Passwords, auth tokens, and sensitive credentials are never stored in memory.",
                     fontSize = 10.sp,
-                    color = NexorTextMuted
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -1278,29 +1418,29 @@ fun SettingsScreen(
 
         // 5. Product & Build Identity Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Default.Info, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "SYSTEM IDENTITY",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyanGlow,
+                        color = colorScheme.primary,
                         letterSpacing = 1.sp
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "App Name: NEXORA (NEXOR by NR Group)", fontSize = 12.sp, color = NexorTextPrimary)
-                Text(text = "Target Device: OPPO CPH2639", fontSize = 12.sp, color = NexorTextMuted)
-                Text(text = "Package ID: com.aistudio.nexor.nrgp", fontSize = 12.sp, color = NexorTextMuted)
-                Text(text = "Database Version: 2 (Room with MIGRATION_1_2)", fontSize = 12.sp, color = NexorTextMuted)
-                Text(text = "Engine: Multi-Provider (LiteRT-LM Gemma 3 1B / Offline Smart / Ollama / Gemini / OpenAI)", fontSize = 12.sp, color = NexorNeonGreen)
+                Text(text = "App Name: NEXOR (by NR Group)", fontSize = 12.sp, color = colorScheme.onSurface)
+                Text(text = "Target Device: OPPO CPH2667", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                Text(text = "Package ID: com.aistudio.nexor.nrgp", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                Text(text = "Database Version: 3 (Encrypted Room with MIGRATION_1_2 & MIGRATION_2_3)", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                Text(text = "Engine: Multi-Provider + Keyless Live HTTPS Web Search", fontSize = 12.sp, color = NexorNeonGreen)
             }
         }
 

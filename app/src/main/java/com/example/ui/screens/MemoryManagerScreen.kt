@@ -41,6 +41,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -74,17 +75,8 @@ import com.example.data.local.entity.NoteEntity
 import com.example.data.repository.MemoryRepository
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
 import com.example.ui.theme.NexorElectricBlue
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceCardBorder
-import com.example.ui.theme.NexorSurfaceDark
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
-import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -95,6 +87,7 @@ fun MemoryManagerScreen(
     viewModel: NexorViewModel,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
 
@@ -137,7 +130,7 @@ fun MemoryManagerScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(NexorObsidian)
+            .background(colorScheme.background)
             .padding(16.dp)
             .imePadding()
     ) {
@@ -151,7 +144,7 @@ fun MemoryManagerScreen(
                 Icon(
                     imageVector = Icons.Default.Psychology,
                     contentDescription = null,
-                    tint = NexorCyan,
+                    tint = colorScheme.primary,
                     modifier = Modifier.size(28.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
@@ -160,13 +153,13 @@ fun MemoryManagerScreen(
                         text = "DATA & PLANNER",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorTextPrimary,
+                        color = colorScheme.onSurface,
                         letterSpacing = 1.sp
                     )
                     Text(
                         text = "Personal memories, smart notes & task planner",
                         fontSize = 12.sp,
-                        color = NexorTextMuted
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -177,18 +170,18 @@ fun MemoryManagerScreen(
         // Navigation Tabs (Memories / Notes / Tasks & Planner / Backup & Restore)
         TabRow(
             selectedTabIndex = selectedTab,
-            containerColor = NexorSurfaceDark,
-            contentColor = NexorCyan,
+            containerColor = colorScheme.surface,
+            contentColor = colorScheme.primary,
             indicator = { tabPositions ->
                 TabRowDefaults.SecondaryIndicator(
                     modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = NexorCyan
+                    color = colorScheme.primary
                 )
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, NexorSurfaceCardBorder, RoundedCornerShape(12.dp))
+                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
         ) {
             Tab(
                 selected = selectedTab == 0,
@@ -232,12 +225,12 @@ fun MemoryManagerScreen(
                             text = "Assistant Memory Tiers",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = NexorCyanGlow
+                            color = colorScheme.primary
                         )
                         Text(
                             text = "Permanent identity, working context & reference knowledge",
                             fontSize = 11.sp,
-                            color = NexorTextMuted
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                     Button(
@@ -245,7 +238,7 @@ fun MemoryManagerScreen(
                             newMemoryCategory = if (selectedMemoryTier != "ALL") selectedMemoryTier else "PERMANENT"
                             showAddMemoryDialog = true
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("add_memory_button")
                     ) {
@@ -272,17 +265,17 @@ fun MemoryManagerScreen(
                     items(tiers) { (tierKey, tierLabel) ->
                         val isSelected = selectedMemoryTier.equals(tierKey, ignoreCase = true)
                         val chipColor = when (tierKey) {
-                            MemoryRepository.CATEGORY_PERMANENT -> NexorCyan
+                            MemoryRepository.CATEGORY_PERMANENT -> colorScheme.primary
                             MemoryRepository.CATEGORY_WORKING -> NexorAmber
                             MemoryRepository.CATEGORY_KNOWLEDGE -> NexorNeonGreen
                             else -> NexorElectricBlue
                         }
                         Surface(
-                            color = if (isSelected) chipColor.copy(alpha = 0.25f) else NexorSurfaceCard,
+                            color = if (isSelected) chipColor.copy(alpha = 0.25f) else colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (isSelected) chipColor else NexorSurfaceCardBorder
+                                if (isSelected) chipColor else colorScheme.outline.copy(alpha = 0.5f)
                             ),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
@@ -293,7 +286,7 @@ fun MemoryManagerScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) chipColor else NexorTextSecondary
+                                color = if (isSelected) chipColor else colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -314,7 +307,7 @@ fun MemoryManagerScreen(
                             } else {
                                 "No memories found in tier '$selectedMemoryTier'.\nSelect 'All' or add a new entry for this tier."
                             },
-                            color = NexorTextMuted,
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             lineHeight = 20.sp,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -346,11 +339,11 @@ fun MemoryManagerScreen(
                         text = "Offline Voice & Text Notes",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = NexorCyanGlow
+                        color = colorScheme.primary
                     )
                     Button(
                         onClick = { showAddNoteDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("add_note_button")
                     ) {
@@ -371,7 +364,7 @@ fun MemoryManagerScreen(
                     ) {
                         Text(
                             text = "No notes saved yet.\nSay \"Hey NR, take a note: buy groceries\" or tap New Note.",
-                            color = NexorTextMuted,
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             lineHeight = 20.sp
                         )
@@ -407,17 +400,17 @@ fun MemoryManagerScreen(
                             text = "Action Items & Daily Planner",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = NexorCyanGlow
+                            color = colorScheme.primary
                         )
                         Text(
                             text = "${pendingTasks.size} pending • ${taskNotes.size - pendingTasks.size} completed",
                             fontSize = 11.sp,
-                            color = NexorTextMuted
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                     Button(
                         onClick = { showAddTaskDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("add_task_button")
                     ) {
@@ -438,7 +431,7 @@ fun MemoryManagerScreen(
                     ) {
                         Text(
                             text = "No tasks planned.\nSay \"Hey NR, create task finalize presentation by tomorrow\" or tap New Task.",
-                            color = NexorTextMuted,
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             lineHeight = 20.sp
                         )
@@ -468,20 +461,20 @@ fun MemoryManagerScreen(
                         .verticalScroll(rememberScrollState())
                 ) {
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Backup, contentDescription = null, tint = NexorCyan, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Default.Backup, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "SECURE JSON EXPORT",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = NexorCyanGlow,
+                                    color = colorScheme.primary,
                                     letterSpacing = 1.sp
                                 )
                             }
@@ -489,7 +482,7 @@ fun MemoryManagerScreen(
                             Text(
                                 text = "Export all personal memories, notes, and assistant records into a portable, schema-validated JSON format for offline safe keeping or phone migration.",
                                 fontSize = 12.sp,
-                                color = NexorTextSecondary,
+                                color = colorScheme.onSurfaceVariant,
                                 lineHeight = 18.sp
                             )
                             Spacer(modifier = Modifier.height(12.dp))
@@ -500,7 +493,7 @@ fun MemoryManagerScreen(
                                         Toast.makeText(context, "Full Backup copied to clipboard!", Toast.LENGTH_LONG).show()
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                                colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                                 modifier = Modifier.fillMaxWidth().testTag("export_backup_button")
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -513,8 +506,8 @@ fun MemoryManagerScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -534,23 +527,23 @@ fun MemoryManagerScreen(
                             Text(
                                 text = "Paste a previously exported NEXOR backup JSON to restore memories and notes onto this device without erasing other existing records.",
                                 fontSize = 12.sp,
-                                color = NexorTextSecondary,
+                                color = colorScheme.onSurfaceVariant,
                                 lineHeight = 18.sp
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = importJsonInput,
                                 onValueChange = { importJsonInput = it },
-                                placeholder = { Text("Paste {\"app\": \"NEXOR\", ...} JSON here", fontSize = 12.sp, color = NexorTextMuted) },
+                                placeholder = { Text("Paste {\"app\": \"NEXOR\", ...} JSON here", fontSize = 12.sp, color = colorScheme.onSurfaceVariant) },
                                 minLines = 4,
                                 maxLines = 8,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = NexorCyan,
-                                    unfocusedBorderColor = NexorSurfaceCardBorder,
-                                    focusedTextColor = NexorTextPrimary,
-                                    unfocusedTextColor = NexorTextPrimary,
-                                    focusedContainerColor = NexorSurfaceDark,
-                                    unfocusedContainerColor = NexorSurfaceDark
+                                    focusedBorderColor = colorScheme.primary,
+                                    unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.5f),
+                                    focusedTextColor = colorScheme.onSurface,
+                                    unfocusedTextColor = colorScheme.onSurface,
+                                    focusedContainerColor = colorScheme.surface,
+                                    unfocusedContainerColor = colorScheme.surface
                                 ),
                                 modifier = Modifier.fillMaxWidth().testTag("import_json_input")
                             )
@@ -566,7 +559,7 @@ fun MemoryManagerScreen(
                                         Toast.makeText(context, "Please paste JSON backup first", Toast.LENGTH_SHORT).show()
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = NexorObsidian),
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = colorScheme.onPrimary),
                                 modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
                             ) {
                                 Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -578,7 +571,7 @@ fun MemoryManagerScreen(
                                 Text(
                                     text = backupRestoreStatus ?: "",
                                     fontSize = 12.sp,
-                                    color = NexorCyanGlow
+                                    color = colorScheme.primary
                                 )
                             }
                         }
@@ -592,8 +585,8 @@ fun MemoryManagerScreen(
     if (showAddMemoryDialog) {
         AlertDialog(
             onDismissRequest = { showAddMemoryDialog = false },
-            containerColor = NexorSurfaceCard,
-            title = { Text("Add Personal Memory", color = NexorCyan, fontWeight = FontWeight.Bold) },
+            containerColor = colorScheme.surfaceVariant,
+            title = { Text("Add Personal Memory", color = colorScheme.primary, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -608,7 +601,7 @@ fun MemoryManagerScreen(
                         text = "Tier Preset:",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = NexorCyanGlow
+                        color = colorScheme.primary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(
@@ -616,15 +609,15 @@ fun MemoryManagerScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         listOf(
-                            MemoryRepository.CATEGORY_PERMANENT to NexorCyan,
+                            MemoryRepository.CATEGORY_PERMANENT to colorScheme.primary,
                             MemoryRepository.CATEGORY_WORKING to NexorAmber,
                             MemoryRepository.CATEGORY_KNOWLEDGE to NexorNeonGreen
                         ).forEach { (tier, color) ->
                             val isSel = newMemoryCategory.equals(tier, ignoreCase = true)
                             Surface(
-                                color = if (isSel) color.copy(alpha = 0.25f) else NexorSurfaceDark,
+                                color = if (isSel) color.copy(alpha = 0.25f) else colorScheme.surface,
                                 shape = RoundedCornerShape(8.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSel) color else NexorSurfaceCardBorder),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSel) color else colorScheme.outline.copy(alpha = 0.5f)),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { newMemoryCategory = tier }
@@ -634,7 +627,7 @@ fun MemoryManagerScreen(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSel) color else NexorTextMuted
+                                    color = if (isSel) color else colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -667,14 +660,14 @@ fun MemoryManagerScreen(
                             showAddMemoryDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian)
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary)
                 ) {
                     Text("Save")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddMemoryDialog = false }) {
-                    Text("Cancel", color = NexorTextMuted)
+                    Text("Cancel", color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -684,8 +677,8 @@ fun MemoryManagerScreen(
     if (showAddNoteDialog) {
         AlertDialog(
             onDismissRequest = { showAddNoteDialog = false },
-            containerColor = NexorSurfaceCard,
-            title = { Text("Create Note or Reminder", color = NexorCyan, fontWeight = FontWeight.Bold) },
+            containerColor = colorScheme.surfaceVariant,
+            title = { Text("Create Note or Reminder", color = colorScheme.primary, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -724,14 +717,14 @@ fun MemoryManagerScreen(
                             showAddNoteDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian)
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary)
                 ) {
                     Text("Save Note")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddNoteDialog = false }) {
-                    Text("Cancel", color = NexorTextMuted)
+                    Text("Cancel", color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -741,7 +734,7 @@ fun MemoryManagerScreen(
     if (showAddTaskDialog) {
         AlertDialog(
             onDismissRequest = { showAddTaskDialog = false },
-            title = { Text("Create New Task & Plan", color = NexorTextPrimary) },
+            title = { Text("Create New Task & Plan", color = colorScheme.onSurface) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -760,7 +753,7 @@ fun MemoryManagerScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Priority Level", fontSize = 12.sp, color = NexorTextSecondary)
+                    Text("Priority Level", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -773,10 +766,10 @@ fun MemoryManagerScreen(
                                 else -> NexorNeonGreen
                             }
                             Surface(
-                                color = if (isSelected) chipColor.copy(alpha = 0.25f) else NexorSurfaceCard,
+                                color = if (isSelected) chipColor.copy(alpha = 0.25f) else colorScheme.surfaceVariant,
                                 border = androidx.compose.foundation.BorderStroke(
                                     1.dp,
-                                    if (isSelected) chipColor else NexorSurfaceCardBorder
+                                    if (isSelected) chipColor else colorScheme.outline.copy(alpha = 0.5f)
                                 ),
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
@@ -785,7 +778,7 @@ fun MemoryManagerScreen(
                             ) {
                                 Text(
                                     text = priority,
-                                    color = if (isSelected) chipColor else NexorTextMuted,
+                                    color = if (isSelected) chipColor else colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                     modifier = Modifier.padding(vertical = 8.dp),
@@ -807,14 +800,14 @@ fun MemoryManagerScreen(
                             showAddTaskDialog = false
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian)
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary)
                 ) {
                     Text("Create Task")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddTaskDialog = false }) {
-                    Text("Cancel", color = NexorTextMuted)
+                    Text("Cancel", color = colorScheme.onSurfaceVariant)
                 }
             }
         )
@@ -826,9 +819,10 @@ fun MemoryItemCard(
     memory: MemoryEntity,
     onDelete: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
-        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -841,7 +835,7 @@ fun MemoryItemCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 val tierBadgeColor = when {
-                    memory.category.equals(MemoryRepository.CATEGORY_PERMANENT, ignoreCase = true) -> NexorCyan
+                    memory.category.equals(MemoryRepository.CATEGORY_PERMANENT, ignoreCase = true) -> colorScheme.primary
                     memory.category.equals(MemoryRepository.CATEGORY_WORKING, ignoreCase = true) -> NexorAmber
                     memory.category.equals(MemoryRepository.CATEGORY_KNOWLEDGE, ignoreCase = true) -> NexorNeonGreen
                     else -> NexorElectricBlue
@@ -864,13 +858,13 @@ fun MemoryItemCard(
                     text = memory.title,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorTextPrimary
+                    color = colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = memory.content,
                     fontSize = 13.sp,
-                    color = NexorTextSecondary,
+                    color = colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp
                 )
             }
@@ -892,13 +886,14 @@ fun NoteItemCard(
     onConvertToTask: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val dateStr = remember(note.timestamp) {
         SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(note.timestamp))
     }
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -930,7 +925,7 @@ fun NoteItemCard(
                         Text(
                             text = dateStr,
                             fontSize = 11.sp,
-                            color = NexorTextMuted
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -938,13 +933,13 @@ fun NoteItemCard(
                         text = note.title,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorTextPrimary
+                        color = colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = note.content,
                         fontSize = 13.sp,
-                        color = NexorTextSecondary,
+                        color = colorScheme.onSurfaceVariant,
                         lineHeight = 18.sp
                     )
                 }
@@ -966,7 +961,7 @@ fun NoteItemCard(
                 OutlinedButton(
                     onClick = onConvertToTask,
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan)
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
                 ) {
                     Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -983,6 +978,7 @@ fun TaskItemCard(
     onToggleCompletion: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val isDone = task.tag == "TASK_DONE"
     val priority = when {
         task.tag.contains("HIGH") -> "HIGH"
@@ -997,11 +993,11 @@ fun TaskItemCard(
 
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = if (isDone) NexorSurfaceDark else NexorSurfaceCard
+            containerColor = if (isDone) colorScheme.surface else colorScheme.surfaceVariant
         ),
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (isDone) NexorSurfaceCardBorder.copy(alpha = 0.4f) else NexorSurfaceCardBorder
+            if (isDone) colorScheme.outline.copy(alpha = 0.5f).copy(alpha = 0.4f) else colorScheme.outline.copy(alpha = 0.5f)
         ),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
@@ -1022,7 +1018,7 @@ fun TaskItemCard(
                 Icon(
                     imageVector = if (isDone) Icons.Default.CheckCircle else Icons.Default.Check,
                     contentDescription = if (isDone) "Completed" else "Mark Complete",
-                    tint = if (isDone) NexorNeonGreen else NexorTextMuted,
+                    tint = if (isDone) NexorNeonGreen else colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -1040,7 +1036,7 @@ fun TaskItemCard(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDone) NexorTextMuted else priorityColor
+                            color = if (isDone) colorScheme.onSurfaceVariant else priorityColor
                         )
                     }
                     if (task.content.isNotBlank()) {
@@ -1048,7 +1044,7 @@ fun TaskItemCard(
                         Text(
                             text = task.content,
                             fontSize = 11.sp,
-                            color = NexorCyanGlow
+                            color = colorScheme.primary
                         )
                     }
                 }
@@ -1057,7 +1053,7 @@ fun TaskItemCard(
                     text = task.title,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isDone) NexorTextMuted else NexorTextPrimary,
+                    color = if (isDone) colorScheme.onSurfaceVariant else colorScheme.onSurface,
                     style = if (isDone) androidx.compose.ui.text.TextStyle(
                         textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
                     ) else androidx.compose.ui.text.TextStyle()

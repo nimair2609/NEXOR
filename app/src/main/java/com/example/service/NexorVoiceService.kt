@@ -91,6 +91,7 @@ class NexorVoiceService : Service() {
                             }
                         }
                         app?.orchestrator?.initialize()
+                        app?.orchestrator?.onAudioPermissionGranted()
                     }
                 }
                 return START_NOT_STICKY

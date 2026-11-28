@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,38 +27,45 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.FlashlightOff
+import androidx.compose.material.icons.filled.FlashlightOn
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
+import androidx.core.content.ContextCompat
+import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorElectricBlue
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceCardBorder
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
-import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.theme.NexorViolet
 import com.example.ui.viewmodel.NexorViewModel
 
@@ -61,10 +74,36 @@ fun PhoneControlsScreen(
     viewModel: NexorViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    var pendingFlashCommand by remember { mutableStateOf<String?>(null) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshDiagnostics()
+        if (granted) {
+            pendingFlashCommand?.let { viewModel.submitTextCommand(it) }
+        } else {
+            Toast.makeText(context, "Camera permission is optional; needed only for flashlight.", Toast.LENGTH_SHORT).show()
+        }
+        pendingFlashCommand = null
+    }
+
+    fun triggerFlashlight(turnOn: Boolean) {
+        val cmd = if (turnOn) "Turn on flashlight" else "Turn off flashlight"
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.submitTextCommand(cmd)
+        } else {
+            pendingFlashCommand = cmd
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(NexorObsidian)
+            .background(colorScheme.background)
             .padding(16.dp)
             .verticalScroll(rememberScrollState())
     ) {
@@ -73,7 +112,7 @@ fun PhoneControlsScreen(
             Icon(
                 imageVector = Icons.Default.PhoneAndroid,
                 contentDescription = null,
-                tint = NexorCyan,
+                tint = colorScheme.primary,
                 modifier = Modifier.size(28.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -82,13 +121,13 @@ fun PhoneControlsScreen(
                     text = "DEVICE CONTROL CENTER",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorTextPrimary,
+                    color = colorScheme.onBackground,
                     letterSpacing = 1.sp
                 )
                 Text(
-                    text = "Native Android integrations & app actions",
+                    text = "Native Android integrations, hardware & app navigation",
                     fontSize = 12.sp,
-                    color = NexorTextMuted
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -101,19 +140,22 @@ fun PhoneControlsScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = NexorNeonGreen)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Battery Status", fontSize = 12.sp, color = NexorTextSecondary)
+                    Text("Battery Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = { viewModel.submitTextCommand("How much battery is left?") },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen.copy(alpha = 0.2f), contentColor = NexorNeonGreen),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NexorNeonGreen.copy(alpha = 0.2f),
+                            contentColor = colorScheme.onSurface
+                        ),
                         modifier = Modifier.fillMaxWidth().testTag("check_battery_button")
                     ) {
                         Text("Query Battery", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -122,19 +164,22 @@ fun PhoneControlsScreen(
             }
 
             Card(
-                colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, tint = NexorCyan)
+                    Icon(Icons.Default.Wifi, contentDescription = null, tint = colorScheme.primary)
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text("Network Status", fontSize = 12.sp, color = NexorTextSecondary)
+                    Text("Network Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
                         onClick = { viewModel.submitTextCommand("Check internet connection") },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan.copy(alpha = 0.2f), contentColor = NexorCyan),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary.copy(alpha = 0.2f),
+                            contentColor = colorScheme.primary
+                        ),
                         modifier = Modifier.fillMaxWidth().testTag("check_network_button")
                     ) {
                         Text("Query Network", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -145,12 +190,60 @@ fun PhoneControlsScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Hardware Flashlight & Notifications
+        Text(
+            text = "FLASHLIGHT & NOTIFICATIONS",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onSurfaceVariant,
+            letterSpacing = 1.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = { triggerFlashlight(true) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("flashlight_on_button")
+            ) {
+                Icon(Icons.Default.FlashlightOn, contentDescription = null, tint = NexorAmber, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Torch ON", color = colorScheme.onSurface)
+            }
+            OutlinedButton(
+                onClick = { triggerFlashlight(false) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("flashlight_off_button")
+            ) {
+                Icon(Icons.Default.FlashlightOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Torch OFF", color = colorScheme.onSurface)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedButton(
+            onClick = { viewModel.submitTextCommand("Read my recent notifications") },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("read_all_notifications_button")
+        ) {
+            Icon(Icons.Default.Notifications, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Read Recent Notifications Aloud", color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         // Application Launchers
         Text(
             text = "APPLICATION LAUNCHERS",
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = NexorTextSecondary,
+            color = colorScheme.onSurfaceVariant,
             letterSpacing = 1.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -165,7 +258,7 @@ fun PhoneControlsScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppLaunchButton("Camera", Icons.Default.CameraAlt, NexorCyan, Modifier.weight(1f)) {
+            AppLaunchButton("Camera", Icons.Default.CameraAlt, colorScheme.primary, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open Camera")
             }
             AppLaunchButton("Settings", Icons.Default.Settings, NexorViolet, Modifier.weight(1f)) {
@@ -174,11 +267,65 @@ fun PhoneControlsScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppLaunchButton("Contacts", Icons.Default.Contacts, NexorCyanGlow, Modifier.weight(1f)) {
+            AppLaunchButton("Contacts", Icons.Default.Contacts, colorScheme.primary, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open Contacts")
             }
-            AppLaunchButton("VYBE", Icons.Default.Apps, NexorCyan, Modifier.weight(1f)) {
+            AppLaunchButton("VYBE", Icons.Default.Apps, colorScheme.primary, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open VYBE")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Settings & Accessibility Navigation
+        Text(
+            text = "SYSTEM NAVIGATION & SETTINGS",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onSurfaceVariant,
+            letterSpacing = 1.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Open wifi settings") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("open_wifi_settings_button")
+            ) {
+                Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Wi-Fi", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Open bluetooth settings") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("open_bt_settings_button")
+            ) {
+                Icon(Icons.Default.Bluetooth, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Bluetooth", fontSize = 12.sp)
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Go home") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("go_home_button")
+            ) {
+                Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Home", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Open recent apps") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("recent_apps_button")
+            ) {
+                Icon(Icons.Default.ViewCarousel, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Recents", fontSize = 12.sp)
             }
         }
 
@@ -189,7 +336,7 @@ fun PhoneControlsScreen(
             text = "AUDIO & HARDWARE VOLUME",
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = NexorTextSecondary,
+            color = colorScheme.onSurfaceVariant,
             letterSpacing = 1.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -200,7 +347,6 @@ fun PhoneControlsScreen(
         ) {
             OutlinedButton(
                 onClick = { viewModel.submitTextCommand("Decrease volume") },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorTextPrimary),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).testTag("volume_down_button")
             ) {
@@ -210,7 +356,6 @@ fun PhoneControlsScreen(
             }
             OutlinedButton(
                 onClick = { viewModel.submitTextCommand("Increase volume") },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCyan),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).testTag("volume_up_button")
             ) {
@@ -227,7 +372,7 @@ fun PhoneControlsScreen(
             text = "ALARMS & TIMERS",
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = NexorTextSecondary,
+            color = colorScheme.onSurfaceVariant,
             letterSpacing = 1.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -238,7 +383,6 @@ fun PhoneControlsScreen(
         ) {
             OutlinedButton(
                 onClick = { viewModel.submitTextCommand("Set alarm for 6 AM") },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorTextPrimary),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).testTag("set_alarm_shortcut")
             ) {
@@ -248,7 +392,6 @@ fun PhoneControlsScreen(
             }
             OutlinedButton(
                 onClick = { viewModel.submitTextCommand("Set timer for 5 minutes") },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorTextPrimary),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f).testTag("set_timer_shortcut")
             ) {
@@ -257,6 +400,8 @@ fun PhoneControlsScreen(
                 Text("Timer 5 Mins")
             }
         }
+
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 
@@ -264,13 +409,14 @@ fun PhoneControlsScreen(
 private fun AppLaunchButton(
     title: String,
     icon: ImageVector,
-    tint: androidx.compose.ui.graphics.Color,
+    tint: Color,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Card(
-        colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(12.dp),
         onClick = onClick,
         modifier = modifier.testTag("launch_app_${title.lowercase()}")
@@ -281,7 +427,7 @@ private fun AppLaunchButton(
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(10.dp))
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = NexorTextPrimary)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
         }
     }
 }

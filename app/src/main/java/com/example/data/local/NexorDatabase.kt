@@ -10,12 +10,15 @@ import com.example.data.local.dao.ChatDao
 import com.example.data.local.dao.MemoryDao
 import com.example.data.local.dao.NoteDao
 import com.example.data.local.dao.NotificationDao
+import com.example.data.local.dao.PrivacyAuditDao
 import com.example.data.local.dao.VoiceProfileDao
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.NotificationRecordEntity
+import com.example.data.local.entity.PrivacyAuditEntity
 import com.example.data.local.entity.VoiceProfileEntity
+import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,9 +29,10 @@ import kotlinx.coroutines.launch
         NoteEntity::class,
         ChatMessageEntity::class,
         NotificationRecordEntity::class,
-        VoiceProfileEntity::class
+        VoiceProfileEntity::class,
+        PrivacyAuditEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class NexorDatabase : RoomDatabase() {
@@ -37,6 +41,7 @@ abstract class NexorDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun notificationDao(): NotificationDao
     abstract fun voiceProfileDao(): VoiceProfileDao
+    abstract fun privacyAuditDao(): PrivacyAuditDao
 
     companion object {
         @Volatile
@@ -59,6 +64,22 @@ abstract class NexorDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `chat_messages` ADD COLUMN `searchResultsJson` TEXT DEFAULT NULL")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `privacy_audit_logs` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `eventType` TEXT NOT NULL,
+                        `details` TEXT NOT NULL,
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): NexorDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -66,18 +87,18 @@ abstract class NexorDatabase : RoomDatabase() {
                     NexorDatabase::class.java,
                     "nexor_secure_local.db"
                 )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)
-                        // Seed initial standard memories for NR Group / NEXORA
+                        val crypto = NexorCryptoManager()
                         CoroutineScope(Dispatchers.IO).launch {
                             val database = getDatabase(context)
                             database.memoryDao().insertMemory(
                                 MemoryEntity(
                                     category = "PROJECT",
                                     title = "Project VYBE",
-                                    content = "VYBE is an exclusive high-performance NR Group digital platform initiative.",
+                                    content = crypto.encrypt("VYBE is an exclusive high-performance NR Group digital platform initiative."),
                                     isProtected = true
                                 )
                             )
@@ -85,7 +106,7 @@ abstract class NexorDatabase : RoomDatabase() {
                                 MemoryEntity(
                                     category = "ORGANIZATION",
                                     title = "NR Group",
-                                    content = "NR Group is the parent enterprise and creator of NEXORA personal assistant.",
+                                    content = crypto.encrypt("NR Group is the parent enterprise and creator of NEXOR personal assistant."),
                                     isProtected = true
                                 )
                             )
@@ -93,7 +114,7 @@ abstract class NexorDatabase : RoomDatabase() {
                                 MemoryEntity(
                                     category = "COMMUNICATION",
                                     title = "Language Preferences",
-                                    content = "Preferred languages: English, Hindi, and Hinglish. Natural conversational tone.",
+                                    content = crypto.encrypt("Preferred languages: English, Hindi, and Hinglish. Natural conversational tone."),
                                     isProtected = false
                                 )
                             )
@@ -101,16 +122,22 @@ abstract class NexorDatabase : RoomDatabase() {
                                 MemoryEntity(
                                     category = "CONTACT",
                                     title = "JCS Group",
-                                    content = "Primary WhatsApp collaborative group for executive updates.",
+                                    content = crypto.encrypt("Primary WhatsApp collaborative group for executive updates."),
                                     isProtected = false
                                 )
                             )
                             database.noteDao().insertNote(
                                 NoteEntity(
-                                    title = "Welcome to NEXORA",
-                                    content = "NEXORA can remember notes, calculate math, launch apps, and converse offline or with custom AI.",
+                                    title = "Welcome to NEXOR",
+                                    content = crypto.encrypt("NEXOR can search the live web, remember notes, calculate math, launch apps, and converse offline or with custom AI."),
                                     tag = "WELCOME",
                                     isPinned = true
+                                )
+                            )
+                            database.privacyAuditDao().insertAuditLog(
+                                PrivacyAuditEntity(
+                                    eventType = "ENCRYPTION_INIT",
+                                    details = "Initialized local AES-256-GCM database protection (Keystore=${crypto.isHardwareKeystoreAvailable})."
                                 )
                             )
                         }

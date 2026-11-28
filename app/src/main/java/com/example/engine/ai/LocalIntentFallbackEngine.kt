@@ -3,16 +3,22 @@ package com.example.engine.ai
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.model.CommandResult
 import com.example.data.model.PendingConfirmationAction
+import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NoteRepository
+import com.example.data.repository.NotificationRepository
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
+import com.example.engine.control.action.ActionRegistry
+import com.example.engine.search.InternetSearchEngine
 import java.util.Locale
 import java.util.regex.Pattern
 
 class LocalIntentFallbackEngine(
     private val phoneControlEngine: PhoneControlEngine,
     private val whatsAppController: WhatsAppController,
-    private val noteRepository: NoteRepository
+    private val noteRepository: NoteRepository,
+    private val notificationRepository: NotificationRepository? = null,
+    private val internetSearchEngine: InternetSearchEngine? = null
 ) {
 
     suspend fun processIntent(
@@ -23,10 +29,10 @@ class LocalIntentFallbackEngine(
         val lower = cleanPrompt.lowercase(Locale.ROOT)
 
         // Multi-Step AI Commands handling (e.g. "turn on the torch and increase the volume")
-        // Exclude message drafting so "saying I will come and bring food" is preserved intact
         val isMessageComposition = lower.contains("saying") || lower.contains(" ki ") ||
-                lower.startsWith("send message") || lower.startsWith("send sms") ||
-                lower.startsWith("text ") || lower.contains("ko message bhejo") || lower.contains("ko sms bhejo")
+            lower.startsWith("send message") || lower.startsWith("send sms") ||
+            lower.startsWith("text ") || lower.contains("ko message bhejo") || lower.contains("ko sms bhejo") ||
+            lower.startsWith("search ") || lower.startsWith("find ")
 
         if (!isMessageComposition && (lower.contains(" and ") || lower.contains(" aur ") || lower.contains(" then ") || lower.contains(" phir "))) {
             val delimiterRegex = Regex("\\s+(?:and|aur|then|phir)\\s+", RegexOption.IGNORE_CASE)
@@ -44,7 +50,7 @@ class LocalIntentFallbackEngine(
                         requiresConfirmation = lastPending != null,
                         pendingAction = lastPending,
                         success = handledSubResults.all { it.success },
-                        actionId = "ACTION_MULTI_STEP",
+                        actionId = ActionRegistry.ACTION_MULTI_STEP,
                         parameters = mapOf("steps" to parts.joinToString(" | "))
                     )
                 }
@@ -66,7 +72,7 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = "I am NEXOR, your personal AI assistant developed by NR Group.",
                 actionType = "IDENTITY",
-                actionId = "ACTION_IDENTITY"
+                actionId = ActionRegistry.ACTION_IDENTITY
             )
         }
 
@@ -75,7 +81,7 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = "I was developed by NR Group to give you complete voice control over your phone and digital life.",
                 actionType = "IDENTITY",
-                actionId = "ACTION_CREATOR"
+                actionId = ActionRegistry.ACTION_IDENTITY
             )
         }
 
@@ -87,27 +93,67 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = vybeDesc,
                 actionType = "PROJECT_INFO",
-                actionId = "ACTION_VYBE_INFO"
+                actionId = ActionRegistry.ACTION_IDENTITY
             )
         }
 
-        // 3. Offline Math Calculations (Instant local arithmetic, percentages, powers, square roots)
+        // 3. Offline Math Calculations
         val mathResult = MathEngine.evaluate(rawPrompt)
         if (mathResult != null) {
             return CommandResult(
                 handled = true,
                 speechResponse = mathResult,
                 actionType = "CALCULATION",
-                actionId = "ACTION_CALCULATE",
+                actionId = ActionRegistry.ACTION_CALCULATE,
                 parameters = mapOf("query" to rawPrompt)
             )
         }
 
-        // 4. Notes & Reminders creation ("take a note ...", "note down ...", "save note ...", "remind me to ...")
+        // 4. User-approved Preference / Memory Saving ("remember that ...", "yaad rakho ...")
+        val memoryPatterns = listOf(
+            Pattern.compile("^(?:please\\s+)?remember(?:\\s+that)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^save\\s+(?:to|in)\\s+memory(?:\\s+that|\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^yaad\\s+rakho(?:\\s+ki)?\\s+(.+)", Pattern.CASE_INSENSITIVE)
+        )
+        for (pattern in memoryPatterns) {
+            val matcher = pattern.matcher(rawPrompt)
+            if (matcher.find()) {
+                val memoryBody = matcher.group(1)?.trim() ?: ""
+                if (memoryBody.isNotBlank()) {
+                    val title = if (memoryBody.length > 28) memoryBody.take(28) + "…" else memoryBody
+                    val isHindi = prompt.contains("yaad") || prompt.contains("rakho")
+                    val speech = if (isHindi) {
+                        "Kya main aapki encrypted memory mein yeh save kar loon: \"$memoryBody\"? Haan ya confirm bolein."
+                    } else {
+                        "Would you like me to remember this in your encrypted local memory: \"$memoryBody\"? Say confirm or tap Approve."
+                    }
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = speech,
+                        actionType = "MEMORY_SAVE",
+                        actionId = ActionRegistry.ACTION_SAVE_MEMORY,
+                        requiresConfirmation = true,
+                        pendingAction = PendingConfirmationAction.SaveMemory(
+                            category = MemoryRepository.CATEGORY_PERMANENT,
+                            title = title,
+                            content = memoryBody
+                        ),
+                        parameters = mapOf(
+                            "category" to MemoryRepository.CATEGORY_PERMANENT,
+                            "title" to title,
+                            "content" to memoryBody
+                        )
+                    )
+                }
+            }
+        }
+
+        // 5. Notes & Reminders creation
         val noteSavePatterns = listOf(
             Pattern.compile("^(?:take|write|make|add|save)(?:\\s+a)?\\s+note(?:\\s+that|\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("^note\\s+down(?:\\s+that|\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("^remind\\s+me\\s+to\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^set\\s+(?:a\\s+)?reminder(?:\\s+to|\\s+for)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("^ek\\s+note\\s+likho(?:\\s+ki)?\\s+(.+)", Pattern.CASE_INSENSITIVE)
         )
 
@@ -129,14 +175,14 @@ class LocalIntentFallbackEngine(
                         handled = true,
                         speechResponse = speech,
                         actionType = "NOTE_SAVED",
-                        actionId = "ACTION_SAVE_NOTE",
+                        actionId = ActionRegistry.ACTION_SAVE_NOTE,
                         parameters = mapOf("content" to content, "tag" to tag)
                     )
                 }
             }
         }
 
-        // 5. Notes Retrieval ("read my notes", "show my notes", "what are my notes", "mere notes padho")
+        // 6. Notes Retrieval
         if (prompt.contains("notes") && (prompt.contains("read") || prompt.contains("show") || prompt.contains("what") || prompt.contains("padho") || prompt.contains("batao") || prompt.contains("get"))) {
             val notes = noteRepository.getNotesSnapshot()
             val isHindi = prompt.contains("padho") || prompt.contains("batao") || prompt.contains("mere")
@@ -152,11 +198,11 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = speech,
                 actionType = "NOTES_RETRIEVAL",
-                actionId = "ACTION_READ_NOTES"
+                actionId = ActionRegistry.ACTION_READ_NOTES
             )
         }
 
-        // 5b. Task and Planning Engine ("create task ...", "add task ...", "task banao ...", "show tasks", "complete task ...")
+        // 7. Task and Planning Engine
         val taskSavePatterns = listOf(
             Pattern.compile("^(?:create|add|new|make)(?:\\s+a)?\\s+task(?:\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
             Pattern.compile("^task\\s+banao(?:\\s*:)?\\s+(.+)", Pattern.CASE_INSENSITIVE),
@@ -186,7 +232,7 @@ class LocalIntentFallbackEngine(
                         handled = true,
                         speechResponse = speech,
                         actionType = "TASK_CREATED",
-                        actionId = "ACTION_CREATE_TASK",
+                        actionId = ActionRegistry.ACTION_CREATE_TASK,
                         parameters = mapOf("title" to title, "deadline" to deadline, "priority" to priority)
                     )
                 }
@@ -202,10 +248,10 @@ class LocalIntentFallbackEngine(
             } else {
                 val highPriority = pending.firstOrNull { it.tag.contains("HIGH") }
                 if (isHindi) {
-                    val highMsg = if (highPriority != null) " Ek high priority ka hai: \"${highPriority.title}\". Chaho toh pehle woh dekhte hain." else ""
+                    val highMsg = if (highPriority != null) " Ek high priority ka hai: \"${highPriority.title}\"." else ""
                     "Tumhare ${pending.size} tasks pending hain.$highMsg"
                 } else {
-                    val highMsg = if (highPriority != null) " One is high priority: \"${highPriority.title}\". Want to tackle that first?" else ""
+                    val highMsg = if (highPriority != null) " One is high priority: \"${highPriority.title}\"." else ""
                     "You have ${pending.size} pending task${if (pending.size > 1) "s" else ""}.$highMsg"
                 }
             }
@@ -213,7 +259,7 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = speech,
                 actionType = "TASKS_QUERY",
-                actionId = "ACTION_QUERY_TASKS"
+                actionId = ActionRegistry.ACTION_QUERY_TASKS
             )
         }
 
@@ -225,77 +271,75 @@ class LocalIntentFallbackEngine(
                 pending.firstOrNull { it.title.contains(taskQuery, ignoreCase = true) } ?: pending.firstOrNull()
             } else pending.firstOrNull()
 
-            if (targetTask != null) {
+            return if (targetTask != null) {
                 noteRepository.toggleTaskCompletion(targetTask)
-                return CommandResult(
+                CommandResult(
                     handled = true,
                     speechResponse = "Task completed: \"${targetTask.title}\". Great job!",
                     actionType = "TASK_COMPLETED",
-                    actionId = "ACTION_COMPLETE_TASK",
+                    actionId = ActionRegistry.ACTION_COMPLETE_TASK,
                     parameters = mapOf("title" to targetTask.title)
                 )
             } else {
-                return CommandResult(
+                CommandResult(
                     handled = true,
                     speechResponse = "No pending task found matching \"$taskQuery\".",
                     actionType = "TASK_NOT_FOUND",
-                    actionId = "ACTION_TASK_NOT_FOUND"
+                    actionId = ActionRegistry.ACTION_COMPLETE_TASK,
+                    success = false
                 )
             }
         }
 
-        // 6. Time queries (English, Hindi, Hinglish)
+        // 8. Time & Date queries
         if (prompt.contains("time") || prompt.contains("kya time") || prompt.contains("kitna baje") || prompt.contains("time batao")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getCurrentTime(),
                 actionType = "TIME_QUERY",
-                actionId = "ACTION_GET_TIME"
+                actionId = ActionRegistry.ACTION_GET_TIME
             )
         }
 
-        // 7. Date queries
         if (prompt.contains("date") || prompt.contains("aaj kaun sa din") || prompt.contains("today's date") || prompt.contains("aaj ki date")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getCurrentDate(),
                 actionType = "DATE_QUERY",
-                actionId = "ACTION_GET_DATE"
+                actionId = ActionRegistry.ACTION_GET_DATE
             )
         }
 
-        // 8. Battery queries
+        // 9. Battery, Device Info, Network
         if (prompt.contains("battery") || prompt.contains("charge") || prompt.contains("kitni charging") || prompt.contains("battery percentage")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getBatteryInfo(),
                 actionType = "BATTERY_QUERY",
-                actionId = "ACTION_GET_BATTERY"
+                actionId = ActionRegistry.ACTION_GET_BATTERY
             )
         }
 
-        // 9. Device Hardware Information queries
         if (prompt.contains("device information") || prompt.contains("device info") || prompt.contains("device details") ||
             prompt.contains("phone details") || prompt.contains("phone info") || prompt.contains("phone ki jankari")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getDeviceHardwareInfo(),
                 actionType = "DEVICE_INFO",
-                actionId = "ACTION_GET_DEVICE_INFO"
+                actionId = ActionRegistry.ACTION_GET_DEVICE_INFO
             )
         }
 
-        // 10. Internet / Network queries
         if (prompt.contains("internet") || prompt.contains("network status") || prompt.contains("connectivity")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getNetworkInfo(),
                 actionType = "NETWORK_QUERY",
-                actionId = "ACTION_GET_NETWORK"
+                actionId = ActionRegistry.ACTION_GET_NETWORK
             )
         }
 
-        // 11. Flashlight / Torch Controls (English, Hindi, Hinglish)
+        // 10. Flashlight / Torch Controls
         if (prompt.contains("flashlight on") || prompt.contains("torch on") || prompt.contains("turn on flashlight") ||
             prompt.contains("turn on torch") || prompt.contains("turn on the torch") || prompt.contains("torch chalu karo") ||
             prompt.contains("torch jalao") || prompt.contains("torch on karo") || prompt.contains("flashlight chalu karo") ||
@@ -305,7 +349,8 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = speech,
                 actionType = "DEVICE_CONTROL",
-                actionId = "ACTION_TORCH_ON",
+                actionId = ActionRegistry.ACTION_TORCH_CONTROL,
+                parameters = mapOf("state" to "ON"),
                 success = success
             )
         }
@@ -318,12 +363,13 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = speech,
                 actionType = "DEVICE_CONTROL",
-                actionId = "ACTION_TORCH_OFF",
+                actionId = ActionRegistry.ACTION_TORCH_CONTROL,
+                parameters = mapOf("state" to "OFF"),
                 success = success
             )
         }
 
-        // 12. Airplane Mode Status & Settings
+        // 11. Airplane Mode & Settings
         if (prompt.contains("airplane mode") || prompt.contains("flight mode") || prompt.contains("hawai mode")) {
             if (prompt.contains("setting") || prompt.contains("open") || prompt.contains("kholo")) {
                 val (success, speech) = phoneControlEngine.openAirplaneModeSettings()
@@ -331,7 +377,8 @@ class LocalIntentFallbackEngine(
                     handled = true,
                     speechResponse = speech,
                     actionType = "DEVICE_SETTINGS",
-                    actionId = "ACTION_OPEN_AIRPLANE_SETTINGS",
+                    actionId = ActionRegistry.ACTION_OPEN_SETTINGS,
+                    parameters = mapOf("type" to "AIRPLANE"),
                     success = success
                 )
             }
@@ -339,36 +386,50 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = phoneControlEngine.getAirplaneModeInfo(),
                 actionType = "DEVICE_STATUS",
-                actionId = "ACTION_GET_AIRPLANE_STATUS"
+                actionId = ActionRegistry.ACTION_GET_AIRPLANE_STATUS
             )
         }
 
-        // 13. System Settings Direct Intents (Wi-Fi, Bluetooth, Network, App Settings)
         if (prompt.contains("wifi setting") || prompt.contains("wi-fi setting") || prompt == "open wifi" || prompt == "wifi kholo") {
             val (success, speech) = phoneControlEngine.openDeviceSettings("WIFI")
-            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = "ACTION_OPEN_WIFI", success = success)
+            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = ActionRegistry.ACTION_OPEN_SETTINGS, parameters = mapOf("type" to "WIFI"), success = success)
         }
         if (prompt.contains("bluetooth setting") || prompt == "open bluetooth" || prompt == "bluetooth kholo") {
             val (success, speech) = phoneControlEngine.openDeviceSettings("BLUETOOTH")
-            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = "ACTION_OPEN_BLUETOOTH", success = success)
+            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = ActionRegistry.ACTION_OPEN_SETTINGS, parameters = mapOf("type" to "BLUETOOTH"), success = success)
         }
         if (prompt.contains("network setting") || prompt.contains("wireless setting")) {
             val (success, speech) = phoneControlEngine.openDeviceSettings("NETWORK")
-            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = "ACTION_OPEN_NETWORK", success = success)
+            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = ActionRegistry.ACTION_OPEN_SETTINGS, parameters = mapOf("type" to "NETWORK"), success = success)
         }
         if (prompt.contains("app setting") || prompt.contains("application setting")) {
             val (success, speech) = phoneControlEngine.openDeviceSettings("APPS")
-            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = "ACTION_OPEN_APPS", success = success)
+            return CommandResult(handled = true, speechResponse = speech, actionType = "DEVICE_SETTINGS", actionId = ActionRegistry.ACTION_OPEN_SETTINGS, parameters = mapOf("type" to "APPS"), success = success)
         }
 
-        // 14. Volume controls (English & Hindi)
+        // 12. Device Navigation (Home, Back, Recent Apps)
+        if (prompt == "go home" || prompt == "home screen" || prompt.contains("go to home") || prompt.contains("home jao")) {
+            val (ok, msg) = phoneControlEngine.navigateDevice("HOME")
+            return CommandResult(handled = true, speechResponse = msg, actionType = "DEVICE_NAVIGATION", actionId = ActionRegistry.ACTION_NAVIGATE_DEVICE, parameters = mapOf("target" to "HOME"), success = ok)
+        }
+        if (prompt == "go back" || prompt == "navigate back" || prompt == "peeche jao") {
+            val (ok, msg) = phoneControlEngine.navigateDevice("BACK")
+            return CommandResult(handled = true, speechResponse = msg, actionType = "DEVICE_NAVIGATION", actionId = ActionRegistry.ACTION_NAVIGATE_DEVICE, parameters = mapOf("target" to "BACK"), success = ok)
+        }
+        if (prompt.contains("recent apps") || prompt.contains("switch app") || prompt.contains("app switcher")) {
+            val (ok, msg) = phoneControlEngine.navigateDevice("RECENTS")
+            return CommandResult(handled = true, speechResponse = msg, actionType = "DEVICE_NAVIGATION", actionId = ActionRegistry.ACTION_NAVIGATE_DEVICE, parameters = mapOf("target" to "RECENTS"), success = ok)
+        }
+
+        // 13. Volume controls
         if (prompt.contains("volume up") || prompt.contains("increase volume") || prompt.contains("volume badhao") ||
             prompt.contains("aawaz badhao") || prompt.contains("turn up volume") || prompt.contains("aawaz tez karo")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.adjustVolume(true),
                 actionType = "DEVICE_CONTROL",
-                actionId = "ACTION_VOLUME_UP"
+                actionId = ActionRegistry.ACTION_VOLUME_CONTROL,
+                parameters = mapOf("direction" to "UP")
             )
         }
         if (prompt.contains("volume down") || prompt.contains("decrease volume") || prompt.contains("volume kam karo") ||
@@ -377,7 +438,8 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = phoneControlEngine.adjustVolume(false),
                 actionType = "DEVICE_CONTROL",
-                actionId = "ACTION_VOLUME_DOWN"
+                actionId = ActionRegistry.ACTION_VOLUME_CONTROL,
+                parameters = mapOf("direction" to "DOWN")
             )
         }
         if (prompt == "mute" || prompt == "mute the phone" || prompt == "mute audio" || prompt.contains("mute volume") ||
@@ -386,7 +448,8 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = phoneControlEngine.setVolumeMute(true),
                 actionType = "DEVICE_CONTROL",
-                actionId = "ACTION_VOLUME_MUTE"
+                actionId = ActionRegistry.ACTION_VOLUME_CONTROL,
+                parameters = mapOf("direction" to "MUTE")
             )
         }
         if (prompt == "unmute" || prompt == "unmute the phone" || prompt.contains("unmute audio") || prompt.contains("unmute volume") ||
@@ -395,23 +458,45 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = phoneControlEngine.setVolumeMute(false),
                 actionType = "DEVICE_CONTROL",
-                actionId = "ACTION_VOLUME_UNMUTE"
+                actionId = ActionRegistry.ACTION_VOLUME_CONTROL,
+                parameters = mapOf("direction" to "UNMUTE")
             )
         }
 
-        // 15. WhatsApp checks & unread messages
-        if ((prompt.contains("whatsapp") && (prompt.contains("check") || prompt.contains("unread") || prompt.contains("notification") || prompt.contains("message") || prompt.contains("padho") || prompt.contains("dekh"))) ||
-            prompt.contains("read my notifications") || prompt.contains("anything important")) {
+        // 14. WhatsApp & General Notifications Reading
+        if (prompt.contains("whatsapp") && (prompt.contains("check") || prompt.contains("unread") || prompt.contains("notification") || prompt.contains("message") || prompt.contains("padho") || prompt.contains("dekh"))) {
             val summary = whatsAppController.getWhatsAppSummary()
             return CommandResult(
                 handled = true,
                 speechResponse = summary,
                 actionType = "WHATSAPP_CHECK",
-                actionId = "ACTION_CHECK_WHATSAPP"
+                actionId = ActionRegistry.ACTION_READ_NOTIFICATIONS
             )
         }
 
-        // 16. WhatsApp message composition ("send message to X saying Y" / "tell X that Y")
+        if (prompt.contains("read my notifications") || prompt.contains("check notifications") ||
+            prompt.contains("mere notifications") || prompt.contains("anything important")) {
+            val repo = notificationRepository
+            val speech = if (repo != null) {
+                val recent = repo.getRecentNotifications(5)
+                if (recent.isEmpty()) {
+                    "You have no recent notifications right now. Make sure Notification Access is granted in the Privacy Dashboard."
+                } else {
+                    val details = recent.joinToString(". ") { "${it.appName} from ${it.senderOrTitle}: ${it.messageContent.take(60)}" }
+                    "Here are your latest notifications: $details"
+                }
+            } else {
+                whatsAppController.getWhatsAppSummary()
+            }
+            return CommandResult(
+                handled = true,
+                speechResponse = speech,
+                actionType = "NOTIFICATIONS_READ",
+                actionId = ActionRegistry.ACTION_READ_NOTIFICATIONS
+            )
+        }
+
+        // 15. WhatsApp message composition
         val sendPattern1 = Pattern.compile("(?:send\\s+(?:a\\s+)?message\\s+to|tell|text)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|that)\\s+)(.+)", Pattern.CASE_INSENSITIVE)
         val matcher1 = sendPattern1.matcher(rawPrompt)
         if (matcher1.find()) {
@@ -421,9 +506,9 @@ class LocalIntentFallbackEngine(
                 val draft = whatsAppController.prepareDraft(recipient, messageBody)
                 return CommandResult(
                     handled = true,
-                    speechResponse = "I prepared your WhatsApp message for ${draft.recipient}: \"${draft.text}\". Would you like me to send it? Please say confirm or yes.",
+                    speechResponse = "I prepared your WhatsApp message for ${draft.recipient}: \"${draft.text}\". Would you like me to open WhatsApp with it? Please say confirm or yes.",
                     actionType = "WHATSAPP_SEND",
-                    actionId = "ACTION_SEND_WHATSAPP",
+                    actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
                     requiresConfirmation = true,
                     pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
                         recipientOrGroup = draft.recipient,
@@ -434,7 +519,6 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        // Hinglish WhatsApp pattern ("JCS Group ko message bhejo ki I will be late")
         val sendPatternHinglish = Pattern.compile("([a-zA-Z0-9\\s]+?)\\s+ko\\s+message\\s+bhejo\\s+(?:ki|saying)\\s+(.+)", Pattern.CASE_INSENSITIVE)
         val matcherHinglish = sendPatternHinglish.matcher(rawPrompt)
         if (matcherHinglish.find()) {
@@ -444,9 +528,9 @@ class LocalIntentFallbackEngine(
                 val draft = whatsAppController.prepareDraft(recipient, messageBody)
                 return CommandResult(
                     handled = true,
-                    speechResponse = "Aapka message ${draft.recipient} ke liye ready hai: \"${draft.text}\". Kya main ise bhej doon? Haan ya confirm bolein.",
+                    speechResponse = "Aapka message ${draft.recipient} ke liye ready hai: \"${draft.text}\". Kya main WhatsApp mein open kar doon? Haan ya confirm bolein.",
                     actionType = "WHATSAPP_SEND",
-                    actionId = "ACTION_SEND_WHATSAPP",
+                    actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
                     requiresConfirmation = true,
                     pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
                         recipientOrGroup = draft.recipient,
@@ -457,7 +541,7 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        // 17. SMS composition ("send SMS to X saying Y", "X ko SMS bhejo ki Y")
+        // 16. SMS composition
         val smsPattern = Pattern.compile("(?:send\\s+(?:an?\\s+)?sms\\s+to|sms)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|that)\\s+)(.+)", Pattern.CASE_INSENSITIVE)
         val smsMatcher = smsPattern.matcher(rawPrompt)
         if (smsMatcher.find()) {
@@ -466,9 +550,9 @@ class LocalIntentFallbackEngine(
             if (recipient.isNotBlank() && messageBody.isNotBlank()) {
                 return CommandResult(
                     handled = true,
-                    speechResponse = "I prepared an SMS for $recipient: \"$messageBody\". Would you like me to dispatch it? Say yes or confirm.",
+                    speechResponse = "I prepared an SMS for $recipient: \"$messageBody\". Would you like me to prepare it? Say yes or confirm.",
                     actionType = "SMS_SEND",
-                    actionId = "ACTION_SEND_SMS",
+                    actionId = ActionRegistry.ACTION_SEND_SMS,
                     requiresConfirmation = true,
                     pendingAction = PendingConfirmationAction.SendSms(
                         recipientOrNumber = recipient,
@@ -479,7 +563,63 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        // 18. Open App ("open whatsapp", "open camera", "open youtube", "open settings", "open vybe")
+        // 17. Live Internet Search (detect before Open App / General AI so "search YouTube for Excel tutorials" runs real search!)
+        if (isInternetSearchQuery(prompt) && internetSearchEngine != null) {
+            val searchResponse = internetSearchEngine.search(rawPrompt)
+            val serialized = if (searchResponse.results.isNotEmpty()) {
+                InternetSearchEngine.serializeResults(searchResponse.results)
+            } else null
+
+            return CommandResult(
+                handled = true,
+                speechResponse = searchResponse.summary,
+                actionType = "WEB_SEARCH",
+                actionId = ActionRegistry.ACTION_WEB_SEARCH,
+                parameters = mapOf("query" to searchResponse.query, "engine" to searchResponse.engineUsed),
+                success = searchResponse.isSuccess,
+                searchResultsJson = serialized
+            )
+        }
+
+        // 17b. Open Website
+        val urlMatcher = Pattern.compile(
+            "^(?:open|visit|go\\s+to|launch)\\s+(?:website\\s+)?((?:https?://)?[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/\\S*)?)$",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(rawPrompt.trim())
+        if (urlMatcher.find()) {
+            val targetUrl = urlMatcher.group(1)?.trim() ?: ""
+            val (success, response) = phoneControlEngine.openWebsite(targetUrl)
+            return CommandResult(
+                handled = true,
+                speechResponse = response,
+                actionType = "OPEN_WEBSITE",
+                actionId = ActionRegistry.ACTION_OPEN_WEBSITE,
+                parameters = mapOf("url" to targetUrl),
+                success = success
+            )
+        }
+
+        // 17c. Navigate with Maps
+        val mapsMatcher = Pattern.compile(
+            "^(?:navigate\\s+to|directions\\s+to|take\\s+me\\s+to|route\\s+to|maps\\s+to)\\s+(.+)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(rawPrompt.trim())
+        if (mapsMatcher.find()) {
+            val destination = mapsMatcher.group(1)?.trim() ?: ""
+            if (destination.isNotBlank()) {
+                val (success, response) = phoneControlEngine.navigateMaps(destination)
+                return CommandResult(
+                    handled = true,
+                    speechResponse = response,
+                    actionType = "NAVIGATE_MAPS",
+                    actionId = ActionRegistry.ACTION_NAVIGATE_MAPS,
+                    parameters = mapOf("destination" to destination),
+                    success = success
+                )
+            }
+        }
+
+        // 18. Open App
         if (prompt.startsWith("open ") || prompt.startsWith("launch ") || prompt.endsWith(" kholo")) {
             val appQuery = prompt.removePrefix("open ")
                 .removePrefix("launch ")
@@ -490,13 +630,13 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = response,
                 actionType = "APP_LAUNCH",
-                actionId = "ACTION_LAUNCH_APP",
+                actionId = ActionRegistry.ACTION_OPEN_APP,
                 parameters = mapOf("appName" to appQuery),
                 success = success
             )
         }
 
-        // 19. Phone Call ("call Rahul", "Rahul ko call karo")
+        // 19. Phone Call
         if (prompt.startsWith("call ") || prompt.endsWith(" ko call karo") || prompt.endsWith(" ko phone lagao")) {
             val contactQuery = prompt.removePrefix("call ")
                 .removeSuffix(" ko call karo")
@@ -507,7 +647,7 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = "Do you want to place a call to $resolvedName? Say yes or confirm.",
                 actionType = "PHONE_CALL",
-                actionId = "ACTION_CALL_CONTACT",
+                actionId = ActionRegistry.ACTION_CALL_CONTACT,
                 requiresConfirmation = true,
                 pendingAction = PendingConfirmationAction.CallContact(
                     contactName = resolvedName,
@@ -517,7 +657,7 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 20. Alarms ("set alarm for 6 am", "wake me up at 7:30", "open alarms", "cancel alarm")
+        // 20. Alarms
         if (prompt.contains("open alarm") || prompt.contains("show alarm") || prompt.contains("alarm dikhao") ||
             prompt.contains("alarm kholo") || prompt.contains("cancel alarm") || prompt.contains("alarm band karo")) {
             val (success, response) = phoneControlEngine.showAlarms()
@@ -525,7 +665,7 @@ class LocalIntentFallbackEngine(
                 handled = true,
                 speechResponse = response,
                 actionType = "ALARM_SHOW",
-                actionId = "ACTION_SHOW_ALARMS",
+                actionId = ActionRegistry.ACTION_SHOW_ALARMS,
                 success = success
             )
         }
@@ -544,14 +684,14 @@ class LocalIntentFallbackEngine(
                     handled = true,
                     speechResponse = response,
                     actionType = "ALARM_SET",
-                    actionId = "ACTION_SET_ALARM",
+                    actionId = ActionRegistry.ACTION_SET_ALARM,
                     parameters = mapOf("hour" to hour.toString(), "minute" to minute.toString()),
                     success = success
                 )
             }
         }
 
-        // 21. Timers ("set timer for 10 minutes", "5 minute ka timer")
+        // 21. Timers
         if (prompt.contains("timer")) {
             val minMatcher = Pattern.compile("(\\d+)\\s*(?:min|minute)", Pattern.CASE_INSENSITIVE).matcher(prompt)
             val secMatcher = Pattern.compile("(\\d+)\\s*(?:sec|second)", Pattern.CASE_INSENSITIVE).matcher(prompt)
@@ -559,23 +699,36 @@ class LocalIntentFallbackEngine(
             var seconds = 0
             if (minMatcher.find()) seconds += (minMatcher.group(1)?.toIntOrNull() ?: 0) * 60
             if (secMatcher.find()) seconds += secMatcher.group(1)?.toIntOrNull() ?: 0
-            if (seconds == 0) seconds = 300 // default 5 mins
+            if (seconds == 0) seconds = 300
 
             val (success, response) = phoneControlEngine.setTimer(seconds)
             return CommandResult(
                 handled = true,
                 speechResponse = response,
                 actionType = "TIMER_SET",
-                actionId = "ACTION_SET_TIMER",
+                actionId = ActionRegistry.ACTION_SET_TIMER,
                 parameters = mapOf("seconds" to seconds.toString()),
                 success = success
             )
         }
 
-        // Not a direct local command
         return CommandResult(
             handled = false,
             speechResponse = ""
         )
+    }
+
+    internal fun isInternetSearchQuery(lowerPrompt: String): Boolean {
+        val prefixes = listOf(
+            "search ", "search youtube", "find ", "google ", "look up ",
+            "what happened ", "latest ", "today's news", "todays news"
+        )
+        if (prefixes.any { lowerPrompt.startsWith(it) }) return true
+
+        val keywords = listOf(
+            "latest ai news", "news today", "khabar batao", "dhundho",
+            "search youtube for", "on youtube", "best laptop under"
+        )
+        return keywords.any { lowerPrompt.contains(it) }
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -40,7 +41,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -71,11 +71,12 @@ fun VoiceAuthScreen(
     val settings by viewModel.settings.collectAsState()
 
     val isEnrolled = voiceProfile?.isEnrolled == true
+    val colorScheme = MaterialTheme.colorScheme
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(NexorObsidian)
+            .background(colorScheme.background)
             .padding(16.dp)
             .verticalScroll(rememberScrollState())
     ) {
@@ -84,7 +85,7 @@ fun VoiceAuthScreen(
             Icon(
                 imageVector = Icons.Default.Security,
                 contentDescription = null,
-                tint = NexorCyan,
+                tint = colorScheme.primary,
                 modifier = Modifier.size(28.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
@@ -93,13 +94,13 @@ fun VoiceAuthScreen(
                     text = "VOICE AUTHENTICATION",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorTextPrimary,
+                    color = colorScheme.onBackground,
                     letterSpacing = 1.sp
                 )
                 Text(
                     text = "Speaker Biometric Verification & Protection",
                     fontSize = 12.sp,
-                    color = NexorTextMuted
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -108,8 +109,8 @@ fun VoiceAuthScreen(
 
         // Toggle Switch Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -125,24 +126,19 @@ fun VoiceAuthScreen(
                         text = "Enforce Owner Voice Lock",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = NexorTextPrimary
+                        color = colorScheme.onSurface
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = "Reject voice commands from unauthorized individuals.",
                         fontSize = 12.sp,
-                        color = NexorTextSecondary
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
                     checked = settings.voiceAuthEnabled && isEnrolled,
                     onCheckedChange = { viewModel.updateVoiceAuthEnabled(it) },
                     enabled = isEnrolled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = NexorObsidian,
-                        checkedTrackColor = NexorCyan,
-                        uncheckedTrackColor = NexorSurfaceCardBorder
-                    ),
                     modifier = Modifier.testTag("voice_auth_toggle")
                 )
             }
@@ -152,8 +148,8 @@ fun VoiceAuthScreen(
 
         // Enrollment Step Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-            border = androidx.compose.foundation.BorderStroke(1.dp, if (isEnrolled) NexorNeonGreen.copy(alpha = 0.5f) else NexorCyan),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+            border = androidx.compose.foundation.BorderStroke(1.dp, if (isEnrolled) NexorNeonGreen.copy(alpha = 0.5f) else colorScheme.primary),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -162,7 +158,7 @@ fun VoiceAuthScreen(
                     Icon(
                         imageVector = if (isEnrolled) Icons.Default.CheckCircle else Icons.Default.Lock,
                         contentDescription = null,
-                        tint = if (isEnrolled) NexorNeonGreen else NexorCyan,
+                        tint = if (isEnrolled) NexorNeonGreen else colorScheme.primary,
                         modifier = Modifier.size(24.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -170,7 +166,7 @@ fun VoiceAuthScreen(
                         text = if (isEnrolled) "Owner Voice Enrolled" else "Owner Voice Setup",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorTextPrimary
+                        color = colorScheme.onSurface
                     )
                 }
 
@@ -179,7 +175,7 @@ fun VoiceAuthScreen(
                 Text(
                     text = enrollmentState.statusMessage,
                     fontSize = 13.sp,
-                    color = NexorCyanGlow
+                    color = colorScheme.primary
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -191,8 +187,8 @@ fun VoiceAuthScreen(
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(3.dp)),
-                        color = NexorCyan,
-                        trackColor = NexorSurfaceCardBorder
+                        color = colorScheme.primary,
+                        trackColor = colorScheme.outline.copy(alpha = 0.4f)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                 }
@@ -201,7 +197,7 @@ fun VoiceAuthScreen(
                 if (enrollmentState.step < 3) {
                     Button(
                         onClick = { viewModel.startVoiceEnrollmentSample(enrollmentState.step + 1) },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCyan, contentColor = NexorObsidian),
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,8 +234,8 @@ fun VoiceAuthScreen(
         if (isEnrolled && voiceProfile != null) {
             val profile = voiceProfile!!
             Card(
-                colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
+                border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -248,7 +244,7 @@ fun VoiceAuthScreen(
                         text = "STORED ACOUSTIC PROFILE",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = NexorCyan,
+                        color = colorScheme.primary,
                         letterSpacing = 1.sp
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -267,8 +263,8 @@ fun VoiceAuthScreen(
 
         // Privacy Guarantee Card
         Card(
-            colors = CardDefaults.cardColors(containerColor = NexorSurfaceCard.copy(alpha = 0.5f)),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorSurfaceCardBorder),
+            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -283,7 +279,7 @@ fun VoiceAuthScreen(
                 Text(
                     text = "Your voice biometric signatures (pitch, spectral frequency, energy template) are extracted locally on this device and stored exclusively in private local storage. No voice recordings or acoustic profiles are uploaded to external cloud servers.",
                     fontSize = 12.sp,
-                    color = NexorTextSecondary,
+                    color = colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp
                 )
             }
@@ -293,13 +289,14 @@ fun VoiceAuthScreen(
 
 @Composable
 private fun ProfileMetricRow(label: String, value: String) {
+    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(text = label, fontSize = 13.sp, color = NexorTextSecondary)
-        Text(text = value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = NexorTextPrimary)
+        Text(text = label, fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
+        Text(text = value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
     }
 }

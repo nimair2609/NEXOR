@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -14,7 +15,8 @@ private val Context.dataStore by preferencesDataStore(name = "nexor_user_prefere
 
 data class NexorSettings(
     val customApiKey: String = "",
-    val aiProvider: String = "OFFLINE_SMART", // OFFLINE_SMART, OFFLINE_GEMMA, GROQ, LOCAL_SERVER, GEMINI, OPENAI_COMPATIBLE
+    val aiProvider: String = "GEMINI", // GEMINI (Firebase AI Logic), OFFLINE_SMART, OFFLINE_GEMMA, GROQ, LOCAL_SERVER, OPENAI_COMPATIBLE
+    val geminiModel: String = "gemini-3.8-flash", // Configurable at runtime: gemini-3.8-flash, gemini-3.5-flash-lite, gemini-4-argon
     val localServerUrl: String = "http://192.168.1.100:11434/v1",
     val localServerModel: String = "llama3",
     val openAiBaseUrl: String = "https://api.openai.com/v1",
@@ -22,7 +24,7 @@ data class NexorSettings(
     val groqApiKey: String = "",
     val groqModel: String = "llama-3.3-70b-versatile",
     val wakeWordEnabled: Boolean = true,
-    val wakeWordPhrase: String = "Hey NEXOR",
+    val wakeWordPhrase: String = "Hey NR",
     val wakeWordSensitivity: Float = 0.75f,
     val voiceAuthEnabled: Boolean = false,
     val voiceAuthStrictness: Float = 0.70f,
@@ -46,11 +48,15 @@ data class NexorSettings(
     val continuousConversationEnabled: Boolean = true
 )
 
-class NexorPreferencesRepository(private val context: Context) {
+class NexorPreferencesRepository(
+    private val context: Context,
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
+) {
 
     private object Keys {
         val CUSTOM_API_KEY = stringPreferencesKey("custom_api_key")
         val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val LOCAL_SERVER_URL = stringPreferencesKey("local_server_url")
         val LOCAL_SERVER_MODEL = stringPreferencesKey("local_server_model")
         val OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")
@@ -83,17 +89,25 @@ class NexorPreferencesRepository(private val context: Context) {
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
+        val savedGeminiModel = prefs[Keys.GEMINI_MODEL]?.trim().orEmpty()
+        val normalizedGeminiModel = when {
+            savedGeminiModel.isBlank() ||
+                savedGeminiModel.startsWith("gemini-1.") ||
+                savedGeminiModel.startsWith("gemini-2.") -> "gemini-3.8-flash"
+            else -> savedGeminiModel
+        }
         NexorSettings(
-            customApiKey = prefs[Keys.CUSTOM_API_KEY] ?: "",
-            aiProvider = prefs[Keys.AI_PROVIDER] ?: "OFFLINE_SMART",
+            customApiKey = cryptoManager.decrypt(prefs[Keys.CUSTOM_API_KEY] ?: ""),
+            aiProvider = prefs[Keys.AI_PROVIDER] ?: "GEMINI",
+            geminiModel = normalizedGeminiModel,
             localServerUrl = prefs[Keys.LOCAL_SERVER_URL] ?: "http://192.168.1.100:11434/v1",
             localServerModel = prefs[Keys.LOCAL_SERVER_MODEL] ?: "llama3",
             openAiBaseUrl = prefs[Keys.OPENAI_BASE_URL] ?: "https://api.openai.com/v1",
             openAiModel = prefs[Keys.OPENAI_MODEL] ?: "gpt-4o-mini",
-            groqApiKey = prefs[Keys.GROQ_API_KEY] ?: "",
+            groqApiKey = cryptoManager.decrypt(prefs[Keys.GROQ_API_KEY] ?: ""),
             groqModel = prefs[Keys.GROQ_MODEL] ?: "llama-3.3-70b-versatile",
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: true,
-            wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "Hey NEXOR",
+            wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "Hey NR",
             wakeWordSensitivity = prefs[Keys.WAKE_WORD_SENSITIVITY] ?: 0.75f,
             voiceAuthEnabled = prefs[Keys.VOICE_AUTH_ENABLED] ?: false,
             voiceAuthStrictness = prefs[Keys.VOICE_AUTH_STRICTNESS] ?: 0.70f,
@@ -110,12 +124,16 @@ class NexorPreferencesRepository(private val context: Context) {
             readWhatsAppNotifications = prefs[Keys.READ_WHATSAPP_NOTIF] ?: true,
             filterOtpNotifications = prefs[Keys.FILTER_OTP_NOTIF] ?: true,
             darkTheme = prefs[Keys.DARK_THEME] ?: true,
-            fallbackPin = prefs[Keys.FALLBACK_PIN] ?: "1234",
+            fallbackPin = cryptoManager.decrypt(prefs[Keys.FALLBACK_PIN] ?: "").ifBlank { "1234" },
             offlineModelName = prefs[Keys.OFFLINE_MODEL_NAME] ?: "gemma3-1b-it-int4.litertlm",
             offlineModelPath = prefs[Keys.OFFLINE_MODEL_PATH] ?: "",
             conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true,
             continuousConversationEnabled = prefs[Keys.CONTINUOUS_CONVERSATION_ENABLED] ?: true
         )
+    }
+
+    suspend fun updateDarkTheme(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DARK_THEME] = enabled }
     }
 
     suspend fun updateContinuousConversationEnabled(enabled: Boolean) {
@@ -130,31 +148,40 @@ class NexorPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateCustomApiKey(key: String) {
-        context.dataStore.edit { it[Keys.CUSTOM_API_KEY] = key }
+        val trimmed = key.trim()
+        context.dataStore.edit {
+            it[Keys.CUSTOM_API_KEY] = if (trimmed.isEmpty()) "" else cryptoManager.encrypt(trimmed)
+        }
     }
 
     suspend fun updateAiProvider(provider: String) {
         context.dataStore.edit { it[Keys.AI_PROVIDER] = provider }
     }
 
+    suspend fun updateGeminiModel(model: String) {
+        val clean = model.trim().ifBlank { "gemini-3.8-flash" }
+        context.dataStore.edit { it[Keys.GEMINI_MODEL] = clean }
+    }
+
     suspend fun updateGroqConfig(apiKey: String, model: String) {
+        val trimmedKey = apiKey.trim()
         context.dataStore.edit {
-            it[Keys.GROQ_API_KEY] = apiKey
-            it[Keys.GROQ_MODEL] = model
+            it[Keys.GROQ_API_KEY] = if (trimmedKey.isEmpty()) "" else cryptoManager.encrypt(trimmedKey)
+            it[Keys.GROQ_MODEL] = model.trim()
         }
     }
 
     suspend fun updateLocalServerConfig(url: String, model: String) {
         context.dataStore.edit {
-            it[Keys.LOCAL_SERVER_URL] = url
-            it[Keys.LOCAL_SERVER_MODEL] = model
+            it[Keys.LOCAL_SERVER_URL] = url.trim()
+            it[Keys.LOCAL_SERVER_MODEL] = model.trim()
         }
     }
 
     suspend fun updateOpenAiConfig(baseUrl: String, model: String) {
         context.dataStore.edit {
-            it[Keys.OPENAI_BASE_URL] = baseUrl
-            it[Keys.OPENAI_MODEL] = model
+            it[Keys.OPENAI_BASE_URL] = baseUrl.trim()
+            it[Keys.OPENAI_MODEL] = model.trim()
         }
     }
 
@@ -219,10 +246,20 @@ class NexorPreferencesRepository(private val context: Context) {
     }
 
     suspend fun updateFallbackPin(pin: String) {
-        context.dataStore.edit { it[Keys.FALLBACK_PIN] = pin }
+        val trimmed = pin.trim()
+        context.dataStore.edit {
+            it[Keys.FALLBACK_PIN] = if (trimmed.isEmpty()) "" else cryptoManager.encrypt(trimmed)
+        }
     }
 
     suspend fun updateConversationMemoryEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.CONVERSATION_MEMORY_ENABLED] = enabled }
+    }
+
+    suspend fun clearAllCredentials() {
+        context.dataStore.edit {
+            it.remove(Keys.CUSTOM_API_KEY)
+            it.remove(Keys.GROQ_API_KEY)
+        }
     }
 }

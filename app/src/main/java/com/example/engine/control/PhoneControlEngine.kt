@@ -373,4 +373,166 @@ class PhoneControlEngine(private val context: Context) {
             Pair(false, "Could not open $type settings on this device.")
         }
     }
+
+    fun navigateDevice(target: String): Pair<Boolean, String> {
+        val clean = target.uppercase(Locale.ROOT).trim()
+        val globalAction = when (clean) {
+            "HOME" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+            "BACK" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+            "RECENTS", "RECENT_APPS", "SWITCH_APP" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+            "NOTIFICATIONS" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+            else -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+        }
+
+        if (com.example.service.NexorAccessibilityService.isServiceEnabled()) {
+            val ok = com.example.service.NexorAccessibilityService.performNavigationAction(globalAction)
+            if (ok) {
+                return Pair(true, "Navigated to ${clean.lowercase(Locale.ROOT).replace('_', ' ')}.")
+            }
+        }
+
+        if (clean == "HOME") {
+            return try {
+                val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+                    addCategory(Intent.CATEGORY_HOME)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(homeIntent)
+                Pair(true, "Going to the home screen.")
+            } catch (_: Exception) {
+                Pair(false, "Could not open the home screen.")
+            }
+        }
+
+        return try {
+            val accIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(accIntent)
+            Pair(false, "Enable NEXOR Accessibility permission in Settings so I can navigate between apps for you.")
+        } catch (_: Exception) {
+            Pair(false, "Navigation requires enabling NEXOR Accessibility permission in Android Settings.")
+        }
+    }
+
+    /**
+     * Opens a website safely after strict scheme validation (only https:// or http:// allowed).
+     */
+    fun openWebsite(rawUrl: String): Pair<Boolean, String> {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) return Pair(false, "Please specify a valid website address.")
+
+        val lowerTrimmed = trimmed.lowercase(Locale.ROOT)
+        val hasSchemePrefix = lowerTrimmed.contains("://") || Regex("^[a-z][a-z0-9+.-]*:").containsMatchIn(lowerTrimmed)
+        if (hasSchemePrefix && !lowerTrimmed.startsWith("https://") && !lowerTrimmed.startsWith("http://")) {
+            return Pair(false, "Blocked unsafe URL scheme. Only standard https:// or http:// websites can be opened.")
+        }
+
+        val normalized = if (!trimmed.contains("://")) "https://$trimmed" else trimmed
+        val lower = normalized.lowercase(Locale.ROOT)
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) {
+            return Pair(false, "Blocked unsafe URL scheme. Only standard https:// or http:// websites can be opened.")
+        }
+
+        return try {
+            val uri = Uri.parse(normalized)
+            val host = uri.host
+            if (host.isNullOrBlank() || !host.contains(".")) {
+                return Pair(false, "Invalid website host: $rawUrl")
+            }
+            val browserIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(browserIntent)
+            Pair(true, "Opening $host in your browser.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error opening website", e)
+            Pair(false, "Could not open website $rawUrl.")
+        }
+    }
+
+    /**
+     * Launches Google Maps / default Maps app for turn-by-turn navigation or location search.
+     */
+    fun navigateMaps(destination: String): Pair<Boolean, String> {
+        val cleanDest = destination.trim()
+        if (cleanDest.isBlank()) return Pair(false, "Please specify a destination for Maps navigation.")
+
+        return try {
+            val encoded = Uri.encode(cleanDest)
+            val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$encoded")).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (navIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(navIntent)
+                return Pair(true, "Starting Maps navigation to $cleanDest.")
+            }
+
+            val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encoded")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (geoIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(geoIntent)
+                return Pair(true, "Opening Maps for $cleanDest.")
+            }
+
+            openWebsite("https://www.google.com/maps/search/?api=1&query=$encoded")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error launching Maps", e)
+            Pair(false, "Could not open Maps navigation for $cleanDest.")
+        }
+    }
+
+    /**
+     * Opens the system Phone dialer prefilled with the resolved number without silently placing a call.
+     */
+    fun dialNumber(contactNameOrNumber: String): Pair<Boolean, String> {
+        val (number, resolvedName) = if (contactNameOrNumber.any { it.isDigit() }) {
+            Pair(contactNameOrNumber.trim(), contactNameOrNumber.trim())
+        } else {
+            findContactPhoneNumber(contactNameOrNumber)
+        }
+        if (number.isNullOrBlank()) {
+            return Pair(false, "I couldn't find a phone number for $contactNameOrNumber in your contacts.")
+        }
+        return try {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(number)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(dialIntent)
+            Pair(true, "Opened phone dialer for $resolvedName.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error opening dialer", e)
+            Pair(false, "Could not open the phone dialer.")
+        }
+    }
+
+    /**
+     * Opens Calendar event composer for reminder scheduling via Android's supported CalendarContract intent.
+     */
+    fun createCalendarReminder(title: String, description: String = ""): Pair<Boolean, String> {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isBlank()) return Pair(false, "Reminder title cannot be empty.")
+
+        return try {
+            val intent = Intent(Intent.ACTION_INSERT).apply {
+                data = android.provider.CalendarContract.Events.CONTENT_URI
+                putExtra(android.provider.CalendarContract.Events.TITLE, cleanTitle)
+                if (description.isNotBlank()) {
+                    putExtra(android.provider.CalendarContract.Events.DESCRIPTION, description)
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                Pair(true, "Saved reminder \"$cleanTitle\" and opened Calendar.")
+            } else {
+                Pair(true, "Saved reminder \"$cleanTitle\" to your local NEXOR planner.")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Calendar intent unavailable: ${e.message}")
+            Pair(true, "Saved reminder \"$cleanTitle\" to your local NEXOR planner.")
+        }
+    }
 }

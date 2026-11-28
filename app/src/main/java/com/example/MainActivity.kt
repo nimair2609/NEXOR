@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -51,21 +52,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.security.configureAppCheck
 import com.example.service.NexorVoiceService
 import com.example.ui.screens.AssistantScreen
 import com.example.ui.screens.DeviceDiagnosticsScreen
 import com.example.ui.screens.MemoryManagerScreen
 import com.example.ui.screens.PhoneControlsScreen
+import com.example.ui.screens.PrivacyDashboardScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VoiceAuthScreen
 import com.example.ui.screens.WhatsAppHubScreen
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceDark
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
 import com.example.ui.viewmodel.NexorViewModel
 
 enum class NexorTab(val label: String, val icon: ImageVector) {
@@ -84,6 +81,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -98,9 +96,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        configureAppCheck(this, intent)
+    }
+
     override fun onResume() {
         super.onResume()
-        startVoiceBackgroundService()
+        viewModel.refreshDiagnostics()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.onAudioPermissionGranted()
+            startVoiceBackgroundService()
+        }
     }
 
     private fun startVoiceBackgroundService() {
@@ -114,7 +122,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     startService(serviceIntent)
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Foreground service start restrictions handling
             }
         }
@@ -128,6 +136,7 @@ fun MainAppContent(
     onStartVoiceService: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(NexorTab.ASSISTANT) }
+    var showPrivacyDashboard by remember { mutableStateOf(false) }
 
     // Request necessary runtime permissions
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -135,6 +144,7 @@ fun MainAppContent(
     ) { permissions ->
         viewModel.refreshDiagnostics()
         if (permissions[Manifest.permission.RECORD_AUDIO] == true) {
+            viewModel.onAudioPermissionGranted()
             onStartVoiceService()
         }
     }
@@ -152,27 +162,29 @@ fun MainAppContent(
     }
 
     // Android back button handling
-    if (selectedTab != NexorTab.ASSISTANT) {
+    if (!showPrivacyDashboard && selectedTab != NexorTab.ASSISTANT) {
         BackHandler {
             selectedTab = NexorTab.ASSISTANT
         }
     }
 
     val isImeVisible = WindowInsets.isImeVisible
+    val colorScheme = MaterialTheme.colorScheme
 
     Scaffold(
+        containerColor = colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing.only(
             androidx.compose.foundation.layout.WindowInsetsSides.Horizontal +
             androidx.compose.foundation.layout.WindowInsetsSides.Top
         ),
         bottomBar = {
             androidx.compose.animation.AnimatedVisibility(
-                visible = !isImeVisible,
+                visible = !isImeVisible && !showPrivacyDashboard,
                 enter = androidx.compose.animation.slideInVertically { it },
                 exit = androidx.compose.animation.slideOutVertically { it }
             ) {
                 NavigationBar(
-                    containerColor = NexorSurfaceDark,
+                    containerColor = colorScheme.surface,
                     modifier = Modifier
                         .windowInsetsPadding(WindowInsets.navigationBars)
                         .testTag("main_navigation_bar")
@@ -197,11 +209,11 @@ fun MainAppContent(
                                 )
                             },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = NexorObsidian,
-                                selectedTextColor = NexorCyan,
-                                indicatorColor = NexorCyan,
-                                unselectedIconColor = NexorTextMuted,
-                                unselectedTextColor = NexorTextMuted
+                                selectedIconColor = colorScheme.onPrimary,
+                                selectedTextColor = colorScheme.primary,
+                                indicatorColor = colorScheme.primary,
+                                unselectedIconColor = colorScheme.onSurfaceVariant,
+                                unselectedTextColor = colorScheme.onSurfaceVariant
                             ),
                             modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
                         )
@@ -214,16 +226,32 @@ fun MainAppContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(NexorObsidian)
+                .background(colorScheme.background)
         ) {
-            when (selectedTab) {
-                NexorTab.ASSISTANT -> AssistantScreen(viewModel = viewModel)
-                NexorTab.CONTROLS -> PhoneControlsScreen(viewModel = viewModel)
-                NexorTab.WHATSAPP -> WhatsAppHubScreen(viewModel = viewModel)
-                NexorTab.MEMORY -> MemoryManagerScreen(viewModel = viewModel)
-                NexorTab.VOICE_AUTH -> VoiceAuthScreen(viewModel = viewModel)
-                NexorTab.DIAGNOSTICS -> DeviceDiagnosticsScreen(viewModel = viewModel)
-                NexorTab.SETTINGS -> SettingsScreen(viewModel = viewModel)
+            if (showPrivacyDashboard) {
+                PrivacyDashboardScreen(
+                    viewModel = viewModel,
+                    onBack = { showPrivacyDashboard = false }
+                )
+            } else {
+                when (selectedTab) {
+                    NexorTab.ASSISTANT -> AssistantScreen(
+                        viewModel = viewModel,
+                        onOpenPrivacyDashboard = { showPrivacyDashboard = true }
+                    )
+                    NexorTab.CONTROLS -> PhoneControlsScreen(viewModel = viewModel)
+                    NexorTab.WHATSAPP -> WhatsAppHubScreen(viewModel = viewModel)
+                    NexorTab.MEMORY -> MemoryManagerScreen(viewModel = viewModel)
+                    NexorTab.VOICE_AUTH -> VoiceAuthScreen(viewModel = viewModel)
+                    NexorTab.DIAGNOSTICS -> DeviceDiagnosticsScreen(
+                        viewModel = viewModel,
+                        onOpenPrivacyDashboard = { showPrivacyDashboard = true }
+                    )
+                    NexorTab.SETTINGS -> SettingsScreen(
+                        viewModel = viewModel,
+                        onOpenPrivacyDashboard = { showPrivacyDashboard = true }
+                    )
+                }
             }
         }
     }
