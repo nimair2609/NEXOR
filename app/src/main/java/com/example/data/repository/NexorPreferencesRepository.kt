@@ -15,7 +15,10 @@ private val Context.dataStore by preferencesDataStore(name = "nexor_user_prefere
 
 data class NexorSettings(
     val customApiKey: String = "",
-    val aiProvider: String = "GEMINI", // GEMINI (Firebase AI Logic), OFFLINE_SMART, OFFLINE_GEMMA, GROQ, LOCAL_SERVER, OPENAI_COMPATIBLE
+    val aiProvider: String = "SARVAM", // SARVAM (default: sarvam-105b-conversations), GEMINI (Firebase AI Logic), OFFLINE_SMART, OFFLINE_GEMMA, GROQ, LOCAL_SERVER, OPENAI_COMPATIBLE
+    val sarvamModel: String = "sarvam-105b-conversations", // sarvam-105b-conversations (Hinglish/Hindi/English) or sarvam-105b
+    val sarvamBackendUrl: String = "", // HTTPS secure proxy URL (SARVAM_API_KEY lives exclusively on backend/.env)
+    val sarvamApiKey: String = "", // Optional runtime AES-256 encrypted user key (never hardcoded in APK)
     val geminiModel: String = "gemini-3.8-flash", // Configurable at runtime: gemini-3.8-flash, gemini-3.5-flash-lite, gemini-4-argon
     val localServerUrl: String = "http://192.168.1.100:11434/v1",
     val localServerModel: String = "llama3",
@@ -59,6 +62,9 @@ class NexorPreferencesRepository(
     private object Keys {
         val CUSTOM_API_KEY = stringPreferencesKey("custom_api_key")
         val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val SARVAM_MODEL = stringPreferencesKey("sarvam_model")
+        val SARVAM_BACKEND_URL = stringPreferencesKey("sarvam_backend_url")
+        val SARVAM_API_KEY = stringPreferencesKey("sarvam_api_key")
         val GEMINI_MODEL = stringPreferencesKey("gemini_model")
         val LOCAL_SERVER_URL = stringPreferencesKey("local_server_url")
         val LOCAL_SERVER_MODEL = stringPreferencesKey("local_server_model")
@@ -102,9 +108,17 @@ class NexorPreferencesRepository(
                 savedGeminiModel.startsWith("gemini-2.") -> "gemini-3.8-flash"
             else -> savedGeminiModel
         }
+        val savedSarvamModel = prefs[Keys.SARVAM_MODEL]?.trim().orEmpty()
+        val normalizedSarvamModel = when (savedSarvamModel) {
+            "sarvam-105b", "sarvam-105b-conversations" -> savedSarvamModel
+            else -> "sarvam-105b-conversations"
+        }
         NexorSettings(
             customApiKey = cryptoManager.decrypt(prefs[Keys.CUSTOM_API_KEY] ?: ""),
-            aiProvider = prefs[Keys.AI_PROVIDER] ?: "GEMINI",
+            aiProvider = prefs[Keys.AI_PROVIDER] ?: "SARVAM",
+            sarvamModel = normalizedSarvamModel,
+            sarvamBackendUrl = prefs[Keys.SARVAM_BACKEND_URL] ?: "",
+            sarvamApiKey = cryptoManager.decrypt(prefs[Keys.SARVAM_API_KEY] ?: ""),
             geminiModel = normalizedGeminiModel,
             localServerUrl = prefs[Keys.LOCAL_SERVER_URL] ?: "http://192.168.1.100:11434/v1",
             localServerModel = prefs[Keys.LOCAL_SERVER_MODEL] ?: "llama3",
@@ -166,6 +180,23 @@ class NexorPreferencesRepository(
 
     suspend fun updateAiProvider(provider: String) {
         context.dataStore.edit { it[Keys.AI_PROVIDER] = provider }
+    }
+
+    suspend fun updateSarvamModel(model: String) {
+        val clean = model.trim()
+        val normalized = if (clean == "sarvam-105b") "sarvam-105b" else "sarvam-105b-conversations"
+        context.dataStore.edit { it[Keys.SARVAM_MODEL] = normalized }
+    }
+
+    suspend fun updateSarvamConfig(model: String, backendUrl: String, apiKey: String) {
+        val trimmedModel = model.trim()
+        val normalizedModel = if (trimmedModel == "sarvam-105b") "sarvam-105b" else "sarvam-105b-conversations"
+        val trimmedKey = apiKey.trim()
+        context.dataStore.edit {
+            it[Keys.SARVAM_MODEL] = normalizedModel
+            it[Keys.SARVAM_BACKEND_URL] = backendUrl.trim()
+            it[Keys.SARVAM_API_KEY] = if (trimmedKey.isEmpty()) "" else cryptoManager.encrypt(trimmedKey)
+        }
     }
 
     suspend fun updateGeminiModel(model: String) {
@@ -284,6 +315,7 @@ class NexorPreferencesRepository(
         context.dataStore.edit {
             it.remove(Keys.CUSTOM_API_KEY)
             it.remove(Keys.GROQ_API_KEY)
+            it.remove(Keys.SARVAM_API_KEY)
         }
     }
 }

@@ -172,6 +172,7 @@ class NexorCryptoManager {
             .replace(Regex("gsk_[0-9A-Za-z_-]{15,}"), "[REDACTED_KEY]")
             .replace(Regex("sk[-_][0-9A-Za-z_-]{15,}"), "[REDACTED_KEY]")
             .replace(Regex("(xi-api-key\\s*[:=]\\s*)[^\\s,;]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
+            .replace(Regex("(api-subscription-key\\s*[:=]\\s*)[^\\s,;]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
             .replace(Regex("Bearer\\s+[0-9A-Za-z._-]+", RegexOption.IGNORE_CASE), "Bearer [REDACTED]")
             .replace(Regex("([?&]key=)[^&\\s]+", RegexOption.IGNORE_CASE), "$1[REDACTED]")
     }

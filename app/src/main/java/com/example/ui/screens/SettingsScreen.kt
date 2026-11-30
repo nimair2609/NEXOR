@@ -104,6 +104,9 @@ fun SettingsScreen(
     var showApiKeys by remember { mutableStateOf(false) }
 
     var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
+    var sarvamModelInput by remember(settings.sarvamModel) { mutableStateOf(settings.sarvamModel) }
+    var sarvamBackendUrlInput by remember(settings.sarvamBackendUrl) { mutableStateOf(settings.sarvamBackendUrl) }
+    var sarvamApiKeyInput by remember(settings.sarvamApiKey) { mutableStateOf(settings.sarvamApiKey) }
     var geminiModelInput by remember(settings.geminiModel) { mutableStateOf(settings.geminiModel) }
     var groqApiKeyInput by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
     var groqModelInput by remember(settings.groqModel) { mutableStateOf(settings.groqModel) }
@@ -245,6 +248,7 @@ fun SettingsScreen(
 
                 // Provider Options
                 val providers = listOf(
+                    Triple("SARVAM", "Sarvam AI (Default • Hinglish / Hindi / English)", "Natural multilingual chat (sarvam-105b-conversations) via secure backend or encrypted key."),
                     Triple("GEMINI", "Google Gemini (Firebase AI Logic)", "Cloud intelligence via Firebase AI Logic & App Check with zero embedded API key."),
                     Triple("OFFLINE_GEMMA", "Offline Gemma 3 1B (LiteRT-LM On-Device)", "Compatible with gemma3-1b-it-int4.litertlm. 100% local neural model with zero cloud fallback."),
                     Triple("OFFLINE_SMART", "Offline Smart (Rules & Memory)", "Zero cloud or API key. 100% on-device commands & math."),
@@ -298,6 +302,137 @@ fun SettingsScreen(
 
                 // Specific Fields based on selected Provider
                 when (settings.aiProvider) {
+                    "SARVAM" -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.surface)
+                                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .padding(14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Sarvam AI • Hinglish, Hindi & English",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary
+                                )
+                                Surface(
+                                    color = NexorNeonGreen.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Default Engine",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = NexorNeonGreen,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Connect via your NEXOR backend URL (keeps SARVAM_API_KEY in backend/.env) or enter your Sarvam key below (AES-256 encrypted on device).",
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 16.sp
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Sarvam Model",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val modelChoices = listOf(
+                                    "sarvam-105b-conversations" to "105B Conversational",
+                                    "sarvam-105b" to "105B Reasoning"
+                                )
+                                modelChoices.forEach { (modelId, label) ->
+                                    val selected = sarvamModelInput == modelId
+                                    Surface(
+                                        color = if (selected) colorScheme.primary.copy(alpha = 0.18f) else colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                sarvamModelInput = modelId
+                                                viewModel.updateSarvamModel(modelId)
+                                                viewModel.clearConnectionTestStatus()
+                                            }
+                                            .testTag("sarvam_model_$modelId")
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = sarvamBackendUrlInput,
+                                onValueChange = { sarvamBackendUrlInput = it },
+                                label = { Text("NEXOR Backend Proxy URL (Recommended)") },
+                                placeholder = { Text("https://your-nexor-backend.run.app") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("sarvam_backend_url_input")
+                            )
+                            if (settings.elevenLabsBackendUrl.isNotBlank() && sarvamBackendUrlInput.isBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Automatically using ElevenLabs backend URL: ${settings.elevenLabsBackendUrl}",
+                                    fontSize = 10.sp,
+                                    color = colorScheme.primary
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = sarvamApiKeyInput,
+                                onValueChange = { sarvamApiKeyInput = it },
+                                label = { Text("Direct Sarvam API Key (Optional, AES-256)") },
+                                placeholder = { Text("sk_… (leave blank when using backend proxy)") },
+                                singleLine = true,
+                                visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showApiKeys = !showApiKeys }) {
+                                        Icon(if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "Toggle key visibility")
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth().testTag("sarvam_api_key_input")
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = {
+                                    viewModel.updateSarvamConfig(sarvamModelInput, sarvamBackendUrlInput, sarvamApiKeyInput)
+                                    viewModel.clearConnectionTestStatus()
+                                    Toast.makeText(context, "Sarvam AI configuration saved", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                                modifier = Modifier.fillMaxWidth().testTag("save_sarvam_config_btn")
+                            ) {
+                                Text("Save Sarvam AI Config", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
                     "GROQ" -> {
                         Text("Groq Cloud Intelligence Configuration (AES-256 Encrypted)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
                         Spacer(modifier = Modifier.height(6.dp))

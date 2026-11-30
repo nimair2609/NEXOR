@@ -66,7 +66,7 @@ class NexorOrchestrator(
     val phoneControl = PhoneControlEngine(context)
     val whatsAppController = WhatsAppController(context, notificationRepository)
     private val speakerVerifier = SpeakerVerifier()
-    val multiProviderAiEngine = MultiProviderAiEngine(liteRtLmEngine)
+    val multiProviderAiEngine = MultiProviderAiEngine(liteRtLmEngine = liteRtLmEngine, context = context)
     private val localIntentEngine = LocalIntentFallbackEngine(
         phoneControlEngine = phoneControl,
         whatsAppController = whatsAppController,
@@ -636,16 +636,22 @@ class NexorOrchestrator(
                 throw e
             } catch (e: Exception) {
                 val safeError = cryptoManager.sanitizeErrorMessage(e, "Cloud AI unavailable")
+                val providerLabel = when (settings.aiProvider.uppercase(Locale.ROOT)) {
+                    "SARVAM" -> "Sarvam AI"
+                    "GEMINI" -> "Gemini"
+                    "GROQ" -> "Groq"
+                    else -> settings.aiProvider
+                }
                 val friendlyError = when {
                     e is TimeoutCancellationException || safeError.contains("timeout", ignoreCase = true) ->
                         "Request timed out. Switching to offline fallback."
                     safeError.contains("429") || safeError.contains("quota", ignoreCase = true) ->
-                        "Gemini quota limit reached right now. Using offline fallback."
+                        "$providerLabel quota limit reached right now. Using offline fallback."
                     safeError.contains("app check", ignoreCase = true) || safeError.contains("403") ->
                         "Firebase App Check verification failed. Using offline fallback."
                     safeError.contains("network", ignoreCase = true) || safeError.contains("unavailable", ignoreCase = true) || e is java.io.IOException ->
                         "Network unavailable. Running offline fallback."
-                    else -> "Gemini unavailable ($safeError). Using offline fallback."
+                    else -> "$providerLabel unavailable ($safeError). Using offline fallback."
                 }
                 Log.w(TAG, "AI processing failed: $safeError")
 

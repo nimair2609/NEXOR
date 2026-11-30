@@ -2,9 +2,10 @@ require('dotenv').config();
 
 const express = require('express');
 const { Readable } = require('stream');
+const { SarvamAIClient } = require('sarvamai');
 
 const app = express();
-app.use(express.json({ limit: '64kb' }));
+app.use(express.json({ limit: '128kb' }));
 
 const PORT = Number(process.env.PORT || 8080);
 const ELEVENLABS_BASE_URL = 'https://api.elevenlabs.io/v1';
@@ -26,6 +27,14 @@ const ALLOWED_OUTPUT_FORMATS = new Set([
   'pcm_16000'
 ]);
 
+// Official Sarvam AI models for NEXOR (default: sarvam-105b-conversations for Hinglish/Hindi/English)
+const SARVAM_DEFAULT_MODEL = 'sarvam-105b-conversations';
+const ALLOWED_SARVAM_MODELS = new Set([
+  'sarvam-105b-conversations',
+  'sarvam-105b'
+]);
+const ALLOWED_CHAT_ROLES = new Set(['system', 'user', 'assistant']);
+
 let appCheckVerifier = null;
 if (process.env.REQUIRE_APP_CHECK === 'true') {
   try {
@@ -37,7 +46,7 @@ if (process.env.REQUIRE_APP_CHECK === 'true') {
     }
     appCheckVerifier = admin.appCheck();
   } catch (err) {
-    console.error('[NEXOR-TTS] Failed to initialize firebase-admin App Check verifier:', err.message);
+    console.error('[NEXOR-BACKEND] Failed to initialize firebase-admin App Check verifier:', err.message);
   }
 }
 
@@ -73,6 +82,31 @@ function getApiKey() {
   return (process.env.ELEVENLABS_API_KEY || '').trim();
 }
 
+function getSarvamApiKey() {
+  return (process.env.SARVAM_API_KEY || '').trim();
+}
+
+function sanitizeSarvamError(err) {
+  const status = Number(err?.statusCode || err?.status || 0);
+  const rawMsg = (err?.body?.error?.message || err?.body?.message || err?.message || 'Sarvam AI request failed')
+    .toString()
+    .replace(/sk[-_][0-9A-Za-z_-]{12,}/g, '[REDACTED]')
+    .slice(0, 240);
+  if (status === 401) {
+    return { status: 401, message: 'Sarvam AI rejected SARVAM_API_KEY (HTTP 401). Verify backend/.env.' };
+  }
+  if (status === 403) {
+    return { status: 403, message: rawMsg || 'Sarvam AI access denied (HTTP 403).' };
+  }
+  if (status === 429) {
+    return { status: 429, message: rawMsg || 'Sarvam AI rate limit or quota exceeded (HTTP 429).' };
+  }
+  if (status >= 400 && status < 600) {
+    return { status, message: rawMsg };
+  }
+  return { status: 502, message: `Failed to reach Sarvam AI: ${rawMsg}` };
+}
+
 function sanitizeUpstreamError(status, rawBody) {
   let detail = '';
   try {
@@ -100,9 +134,11 @@ function sanitizeUpstreamError(status, rawBody) {
 app.get('/health', (_req, res) => {
   res.json({
     ok: true,
-    service: 'nexor-elevenlabs-proxy',
+    service: 'nexor-secure-backend',
     voiceId: LOCKED_VOICE_ID,
-    apiKeyConfigured: getApiKey().length > 0
+    apiKeyConfigured: getApiKey().length > 0,
+    sarvamConfigured: getSarvamApiKey().length > 0,
+    sarvamDefaultModel: SARVAM_DEFAULT_MODEL
   });
 });
 
@@ -279,6 +315,139 @@ app.post('/api/tts/stream', verifyAppCheckIfRequired, async (req, res) => {
   }
 });
 
+// =============================================================================
+// Sarvam AI Chat Completions & Connection Test Proxy (server-side SARVAM_API_KEY)
+// =============================================================================
+
+async function handleSarvamTest(req, res) {
+  const apiKey = getSarvamApiKey();
+  if (!apiKey) {
+    return res.status(503).json({
+      ok: false,
+      provider: 'SARVAM',
+      error: 'SARVAM_API_KEY is not configured in backend environment variables.'
+    });
+  }
+
+  const requestedModel = (req.query?.model || req.body?.model || SARVAM_DEFAULT_MODEL).toString().trim();
+  const model = ALLOWED_SARVAM_MODELS.has(requestedModel) ? requestedModel : SARVAM_DEFAULT_MODEL;
+  const startedAt = Date.now();
+
+  try {
+    const client = new SarvamAIClient({ apiSubscriptionKey: apiKey });
+    const response = await client.chat.completions({
+      model,
+      messages: [{ role: 'user', content: 'Say OK in one word.' }],
+      max_tokens: 16
+    });
+    const latencyMs = Date.now() - startedAt;
+    const reply = response?.choices?.[0]?.message?.content?.trim() || 'OK';
+    return res.json({
+      ok: true,
+      provider: 'SARVAM',
+      model,
+      latencyMs,
+      reply
+    });
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const sanitized = sanitizeSarvamError(err);
+    return res.status(sanitized.status).json({
+      ok: false,
+      provider: 'SARVAM',
+      model,
+      latencyMs,
+      error: sanitized.message
+    });
+  }
+}
+
+app.get('/api/ai/test', verifyAppCheckIfRequired, handleSarvamTest);
+app.post('/api/ai/test', verifyAppCheckIfRequired, handleSarvamTest);
+
+app.post('/api/ai/chat', verifyAppCheckIfRequired, async (req, res) => {
+  const apiKey = getSarvamApiKey();
+  if (!apiKey) {
+    return res.status(503).json({
+      ok: false,
+      provider: 'SARVAM',
+      error: 'SARVAM_API_KEY is not configured in backend environment variables.'
+    });
+  }
+
+  const body = req.body || {};
+  const requestedModel = typeof body.model === 'string' ? body.model.trim() : SARVAM_DEFAULT_MODEL;
+  const model = ALLOWED_SARVAM_MODELS.has(requestedModel) ? requestedModel : SARVAM_DEFAULT_MODEL;
+
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  if (rawMessages.length === 0 || rawMessages.length > 24) {
+    return res.status(400).json({
+      ok: false,
+      error: 'messages must be a non-empty array with at most 24 turns.'
+    });
+  }
+
+  const sanitizedMessages = [];
+  for (const item of rawMessages) {
+    const role = typeof item?.role === 'string' ? item.role.trim().toLowerCase() : '';
+    const content = typeof item?.content === 'string' ? item.content.trim() : '';
+    if (!ALLOWED_CHAT_ROLES.has(role) || !content) {
+      return res.status(400).json({
+        ok: false,
+        error: 'Each message must include a valid role (system, user, assistant) and non-empty content.'
+      });
+    }
+    sanitizedMessages.push({
+      role,
+      content: content.slice(0, 8000)
+    });
+  }
+
+  const temperature = Number.isFinite(body.temperature)
+    ? Math.min(Math.max(Number(body.temperature), 0), 1.5)
+    : 0.7;
+  const maxTokens = Number.isInteger(body.max_tokens)
+    ? Math.min(Math.max(body.max_tokens, 16), 2048)
+    : 450;
+
+  const startedAt = Date.now();
+  try {
+    const client = new SarvamAIClient({ apiSubscriptionKey: apiKey });
+    const response = await client.chat.completions({
+      model,
+      messages: sanitizedMessages,
+      temperature,
+      max_tokens: maxTokens
+    });
+    const reply = response?.choices?.[0]?.message?.content?.trim() || '';
+    if (!reply) {
+      return res.status(502).json({
+        ok: false,
+        provider: 'SARVAM',
+        model,
+        error: 'Sarvam AI returned an empty response.'
+      });
+    }
+    return res.json({
+      ok: true,
+      provider: 'SARVAM',
+      model,
+      latencyMs: Date.now() - startedAt,
+      reply,
+      usage: response?.usage || null
+    });
+  } catch (err) {
+    const sanitized = sanitizeSarvamError(err);
+    return res.status(sanitized.status).json({
+      ok: false,
+      provider: 'SARVAM',
+      model,
+      latencyMs: Date.now() - startedAt,
+      error: sanitized.message
+    });
+  }
+});
+
 app.listen(PORT, () => {
-  console.log(`[NEXOR-TTS] Secure ElevenLabs proxy listening on port ${PORT} (Voice: ${LOCKED_VOICE_ID})`);
+  console.log(`[NEXOR-BACKEND] Secure AI & ElevenLabs proxy listening on port ${PORT} (Voice: ${LOCKED_VOICE_ID}, Default AI: ${SARVAM_DEFAULT_MODEL})`);
 });

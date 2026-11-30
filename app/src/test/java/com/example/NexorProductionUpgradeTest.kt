@@ -605,11 +605,23 @@ class NexorProductionUpgradeTest {
     }
 
     @Test
-    fun `preferences repository defaults to Firebase Gemini 3_8 Flash and supports runtime model updates`() = runBlocking {
+    fun `preferences repository defaults to Sarvam sarvam-105b-conversations and supports runtime model updates`() = runBlocking {
         val prefs = NexorPreferencesRepository(context, cryptoManager)
         val initial = prefs.settingsFlow.first()
-        assertEquals("GEMINI", initial.aiProvider)
+        assertEquals("SARVAM", initial.aiProvider)
+        assertEquals("sarvam-105b-conversations", initial.sarvamModel)
+        assertTrue("Default sarvamApiKey must be empty (never hardcoded)", initial.sarvamApiKey.isBlank())
         assertEquals("gemini-3.8-flash", initial.geminiModel)
+
+        prefs.updateSarvamConfig(
+            model = "sarvam-105b",
+            backendUrl = "https://nexor-proxy.example.com",
+            apiKey = "sk_test_example_key_1234567890"
+        )
+        val updatedSarvam = prefs.settingsFlow.first()
+        assertEquals("sarvam-105b", updatedSarvam.sarvamModel)
+        assertEquals("https://nexor-proxy.example.com", updatedSarvam.sarvamBackendUrl)
+        assertEquals("sk_test_example_key_1234567890", updatedSarvam.sarvamApiKey)
 
         prefs.updateGeminiModel("gemini-4-argon")
         assertEquals("gemini-4-argon", prefs.settingsFlow.first().geminiModel)
@@ -617,6 +629,9 @@ class NexorProductionUpgradeTest {
         // Legacy deprecated model strings normalize cleanly to default supported model
         prefs.updateGeminiModel("gemini-2.0-flash")
         assertEquals("gemini-3.8-flash", prefs.settingsFlow.first().geminiModel)
+
+        prefs.clearAllCredentials()
+        assertTrue(prefs.settingsFlow.first().sarvamApiKey.isBlank())
     }
 
     @Test
@@ -931,5 +946,139 @@ class NexorProductionUpgradeTest {
             orchestrator.shutdown()
             testScope.cancel()
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. Sarvam AI Default Engine (sarvam-105b-conversations) & Secret Isolation
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `multiProviderAiEngine routes SARVAM through secure backend proxy with App Check and zero device key`() = runBlocking {
+        val capturedHeaders = mutableListOf<Pair<String, String>>()
+        val capturedUrls = mutableListOf<String>()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                capturedUrls.add(req.url.toString())
+                req.headers.forEach { capturedHeaders.add(it.first.lowercase() to it.second) }
+
+                val body = when {
+                    req.url.toString().endsWith("/api/ai/test") ->
+                        """{"ok":true,"provider":"SARVAM","model":"sarvam-105b-conversations","latencyMs":42,"reply":"OK"}"""
+                    req.url.toString().endsWith("/api/ai/chat") ->
+                        """{"ok":true,"provider":"SARVAM","model":"sarvam-105b-conversations","reply":"Namaste! Main NEXOR hoon."}"""
+                    else -> """{"error":"unexpected"}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val engine = MultiProviderAiEngine(
+            cryptoManager = cryptoManager,
+            context = context,
+            client = mockClient,
+            appCheckTokenProvider = { "mock_app_check_jwt" }
+        )
+
+        val settings = NexorSettings(
+            aiProvider = "SARVAM",
+            sarvamModel = "sarvam-105b-conversations",
+            sarvamBackendUrl = "https://nexor-proxy.example.com"
+        )
+
+        val reply = engine.generateResponse(
+            userPrompt = "Kaise ho NEXOR?",
+            conversationHistory = emptyList(),
+            personalMemories = emptyList(),
+            settings = settings
+        )
+        assertEquals("Namaste! Main NEXOR hoon.", reply)
+        assertTrue(capturedUrls.any { it == "https://nexor-proxy.example.com/api/ai/chat" })
+        assertFalse("Android proxy call must never send api-subscription-key", capturedHeaders.any { it.first == "api-subscription-key" })
+        assertTrue("App Check header should be sent to backend proxy", capturedHeaders.any {
+            it.first == "x-firebase-appcheck" && it.second == "mock_app_check_jwt"
+        })
+
+        val (ok, testMsg) = engine.testConnection(
+            provider = "SARVAM",
+            url = "https://nexor-proxy.example.com",
+            model = "sarvam-105b-conversations",
+            apiKey = ""
+        )
+        assertTrue(ok)
+        assertTrue(testMsg.contains("sarvam-105b-conversations"))
+    }
+
+    @Test
+    fun `multiProviderAiEngine supports direct encrypted Sarvam key fallback, redacts secrets, and never embeds keys in BuildConfig`() = runBlocking {
+        var sentKeyHeader: String? = null
+        var sentUrl: String? = null
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                sentUrl = req.url.toString()
+                sentKeyHeader = req.header("api-subscription-key")
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"choices":[{"message":{"content":"Hinglish reply ready!"}}]}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val engine = MultiProviderAiEngine(
+            cryptoManager = cryptoManager,
+            context = context,
+            client = mockClient,
+            appCheckTokenProvider = { null }
+        )
+
+        val directSettings = NexorSettings(
+            aiProvider = "SARVAM",
+            sarvamModel = "sarvam-105b-conversations",
+            sarvamBackendUrl = "",
+            sarvamApiKey = "sk_runtime_entered_demo_1234567890"
+        )
+        val reply = engine.generateResponse(
+            userPrompt = "Hello",
+            conversationHistory = emptyList(),
+            personalMemories = emptyList(),
+            settings = directSettings
+        )
+        assertEquals("Hinglish reply ready!", reply)
+        assertEquals(MultiProviderAiEngine.SARVAM_DIRECT_CHAT_URL, sentUrl)
+        assertEquals("sk_runtime_entered_demo_1234567890", sentKeyHeader)
+
+        // Unconfigured Sarvam falls back safely without throwing
+        val unconfiguredReply = engine.generateResponse(
+            userPrompt = "Hello",
+            conversationHistory = emptyList(),
+            personalMemories = emptyList(),
+            settings = NexorSettings(aiProvider = "SARVAM")
+        )
+        assertTrue(unconfiguredReply.contains("Sarvam AI", ignoreCase = true))
+
+        val (unconfOk, unconfMsg) = engine.testConnection("SARVAM", "", "sarvam-105b-conversations", "")
+        assertFalse(unconfOk)
+        assertTrue(unconfMsg.contains("backend URL", ignoreCase = true))
+
+        // Error redaction check
+        val redacted = cryptoManager.sanitizeErrorMessage(
+            IllegalStateException("api-subscription-key=sk_secret_value_1234567890 failed")
+        )
+        assertFalse(redacted.contains("sk_secret_value_1234567890"))
+
+        val fieldNames = BuildConfig::class.java.declaredFields.map { it.name.uppercase() }
+        assertFalse("SARVAM_API_KEY must never exist in BuildConfig", fieldNames.any { it.contains("SARVAM") })
     }
 }

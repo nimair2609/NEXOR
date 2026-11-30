@@ -110,7 +110,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val backupMgr = app.backupManager
     private val privacyAuditRepo = app.privacyAuditRepository
     val liteRtLmEngine = app.liteRtLmEngine
-    private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine(liteRtLmEngine)
+    private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine(
+        liteRtLmEngine = liteRtLmEngine,
+        context = app.applicationContext
+    )
     val isHardwareKeystoreAvailable: Boolean
         get() = app.cryptoManager.isHardwareKeystoreAvailable
     val appCheckConfigured: Boolean
@@ -488,6 +491,18 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateSarvamModel(model: String) {
+        viewModelScope.launch {
+            prefsRepo.updateSarvamModel(model)
+        }
+    }
+
+    fun updateSarvamConfig(model: String, backendUrl: String, apiKey: String) {
+        viewModelScope.launch {
+            prefsRepo.updateSarvamConfig(model, backendUrl, apiKey)
+        }
+    }
+
     fun updateGeminiModel(model: String) {
         viewModelScope.launch {
             prefsRepo.updateGeminiModel(model)
@@ -500,14 +515,20 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         connectionTestStatus.value = "Testing ${currentSettings.aiProvider} connection…"
 
         viewModelScope.launch {
-            val url = if (currentSettings.aiProvider == "LOCAL_SERVER") currentSettings.localServerUrl else currentSettings.openAiBaseUrl
+            val url = when (currentSettings.aiProvider.uppercase()) {
+                "SARVAM" -> currentSettings.sarvamBackendUrl.ifBlank { currentSettings.elevenLabsBackendUrl }
+                "LOCAL_SERVER" -> currentSettings.localServerUrl
+                else -> currentSettings.openAiBaseUrl
+            }
             val model = when (currentSettings.aiProvider.uppercase()) {
+                "SARVAM" -> currentSettings.sarvamModel
                 "GEMINI" -> currentSettings.geminiModel
                 "GROQ" -> currentSettings.groqModel
                 "LOCAL_SERVER" -> currentSettings.localServerModel
                 else -> currentSettings.openAiModel
             }
             val apiKey = when (currentSettings.aiProvider.uppercase()) {
+                "SARVAM" -> currentSettings.sarvamApiKey
                 "GROQ" -> currentSettings.groqApiKey.ifBlank { currentSettings.customApiKey }
                 else -> currentSettings.customApiKey
             }

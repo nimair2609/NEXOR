@@ -1,14 +1,19 @@
 package com.example.engine.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.repository.NexorSettings
 import com.example.engine.search.SearchResultItem
 import com.example.security.NexorCryptoManager
+import com.google.firebase.FirebaseApp
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,31 +22,67 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 /**
  * Intelligent AI Orchestration Engine for NEXOR.
  * Supports:
- * 1. GEMINI: Google Gemini via Firebase AI Logic + App Check (zero embedded API key)
- * 2. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via Google AI Edge LiteRT-LM runtime
- * 3. OFFLINE_SMART: 100% on-device reasoning, zero cloud or network access
- * 4. GROQ: High-speed cloud intelligence (llama-3.3-70b-versatile, mixtral)
- * 5. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM
- * 6. OPENAI_COMPATIBLE: Any standard HTTPS endpoint
+ * 1. SARVAM (Default): Sarvam AI (sarvam-105b-conversations / sarvam-105b) for natural Hinglish, Hindi & English
+ * 2. GEMINI: Google Gemini via Firebase AI Logic + App Check (zero embedded API key)
+ * 3. OFFLINE_GEMMA: Gemma 3 1B INT4 on-device LLM via Google AI Edge LiteRT-LM runtime
+ * 4. OFFLINE_SMART: 100% on-device reasoning, zero cloud or network access
+ * 5. GROQ: High-speed cloud intelligence (llama-3.3-70b-versatile, mixtral)
+ * 6. LOCAL_SERVER: Self-hosted Ollama, LM Studio, vLLM
+ * 7. OPENAI_COMPATIBLE: Any standard HTTPS endpoint
  *
  * Naturally bilingual across English, Hindi, and Hinglish, with live search follow-up context.
  */
 class MultiProviderAiEngine(
     private val liteRtLmEngine: LiteRtLmEngine? = null,
-    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager(),
+    private val context: Context? = null,
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(24, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .build(),
+    private val appCheckTokenProvider: suspend () -> String? = { defaultFetchAppCheckToken(context) }
 ) {
+    companion object {
+        const val SARVAM_DEFAULT_MODEL = "sarvam-105b-conversations"
+        const val SARVAM_REASONING_MODEL = "sarvam-105b"
+        val SARVAM_SUPPORTED_MODELS = listOf(SARVAM_DEFAULT_MODEL, SARVAM_REASONING_MODEL)
+        const val SARVAM_DIRECT_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions"
+
+        fun normalizeSarvamModel(raw: String?): String {
+            val clean = raw?.trim().orEmpty()
+            return if (clean in SARVAM_SUPPORTED_MODELS) clean else SARVAM_DEFAULT_MODEL
+        }
+
+        private suspend fun defaultFetchAppCheckToken(context: Context?): String? {
+            if (context == null) return null
+            return try {
+                if (FirebaseApp.getApps(context).isEmpty()) return null
+                withTimeoutOrNull(2500L) {
+                    suspendCancellableCoroutine { cont ->
+                        FirebaseAppCheck.getInstance()
+                            .getAppCheckToken(false)
+                            .addOnSuccessListener { token ->
+                                if (cont.isActive) cont.resume(token.token)
+                            }
+                            .addOnFailureListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     private val TAG = "MultiProviderAiEngine"
     val geminiAiEngine = GeminiAiEngine(cryptoManager)
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .build()
 
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
 
@@ -55,6 +96,47 @@ class MultiProviderAiEngine(
         val provider = settings.aiProvider.uppercase(Locale.ROOT)
 
         when (provider) {
+            "SARVAM" -> {
+                val model = normalizeSarvamModel(settings.sarvamModel)
+                val proxyUrl = resolveSarvamProxyUrl(settings)
+                val directApiKey = settings.sarvamApiKey.trim()
+
+                if (proxyUrl.isBlank() && directApiKey.isBlank()) {
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                    return@withContext "[Sarvam AI backend URL or API key not configured in Menu -> Settings -> Sarvam AI — using local intelligence]\n\n$offline"
+                }
+
+                try {
+                    if (proxyUrl.isNotBlank()) {
+                        return@withContext callSarvamProxy(
+                            proxyBaseUrl = proxyUrl,
+                            modelName = model,
+                            userPrompt = userPrompt,
+                            conversationHistory = conversationHistory,
+                            personalMemories = personalMemories,
+                            recentSearchContext = recentSearchContext,
+                            preferredLanguage = settings.preferredResponseLanguage
+                        )
+                    } else {
+                        return@withContext callSarvamDirect(
+                            apiKey = directApiKey,
+                            modelName = model,
+                            userPrompt = userPrompt,
+                            conversationHistory = conversationHistory,
+                            personalMemories = personalMemories,
+                            recentSearchContext = recentSearchContext,
+                            preferredLanguage = settings.preferredResponseLanguage
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val err = cryptoManager.sanitizeErrorMessage(e, "Network error")
+                    Log.w(TAG, "Sarvam AI request failed ($err), falling back to Offline Smart")
+                    val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                    return@withContext "[Sarvam AI unavailable: $err]\n\n$offline"
+                }
+            }
             "OFFLINE_GEMMA" -> {
                 if (liteRtLmEngine != null && liteRtLmEngine.currentState == LiteRtLmEngine.State.READY) {
                     try {
@@ -436,6 +518,169 @@ class MultiProviderAiEngine(
         }
     }
 
+    fun resolveSarvamProxyUrl(settings: NexorSettings): String {
+        val dedicated = settings.sarvamBackendUrl.trim()
+        if (dedicated.isNotBlank()) return dedicated
+        return settings.elevenLabsBackendUrl.trim()
+    }
+
+    private fun buildSarvamMessages(
+        userPrompt: String,
+        conversationHistory: List<ChatMessageEntity>,
+        personalMemories: List<MemoryEntity>,
+        recentSearchContext: List<SearchResultItem>,
+        preferredLanguage: String
+    ): JSONArray {
+        val memoriesSummary = if (personalMemories.isEmpty()) {
+            "None saved yet."
+        } else {
+            personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
+        }
+        val searchBlock = buildSearchContextBlock(recentSearchContext)
+        val langHint = when (preferredLanguage) {
+            "hi-IN" -> "Prefer natural Hindi or clear Hinglish."
+            "en-IN", "en-US" -> "Prefer clear natural English unless the user writes in Hindi/Hinglish."
+            else -> "Automatically match the user's language across English, Hindi (Devanagari), and Hinglish (Roman Hindi+English)."
+        }
+
+        val systemPrompt = """
+            You are NEXOR, a warm, intelligent, friendly, calm, and respectful personal AI assistant developed by NR Group for Android.
+            Core Personality:
+            - Conversational, natural, emotionally aware, and concise (suited for spoken voice playback).
+            - Never sound robotic, repetitive, or overly formal.
+            - Give direct answers first. Never invent completed device actions, fake URLs, or unverified facts.
+            - Language: $langHint
+            - Continuity: Maintain conversation context and understand follow-ups.
+
+            Authorized User Memories:
+            $memoriesSummary
+            $searchBlock
+        """.trimIndent()
+
+        return JSONArray().apply {
+            put(JSONObject().apply {
+                put("role", "system")
+                put("content", systemPrompt)
+            })
+            conversationHistory.takeLast(8).forEach { item ->
+                val content = item.message.trim()
+                if (content.isNotEmpty()) {
+                    put(JSONObject().apply {
+                        put("role", if (item.sender == "USER") "user" else "assistant")
+                        put("content", content)
+                    })
+                }
+            }
+            put(JSONObject().apply {
+                put("role", "user")
+                put("content", userPrompt)
+            })
+        }
+    }
+
+    private suspend fun callSarvamProxy(
+        proxyBaseUrl: String,
+        modelName: String,
+        userPrompt: String,
+        conversationHistory: List<ChatMessageEntity>,
+        personalMemories: List<MemoryEntity>,
+        recentSearchContext: List<SearchResultItem>,
+        preferredLanguage: String
+    ): String {
+        val validatedBase = cryptoManager.validateEndpointUrl(proxyBaseUrl, allowLocalLan = true)
+            .getOrElse { throw IllegalStateException(it.message ?: "Invalid NEXOR backend URL") }
+        val endpointUrl = "${validatedBase.trimEnd('/')}/api/ai/chat"
+
+        val payload = JSONObject().apply {
+            put("model", normalizeSarvamModel(modelName))
+            put("messages", buildSarvamMessages(userPrompt, conversationHistory, personalMemories, recentSearchContext, preferredLanguage))
+            put("temperature", 0.7)
+            put("max_tokens", 450)
+        }
+
+        val requestBuilder = Request.Builder()
+            .url(endpointUrl)
+            .post(payload.toString().toRequestBody(mediaTypeJson))
+
+        val appCheckToken = appCheckTokenProvider()
+        if (!appCheckToken.isNullOrBlank()) {
+            requestBuilder.addHeader("X-Firebase-AppCheck", appCheckToken)
+        }
+
+        client.newCall(requestBuilder.build()).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val parsedErr = try {
+                    JSONObject(rawBody).optString("error").ifBlank { null }
+                } catch (_: Exception) {
+                    null
+                }
+                throw IllegalStateException(parsedErr ?: "Backend returned HTTP ${response.code}")
+            }
+            val json = JSONObject(rawBody)
+            val reply = json.optString("reply").trim().ifBlank {
+                json.optJSONArray("choices")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("message")
+                    ?.optString("content")
+                    ?.trim()
+                    .orEmpty()
+            }
+            if (reply.isBlank()) {
+                throw IllegalStateException("Empty reply from Sarvam AI backend")
+            }
+            return reply
+        }
+    }
+
+    private fun callSarvamDirect(
+        apiKey: String,
+        modelName: String,
+        userPrompt: String,
+        conversationHistory: List<ChatMessageEntity>,
+        personalMemories: List<MemoryEntity>,
+        recentSearchContext: List<SearchResultItem>,
+        preferredLanguage: String
+    ): String {
+        val payload = JSONObject().apply {
+            put("model", normalizeSarvamModel(modelName))
+            put("messages", buildSarvamMessages(userPrompt, conversationHistory, personalMemories, recentSearchContext, preferredLanguage))
+            put("temperature", 0.7)
+            put("max_tokens", 450)
+        }
+
+        val request = Request.Builder()
+            .url(SARVAM_DIRECT_CHAT_URL)
+            .addHeader("api-subscription-key", apiKey)
+            .post(payload.toString().toRequestBody(mediaTypeJson))
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = try {
+                    val j = JSONObject(rawBody)
+                    j.optJSONObject("error")?.optString("message")?.ifBlank { null }
+                        ?: j.optString("message").ifBlank { null }
+                } catch (_: Exception) {
+                    null
+                }
+                throw IllegalStateException(detail ?: "Sarvam AI returned HTTP ${response.code}")
+            }
+            val json = JSONObject(rawBody)
+            val reply = json.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                ?.trim()
+                .orEmpty()
+            if (reply.isBlank()) {
+                throw IllegalStateException("Empty response from Sarvam AI")
+            }
+            return reply
+        }
+    }
+
     suspend fun testConnection(
         provider: String,
         url: String,
@@ -443,6 +688,76 @@ class MultiProviderAiEngine(
         apiKey: String
     ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         when (provider.uppercase(Locale.ROOT)) {
+            "SARVAM" -> {
+                val activeModel = normalizeSarvamModel(model)
+                val cleanUrl = url.trim()
+                val cleanKey = apiKey.trim()
+
+                if (cleanUrl.isNotBlank()) {
+                    val validated = cryptoManager.validateEndpointUrl(cleanUrl, allowLocalLan = true)
+                    if (validated.isFailure) {
+                        return@withContext Pair(false, validated.exceptionOrNull()?.message ?: "Invalid NEXOR backend URL")
+                    }
+                    val testUrl = "${validated.getOrThrow().trimEnd('/')}/api/ai/test"
+                    val payload = JSONObject().apply { put("model", activeModel) }
+                    val reqBuilder = Request.Builder()
+                        .url(testUrl)
+                        .post(payload.toString().toRequestBody(mediaTypeJson))
+                    val appCheckToken = appCheckTokenProvider()
+                    if (!appCheckToken.isNullOrBlank()) {
+                        reqBuilder.addHeader("X-Firebase-AppCheck", appCheckToken)
+                    }
+                    return@withContext try {
+                        client.newCall(reqBuilder.build()).execute().use { res ->
+                            val rawBody = res.body?.string().orEmpty()
+                            val json = try { JSONObject(rawBody) } catch (_: Exception) { null }
+                            if (res.isSuccessful && json?.optBoolean("ok", true) == true) {
+                                val latency = json?.optLong("latencyMs", 0L) ?: 0L
+                                Pair(true, "Connected to Sarvam AI ($activeModel) via secure backend (${latency}ms)")
+                            } else {
+                                val err = json?.optString("error")?.takeIf { it.isNotBlank() } ?: "Backend returned HTTP ${res.code}"
+                                Pair(false, err)
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Pair(false, "Sarvam backend test failed: ${cryptoManager.sanitizeErrorMessage(e, "Network error")}")
+                    }
+                }
+
+                if (cleanKey.isNotBlank()) {
+                    val json = JSONObject().apply {
+                        put("model", activeModel)
+                        put("messages", JSONArray().put(JSONObject().apply {
+                            put("role", "user")
+                            put("content", "Say OK in one word.")
+                        }))
+                        put("max_tokens", 16)
+                    }
+                    return@withContext try {
+                        val req = Request.Builder()
+                            .url(SARVAM_DIRECT_CHAT_URL)
+                            .addHeader("api-subscription-key", cleanKey)
+                            .post(json.toString().toRequestBody(mediaTypeJson))
+                            .build()
+                        client.newCall(req).execute().use { res ->
+                            if (res.isSuccessful) {
+                                Pair(true, "Connected to Sarvam AI ($activeModel) directly (${res.code} OK)")
+                            } else {
+                                val raw = res.body?.string().orEmpty()
+                                val detail = try {
+                                    JSONObject(raw).optJSONObject("error")?.optString("message")?.ifBlank { null }
+                                } catch (_: Exception) { null }
+                                Pair(false, detail ?: "Sarvam AI returned HTTP ${res.code}")
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Pair(false, "Sarvam connection failed: ${cryptoManager.sanitizeErrorMessage(e, "Network error")}")
+                    }
+                }
+
+                Pair(false, "Enter your NEXOR backend URL (keeps SARVAM_API_KEY on server) or enter your Sarvam API key to test.")
+            }
+
             "OFFLINE_GEMMA" -> {
                 if (liteRtLmEngine != null && liteRtLmEngine.currentState == LiteRtLmEngine.State.READY) {
                     val file = liteRtLmEngine.activeModelFile

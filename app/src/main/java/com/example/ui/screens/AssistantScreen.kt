@@ -262,6 +262,8 @@ fun AssistantScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = when (settings.aiProvider) {
+                                    "SARVAM" -> "NEXOR • Sarvam"
+                                    "GEMINI" -> "NEXOR • Gemini"
                                     "OFFLINE_GEMMA" -> "NEXOR • Gemma 3"
                                     "OFFLINE_SMART" -> "NEXOR • Offline"
                                     "LOCAL_SERVER" -> "NEXOR • Local AI"
