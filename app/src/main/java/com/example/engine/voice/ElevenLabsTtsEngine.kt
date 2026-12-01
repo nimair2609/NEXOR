@@ -214,7 +214,7 @@ class ElevenLabsTtsEngine(
     fun buildStreamRequestPayload(
         text: String,
         modelId: String = MODEL_MULTILINGUAL_V2,
-        speechRate: Float = 0.92f,
+        speechRate: Float = 1.15f,
         voiceId: String = LOCKED_VOICE_ID
     ): JSONObject {
         val activeModel = normalizeModelId(modelId)
