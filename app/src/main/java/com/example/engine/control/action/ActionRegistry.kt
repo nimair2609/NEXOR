@@ -159,6 +159,10 @@ class ActionRegistry(private val engines: ActionEngines) {
         const val ACTION_CALCULATE = "ACTION_CALCULATE"
         const val ACTION_IDENTITY = "ACTION_IDENTITY"
         const val ACTION_MULTI_STEP = "ACTION_MULTI_STEP"
+        const val ACTION_MEDIA_CONTROL = "ACTION_MEDIA_CONTROL"
+        const val ACTION_PLAY_MUSIC = "ACTION_PLAY_MUSIC"
+        const val ACTION_FIND_CONTACT = "ACTION_FIND_CONTACT"
+        const val ACTION_GET_AGENDA = "ACTION_GET_AGENDA"
     }
 
     init {
@@ -979,6 +983,7 @@ class ActionRegistry(private val engines: ActionEngines) {
                 }
                 "language", "tts_language" -> {
                     val lang = when {
+                        value.contains("bn") || value.contains("bengali") || value.contains("bangla") -> "bn-IN"
                         value.contains("hi") || value.contains("hindi") -> "hi-IN"
                         value.contains("us") -> "en-US"
                         else -> "en-IN"
@@ -988,6 +993,19 @@ class ActionRegistry(private val engines: ActionEngines) {
                 }
                 else -> false to "Unsupported preference '$pref'."
             }
+        }
+        registerSimpleReadOnlyAction(ACTION_MEDIA_CONTROL, "Media Playback Control", "Plays, pauses, or skips active media") { params, eng ->
+            eng.phoneControl.controlMediaPlayback(params["command"] ?: "PLAY_PAUSE")
+        }
+        registerSimpleReadOnlyAction(ACTION_PLAY_MUSIC, "Play Music", "Searches and plays requested music in supported players") { params, eng ->
+            eng.phoneControl.playMusic(params["query"] ?: "")
+        }
+        registerSimpleReadOnlyAction(ACTION_FIND_CONTACT, "Find Contact", "Looks up a contact phone number with READ_CONTACTS permission") { params, eng ->
+            eng.phoneControl.findContactsMatching(params["query"] ?: params["contact"] ?: "")
+        }
+        registerSimpleReadOnlyAction(ACTION_GET_AGENDA, "Get Daily Agenda", "Checks Calendar events (when granted) and NEXOR planner reminders/tasks") { params, eng ->
+            val items = eng.noteRepository.getNotesSnapshot()
+            eng.phoneControl.getAgendaSummary(params["day_hint"] ?: "TODAY", items)
         }
     }
 }

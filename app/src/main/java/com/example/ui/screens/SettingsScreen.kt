@@ -101,6 +101,8 @@ fun SettingsScreen(
     val isTestingElevenLabs by viewModel.isTestingElevenLabs.collectAsState()
     val elevenLabsTestResult by viewModel.elevenLabsTestResult.collectAsState()
     val modelImportState by viewModel.modelImportState.collectAsState()
+    val isVoiceServiceRunning by viewModel.isVoiceServiceRunning.collectAsState()
+    val diagnostics by viewModel.diagnostics.collectAsState()
     var showApiKeys by remember { mutableStateOf(false) }
 
     var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
@@ -115,6 +117,7 @@ fun SettingsScreen(
     var openAiBaseUrlInput by remember(settings.openAiBaseUrl) { mutableStateOf(settings.openAiBaseUrl) }
     var openAiModelInput by remember(settings.openAiModel) { mutableStateOf(settings.openAiModel) }
     var elevenLabsBackendUrlInput by remember(settings.elevenLabsBackendUrl) { mutableStateOf(settings.elevenLabsBackendUrl) }
+    var elevenLabsVoiceIdInput by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
     var testModelPromptInput by remember { mutableStateOf("Explain what makes Gemma 3 1B special in 2 sentences.") }
 
     val modelPickerLauncher = rememberLauncherForActivityResult(
@@ -1150,19 +1153,38 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Default.Mic, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "VOICE ACTIVITY GUARD (\"Hey NR\")",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary,
+                                    letterSpacing = 1.sp
+                                )
+                                Surface(
+                                    color = (if (isVoiceServiceRunning) NexorNeonGreen else colorScheme.onSurfaceVariant).copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isVoiceServiceRunning) "ACTIVE" else "IDLE",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isVoiceServiceRunning) NexorNeonGreen else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("voice_service_status_badge")
+                                    )
+                                }
+                            }
                             Text(
-                                text = "VOICE ACTIVITY GUARD (\"Hey NR\")",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.primary,
-                                letterSpacing = 1.sp
-                            )
-                            Text(
-                                text = "Foreground acoustic energy trigger -> Android SpeechRecognizer (no background neural hotword DSP)",
+                                text = "Local acoustic VAD pre-trigger -> on-device SpeechRecognizer phrase check (no standby cloud upload)",
                                 fontSize = 11.sp,
                                 color = colorScheme.onSurfaceVariant
                             )
@@ -1188,13 +1210,57 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "Screen-Off Listening", fontSize = 13.sp, color = colorScheme.onSurface)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Screen-Off Foreground Guard", fontSize = 13.sp, color = colorScheme.onSurface)
+                        Text(
+                            text = "Keeps microphone foreground notification active while screen locks (subject to OEM battery rules)",
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
                     Switch(
                         checked = settings.screenOffListening,
                         onCheckedChange = { viewModel.updateScreenOffListening(it) },
                         colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        try {
+                            context.startActivity(viewModel.buildBatteryOptimizationIntent())
+                        } catch (_: Exception) {
+                            try {
+                                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "Open Battery settings manually to allow background activity.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("battery_optimization_btn")
+                ) {
+                    Text(
+                        text = if (diagnostics.isBatteryOptimizedIgnored) {
+                            "Battery Optimization Unrestricted ✓"
+                        } else {
+                            "Disable Battery Optimization for Hands-Free"
+                        },
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (diagnostics.isBatteryOptimizedIgnored) NexorNeonGreen else colorScheme.primary
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "OPPO ColorOS / Android 14+ Tip: Enable 'Allow background activity', enable 'Auto-Launch' if listed, and lock NEXOR in Recents. After reboot, Android requires one tap on the notification or app icon to restart mic listening.",
+                    fontSize = 10.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 14.sp
+                )
             }
         }
 
@@ -1230,10 +1296,10 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = if (settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true)) {
-                                "ELEVENLABS STREAM"
-                            } else {
-                                "ON-DEVICE TTS"
+                            text = when (settings.ttsProvider.uppercase()) {
+                                "ELEVENLABS" -> "ELEVENLABS STREAM"
+                                "SARVAM_TTS" -> "SARVAM BULBUL TTS"
+                                else -> "ON-DEVICE TTS"
                             },
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
@@ -1269,7 +1335,7 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
-                                    text = "Voice ID: ${ElevenLabsTtsEngine.LOCKED_VOICE_ID} (Locked)",
+                                    text = "Voice ID: ${ElevenLabsTtsEngine.resolveVoiceId(settings.elevenLabsVoiceId)}",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colorScheme.primary,
@@ -1283,8 +1349,9 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         val ttsProviders = listOf(
-                            "ELEVENLABS" to "ElevenLabs Streaming (English & Hinglish)",
-                            "ANDROID_TTS" to "On-Device Android TTS (Offline)"
+                            "ELEVENLABS" to "ElevenLabs Streaming (English & Hindi/Hinglish)",
+                            "SARVAM_TTS" to "Sarvam Bulbul TTS (English / Hindi / Bengali)",
+                            "ANDROID_TTS" to "On-Device Android TTS (Offline Fallback)"
                         )
                         ttsProviders.forEach { (code, label) ->
                             val isSelected = settings.ttsProvider.equals(code, ignoreCase = true)
@@ -1319,7 +1386,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             val elModels = listOf(
-                                ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2 to "eleven_multilingual_v2 (Best English & Hinglish)",
+                                ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2 to "eleven_multilingual_v2 (English & Hindi/Hinglish)",
                                 ElevenLabsTtsEngine.MODEL_FLASH_V2_5 to "eleven_flash_v2_5 (Ultra-Low Latency)"
                             )
                             elModels.forEach { (modelCode, modelLabel) ->
@@ -1347,10 +1414,32 @@ fun SettingsScreen(
 
                             Spacer(modifier = Modifier.height(8.dp))
                             OutlinedTextField(
+                                value = elevenLabsVoiceIdInput,
+                                onValueChange = { elevenLabsVoiceIdInput = it },
+                                label = { Text("ElevenLabs Voice ID", fontSize = 11.sp) },
+                                placeholder = { Text(ElevenLabsTtsEngine.LOCKED_VOICE_ID, fontSize = 11.sp) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = colorScheme.primary,
+                                    unfocusedBorderColor = colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("elevenlabs_voice_id_input")
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Note: Bengali text automatically falls back to Sarvam Bulbul / Android TTS when the selected ElevenLabs voice does not support Bengali.",
+                                fontSize = 10.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
                                 value = elevenLabsBackendUrlInput,
                                 onValueChange = { elevenLabsBackendUrlInput = it },
-                                label = { Text("Secure Backend Proxy URL (HTTPS)", fontSize = 11.sp) },
-                                placeholder = { Text("https://your-nexor-tts-proxy.run.app", fontSize = 11.sp) },
+                                label = { Text("Netlify / Proxy Function URL (HTTPS)", fontSize = 11.sp) },
+                                placeholder = { Text("https://your-site.netlify.app/.netlify/functions/elevenlabs", fontSize = 11.sp) },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = colorScheme.primary,
@@ -1362,7 +1451,7 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Security: ELEVENLABS_API_KEY stays exclusively on your backend server — zero credentials stored in the APK.",
+                                text = "Security: ELEVENLABS_API_KEY stays exclusively in Netlify / backend environment variables — zero credentials in the APK.",
                                 fontSize = 10.sp,
                                 color = colorScheme.onSurfaceVariant
                             )
@@ -1374,7 +1463,8 @@ fun SettingsScreen(
                                 Button(
                                     onClick = {
                                         viewModel.updateElevenLabsBackendUrl(elevenLabsBackendUrlInput)
-                                        Toast.makeText(context, "Saved ElevenLabs proxy URL", Toast.LENGTH_SHORT).show()
+                                        viewModel.updateElevenLabsVoiceId(elevenLabsVoiceIdInput)
+                                        Toast.makeText(context, "Saved ElevenLabs Voice & Proxy URL", Toast.LENGTH_SHORT).show()
                                     },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = colorScheme.primary,
@@ -1385,15 +1475,17 @@ fun SettingsScreen(
                                         .weight(1f)
                                         .testTag("save_elevenlabs_url_btn")
                                 ) {
-                                    Text("Save Proxy URL", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text("Save Config", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
 
                                 OutlinedButton(
                                     onClick = {
                                         viewModel.updateElevenLabsBackendUrl(elevenLabsBackendUrlInput)
+                                        viewModel.updateElevenLabsVoiceId(elevenLabsVoiceIdInput)
                                         viewModel.testElevenLabsVoiceConnection(
                                             customBackendUrl = elevenLabsBackendUrlInput,
-                                            customModelId = settings.elevenLabsModelId
+                                            customModelId = settings.elevenLabsModelId,
+                                            customVoiceId = elevenLabsVoiceIdInput
                                         )
                                     },
                                     enabled = !isTestingElevenLabs,
@@ -1528,9 +1620,10 @@ fun SettingsScreen(
                 Text(text = "Preferred Response Language", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                 Spacer(modifier = Modifier.height(4.dp))
                 val languages = listOf(
-                    "AUTO" to "Auto-Detect (English / Hindi / Hinglish)",
+                    "AUTO" to "Auto-Detect (English / Hindi / Bengali)",
                     "en-IN" to "Indian English",
                     "hi-IN" to "Hindi (हिंदी)",
+                    "bn-IN" to "Bengali (বাংলা)",
                     "en-US" to "English (US)"
                 )
                 languages.forEach { (code, label) ->
@@ -1561,6 +1654,45 @@ fun SettingsScreen(
                             fontSize = 12.sp,
                             color = if (isSelected) colorScheme.primary else colorScheme.onSurface
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Response Style Selector
+                Text(text = "Spoken Response Style", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val styles = listOf(
+                        "CONCISE" to "Concise",
+                        "BALANCED" to "Balanced",
+                        "DETAILED" to "Detailed"
+                    )
+                    styles.forEach { (code, label) ->
+                        val isSelected = settings.responseStyle.equals(code, ignoreCase = true)
+                        Surface(
+                            color = if (isSelected) colorScheme.primary.copy(alpha = 0.18f) else colorScheme.surface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { viewModel.updateResponseStyle(code) }
+                                .testTag("response_style_$code")
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
 

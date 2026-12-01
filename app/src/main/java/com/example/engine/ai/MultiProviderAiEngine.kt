@@ -86,12 +86,61 @@ class MultiProviderAiEngine(
 
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
 
+    data class ParsedAiDirective(
+        val spokenText: String,
+        val toolName: String? = null,
+        val args: Map<String, String> = emptyMap()
+    )
+
+    fun parseAiActionDirective(rawReply: String): ParsedAiDirective {
+        val markerRegex = Regex("<<NEXOR_ACTION:(\\{.*?\\})>>", setOf(RegexOption.DOT_MATCHES_ALL))
+        val match = markerRegex.find(rawReply) ?: return ParsedAiDirective(spokenText = rawReply.trim())
+        val cleanedSpeech = rawReply.removeRange(match.range).trim()
+        return try {
+            val jsonObj = JSONObject(match.groupValues[1])
+            val tool = jsonObj.optString("tool", "").trim()
+            val argsObj = jsonObj.optJSONObject("args")
+            val argsMap = mutableMapOf<String, String>()
+            if (argsObj != null) {
+                val keys = argsObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    argsMap[k] = argsObj.opt(k)?.toString().orEmpty()
+                }
+            }
+            if (tool.isBlank()) {
+                ParsedAiDirective(spokenText = cleanedSpeech)
+            } else {
+                ParsedAiDirective(spokenText = cleanedSpeech, toolName = tool, args = argsMap)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Malformed NEXOR_ACTION directive ignored safely: ${e.message}")
+            ParsedAiDirective(spokenText = cleanedSpeech.ifBlank { rawReply.trim() })
+        }
+    }
+
+    private fun actionDirectiveInstruction(responseStyle: String): String {
+        val styleLine = when (responseStyle.uppercase(Locale.ROOT)) {
+            "DETAILED" -> "Provide thorough, well-structured explanations when helpful."
+            "BALANCED" -> "Keep replies clear and natural in 2–4 concise sentences unless more detail is requested."
+            else -> "JARVIS Concise Mode: keep responses calm, poised, and concise (1–2 crisp sentences suited for spoken audio) unless detail is explicitly requested."
+        }
+        return """
+            - $styleLine
+            - Device Actions: When the user clearly asks to perform a phone action (open app, set alarm, check calendar/agenda, create reminder, play/control music, look up contact, open website, navigate maps, check time/date, live web search, prepare phone call, update NEXOR setting), output ONE compact JSON directive at the very end of your response on its own line:
+              <<NEXOR_ACTION:{"tool":"<tool_name>","args":{...}}>>
+              Allowed tools: open_app(app_name), open_settings(setting_type), set_alarm(hour,minute,label), create_reminder(title,time_hint), open_website(url), navigate_maps(destination), get_time_date(), get_agenda(day_hint), web_search(query), play_music(query), media_control(command), find_contact(query), dial_phone(contact_or_number), save_user_preference(title,content), manage_preference(preference,value).
+            - Never invent completed actions, fake URLs, calendar events, or execute arbitrary code. If unsure or ambiguous, ask a brief clarifying question without emitting <<NEXOR_ACTION:...>>.
+        """.trimIndent()
+    }
+
     suspend fun generateResponse(
         userPrompt: String,
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         settings: NexorSettings,
-        recentSearchContext: List<SearchResultItem> = emptyList()
+        recentSearchContext: List<SearchResultItem> = emptyList(),
+        contextSummary: String = ""
     ): String = withContext(Dispatchers.IO) {
         val provider = settings.aiProvider.uppercase(Locale.ROOT)
 
@@ -103,7 +152,7 @@ class MultiProviderAiEngine(
 
                 if (proxyUrl.isBlank() && directApiKey.isBlank()) {
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Sarvam AI backend URL or API key not configured in Menu -> Settings -> Sarvam AI — using local intelligence]\n\n$offline"
+                    return@withContext "Sarvam AI is not configured yet in Settings, so I am answering offline. $offline"
                 }
 
                 try {
@@ -115,7 +164,9 @@ class MultiProviderAiEngine(
                             conversationHistory = conversationHistory,
                             personalMemories = personalMemories,
                             recentSearchContext = recentSearchContext,
-                            preferredLanguage = settings.preferredResponseLanguage
+                            preferredLanguage = settings.preferredResponseLanguage,
+                            responseStyle = settings.responseStyle,
+                            contextSummary = contextSummary
                         )
                     } else {
                         return@withContext callSarvamDirect(
@@ -125,7 +176,9 @@ class MultiProviderAiEngine(
                             conversationHistory = conversationHistory,
                             personalMemories = personalMemories,
                             recentSearchContext = recentSearchContext,
-                            preferredLanguage = settings.preferredResponseLanguage
+                            preferredLanguage = settings.preferredResponseLanguage,
+                            responseStyle = settings.responseStyle,
+                            contextSummary = contextSummary
                         )
                     }
                 } catch (e: CancellationException) {
@@ -134,7 +187,7 @@ class MultiProviderAiEngine(
                     val err = cryptoManager.sanitizeErrorMessage(e, "Network error")
                     Log.w(TAG, "Sarvam AI request failed ($err), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Sarvam AI unavailable: $err]\n\n$offline"
+                    return@withContext "Sarvam AI is currently unreachable ($err), so I am using offline mode. $offline"
                 }
             }
             "OFFLINE_GEMMA" -> {
@@ -165,7 +218,7 @@ class MultiProviderAiEngine(
                 val apiKey = settings.groqApiKey.ifBlank { settings.customApiKey }.trim()
                 if (apiKey.isBlank()) {
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Groq API key not configured in Settings — using local intelligence]\n\n$offline"
+                    return@withContext "Groq API key is not configured yet, so I am using offline mode. $offline"
                 }
 
                 try {
@@ -177,12 +230,14 @@ class MultiProviderAiEngine(
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
                         recentSearchContext = recentSearchContext,
-                        isLocal = false
+                        isLocal = false,
+                        responseStyle = settings.responseStyle,
+                        contextSummary = contextSummary
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Groq cloud intelligence request failed: ${cryptoManager.sanitizeErrorMessage(e)}")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Groq cloud service unavailable: ${cryptoManager.sanitizeErrorMessage(e, "Network error")}]\n\n$offline"
+                    return@withContext "Groq is currently unreachable, so I am running offline. $offline"
                 }
             }
 
@@ -196,12 +251,14 @@ class MultiProviderAiEngine(
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
                         recentSearchContext = recentSearchContext,
-                        isLocal = true
+                        isLocal = true,
+                        responseStyle = settings.responseStyle,
+                        contextSummary = contextSummary
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Local server failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Local AI Server unavailable: ${cryptoManager.sanitizeErrorMessage(e, "Connection failed")}]\n\n$offline"
+                    return@withContext "Local AI server is unreachable, so I switched to offline mode. $offline"
                 }
             }
 
@@ -215,12 +272,14 @@ class MultiProviderAiEngine(
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
                         recentSearchContext = recentSearchContext,
-                        isLocal = false
+                        isLocal = false,
+                        responseStyle = settings.responseStyle,
+                        contextSummary = contextSummary
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "OpenAI-compatible endpoint failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Cloud AI endpoint unavailable]\n\n$offline"
+                    return@withContext "The cloud AI endpoint is unavailable right now, so I am running offline. $offline"
                 }
             }
 
@@ -239,7 +298,7 @@ class MultiProviderAiEngine(
                     val err = cryptoManager.sanitizeErrorMessage(e, "Firebase AI unavailable")
                     Log.w(TAG, "Gemini Firebase AI Logic failed ($err), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "[Gemini cloud unavailable: $err]\n\n$offline"
+                    return@withContext "Gemini is unavailable right now ($err), so I switched to offline mode. $offline"
                 }
             }
 
@@ -255,6 +314,7 @@ class MultiProviderAiEngine(
         personalMemories: List<MemoryEntity>,
         settings: NexorSettings,
         recentSearchContext: List<SearchResultItem> = emptyList(),
+        contextSummary: String = "",
         toolExecutor: GeminiToolExecutor? = null,
         onPartialToken: (String) -> Unit = {}
     ): GeminiTurnResult {
@@ -265,6 +325,8 @@ class MultiProviderAiEngine(
             recentSearchContext = recentSearchContext,
             modelName = settings.geminiModel,
             preferredLanguage = settings.preferredResponseLanguage,
+            responseStyle = settings.responseStyle,
+            contextSummary = contextSummary,
             toolExecutor = toolExecutor,
             onPartialToken = onPartialToken
         )
@@ -285,6 +347,14 @@ class MultiProviderAiEngine(
         return words.any { it in hindiKeywords }
     }
 
+    private fun isBengali(text: String): Boolean {
+        if (text.any { it in '\u0980'..'\u09FF' }) return true
+        val lower = text.lowercase(Locale.ROOT)
+        val bnWords = listOf("kemon", "achho", "tumi", "bhalo", "khobor", "nomoshkar", "dhonnobad", "amar")
+        val words = lower.split(Regex("\\s+"))
+        return words.any { it in bnWords }
+    }
+
     fun generateOfflineResponse(
         prompt: String,
         memories: List<MemoryEntity>,
@@ -292,7 +362,11 @@ class MultiProviderAiEngine(
         recentSearchContext: List<SearchResultItem> = emptyList()
     ): String {
         val clean = prompt.lowercase(Locale.ROOT).trim()
-        val isHindi = isHindiOrHinglish(clean)
+        val isBn = isBengali(prompt)
+        val isHindi = !isBn && isHindiOrHinglish(clean)
+        if (isBn && (clean.contains("kemon") || clean.contains("nomoshkar") || prompt.contains("কেমন") || prompt.contains("নমস্কার"))) {
+            return "নমস্কার! আমি নেক্সর। বলুন, আজ কীভাবে সাহায্য করতে পারি?"
+        }
 
         // 0. Search follow-up awareness using actual fetched search results (never fabricated)
         if (recentSearchContext.isNotEmpty() && isSearchFollowUp(clean)) {
@@ -439,7 +513,9 @@ class MultiProviderAiEngine(
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
-        isLocal: Boolean
+        isLocal: Boolean,
+        responseStyle: String = "CONCISE",
+        contextSummary: String = ""
     ): String = withContext(Dispatchers.IO) {
         val validatedBase = cryptoManager.validateEndpointUrl(baseUrl, allowLocalLan = isLocal)
             .getOrElse { throw IllegalStateException(it.message ?: "Blocked unsafe endpoint URL") }
@@ -452,16 +528,16 @@ class MultiProviderAiEngine(
 
         val memoriesSummary = personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
         val searchBlock = buildSearchContextBlock(recentSearchContext)
+        val actionRules = actionDirectiveInstruction(responseStyle)
         val systemPrompt = """
-            You are NEXOR, a warm, intelligent, friendly, calm, and respectful personal AI assistant developed by NR Group for an Android smartphone (OPPO CPH2667).
+            You are NEXOR, a calm, poised, JARVIS-inspired personal AI assistant developed by NR Group for an Android smartphone (OPPO CPH2667).
             Core Personality:
-            - Friendly, conversational, natural, emotionally aware, and helpful.
-            - Never sound robotic, repetitive, or overly formal.
-            - Give direct answers first. Explain complex ideas clearly.
-            - Never invent completed actions, fake URLs, or fake facts.
-            - Language: Automatically adapt to whether the user speaks English, Hindi, or natural Hinglish. Respond in the user's preferred language.
+            - Natural, emotionally aware, brisk, and respectful. Never robotic or repetitive.
+            - Language: Automatically adapt to English, Hindi, Hinglish, or Bengali.
             - Continuity: Maintain conversation context and understand follow-ups.
-            
+            $actionRules
+            ${if (contextSummary.isNotBlank()) contextSummary else ""}
+
             Authorized User Memories:
             $memoriesSummary
             $searchBlock
@@ -521,7 +597,10 @@ class MultiProviderAiEngine(
     fun resolveSarvamProxyUrl(settings: NexorSettings): String {
         val dedicated = settings.sarvamBackendUrl.trim()
         if (dedicated.isNotBlank()) return dedicated
-        return settings.elevenLabsBackendUrl.trim()
+        val fallback = settings.elevenLabsBackendUrl.trim()
+        // Standalone Netlify ElevenLabs function does not host /api/ai/chat or /api/tts/sarvam
+        if (fallback.contains("/.netlify/functions/", ignoreCase = true)) return ""
+        return fallback
     }
 
     private fun buildSarvamMessages(
@@ -529,7 +608,9 @@ class MultiProviderAiEngine(
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
-        preferredLanguage: String
+        preferredLanguage: String,
+        responseStyle: String = "CONCISE",
+        contextSummary: String = ""
     ): JSONArray {
         val memoriesSummary = if (personalMemories.isEmpty()) {
             "None saved yet."
@@ -538,19 +619,21 @@ class MultiProviderAiEngine(
         }
         val searchBlock = buildSearchContextBlock(recentSearchContext)
         val langHint = when (preferredLanguage) {
+            "bn-IN" -> "Prefer natural conversational Bengali (বাংলা)."
             "hi-IN" -> "Prefer natural Hindi or clear Hinglish."
-            "en-IN", "en-US" -> "Prefer clear natural English unless the user writes in Hindi/Hinglish."
-            else -> "Automatically match the user's language across English, Hindi (Devanagari), and Hinglish (Roman Hindi+English)."
+            "en-IN", "en-US" -> "Prefer clear natural English unless the user writes in Hindi/Hinglish/Bengali."
+            else -> "Automatically match the user's language across English, Hindi (Devanagari), Hinglish (Roman Hindi+English), and Bengali."
         }
+        val actionRules = actionDirectiveInstruction(responseStyle)
 
         val systemPrompt = """
-            You are NEXOR, a warm, intelligent, friendly, calm, and respectful personal AI assistant developed by NR Group for Android.
+            You are NEXOR, a calm, poised, JARVIS-inspired personal AI assistant developed by NR Group for Android.
             Core Personality:
-            - Conversational, natural, emotionally aware, and concise (suited for spoken voice playback).
-            - Never sound robotic, repetitive, or overly formal.
-            - Give direct answers first. Never invent completed device actions, fake URLs, or unverified facts.
+            - Conversational, natural, emotionally aware, and suited for spoken voice playback. Never robotic.
             - Language: $langHint
             - Continuity: Maintain conversation context and understand follow-ups.
+            $actionRules
+            ${if (contextSummary.isNotBlank()) contextSummary else ""}
 
             Authorized User Memories:
             $memoriesSummary
@@ -585,7 +668,9 @@ class MultiProviderAiEngine(
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
-        preferredLanguage: String
+        preferredLanguage: String,
+        responseStyle: String = "CONCISE",
+        contextSummary: String = ""
     ): String {
         val validatedBase = cryptoManager.validateEndpointUrl(proxyBaseUrl, allowLocalLan = true)
             .getOrElse { throw IllegalStateException(it.message ?: "Invalid NEXOR backend URL") }
@@ -593,7 +678,18 @@ class MultiProviderAiEngine(
 
         val payload = JSONObject().apply {
             put("model", normalizeSarvamModel(modelName))
-            put("messages", buildSarvamMessages(userPrompt, conversationHistory, personalMemories, recentSearchContext, preferredLanguage))
+            put(
+                "messages",
+                buildSarvamMessages(
+                    userPrompt = userPrompt,
+                    conversationHistory = conversationHistory,
+                    personalMemories = personalMemories,
+                    recentSearchContext = recentSearchContext,
+                    preferredLanguage = preferredLanguage,
+                    responseStyle = responseStyle,
+                    contextSummary = contextSummary
+                )
+            )
             put("temperature", 0.7)
             put("max_tokens", 450)
         }
@@ -640,11 +736,24 @@ class MultiProviderAiEngine(
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
-        preferredLanguage: String
+        preferredLanguage: String,
+        responseStyle: String = "CONCISE",
+        contextSummary: String = ""
     ): String {
         val payload = JSONObject().apply {
             put("model", normalizeSarvamModel(modelName))
-            put("messages", buildSarvamMessages(userPrompt, conversationHistory, personalMemories, recentSearchContext, preferredLanguage))
+            put(
+                "messages",
+                buildSarvamMessages(
+                    userPrompt = userPrompt,
+                    conversationHistory = conversationHistory,
+                    personalMemories = personalMemories,
+                    recentSearchContext = recentSearchContext,
+                    preferredLanguage = preferredLanguage,
+                    responseStyle = responseStyle,
+                    contextSummary = contextSummary
+                )
+            )
             put("temperature", 0.7)
             put("max_tokens", 450)
         }

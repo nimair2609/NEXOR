@@ -126,10 +126,19 @@ class InternetSearchEngine(
         val isYouTubeQuery = lower.contains("youtube")
         val isNewsQuery = lower.contains("news") || lower.contains("today") ||
             lower.contains("happened") || lower.contains("latest") ||
-            lower.contains("khabar") || lower.contains("india")
+            lower.contains("khabar") || lower.contains("khobor") ||
+            lower.contains("india") || lower.contains("bangla news") ||
+            lower.contains("bengali news") ||
+            lower.contains("sports") || lower.contains("cricket") || lower.contains("score") ||
+            cleanQuery.contains("खबर") || cleanQuery.contains("समाचार") ||
+            cleanQuery.contains("খবর") || cleanQuery.contains("সংবাদ")
+
+        val isWeatherQuery = lower.contains("weather") || lower.contains("temperature") ||
+            lower.contains("forecast") || lower.contains("mausam") || lower.contains("abohawa") ||
+            cleanQuery.contains("আবহাওয়া") || cleanQuery.contains("मौसम")
 
         val normalizedQuery = cleanQuery
-            .replace(Regex("^(?:search\\s+youtube\\s+for|youtube\\s+search|search\\s+the\\s+web\\s+for|search\\s+for|search|find\\s+the|find|google|look\\s+up)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^(?:search\\s+youtube\\s+for|youtube\\s+search|search\\s+the\\s+web\\s+for|search\\s+for|search|find\\s+the|find|google|look\\s+up|what's\\s+the|whats\\s+the)\\s+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s+(?:on|in)\\s+youtube$", RegexOption.IGNORE_CASE), "")
             .trim()
             .ifBlank { cleanQuery }
@@ -141,7 +150,7 @@ class InternetSearchEngine(
                     val top = ytResults.first()
                     return@withContext SearchResponse(
                         query = normalizedQuery,
-                        summary = "Found ${ytResults.size} live YouTube results for \"$normalizedQuery\". Top video: \"${top.title}\" by ${top.source}. Tap any card below to open.",
+                        summary = "Live YouTube search found ${ytResults.size} results for \"$normalizedQuery\". Top video: \"${top.title}\" by ${top.source}.",
                         results = ytResults,
                         engineUsed = "YouTube Live Search",
                         isSuccess = true
@@ -153,11 +162,32 @@ class InternetSearchEngine(
                 val newsResults = searchGoogleNewsRss(normalizedQuery)
                 if (newsResults.isNotEmpty()) {
                     val top = newsResults.first()
+                    val pubNote = if (top.publishedAt.isNotBlank()) " (${top.publishedAt})" else ""
+                    val second = newsResults.getOrNull(1)
+                    val secondText = if (second != null) " Also from ${second.source}: ${second.title}." else ""
                     return@withContext SearchResponse(
                         query = normalizedQuery,
-                        summary = "Here are the latest ${newsResults.size} live news updates for \"$normalizedQuery\". Top headline: ${top.title} (${top.source}).",
+                        summary = "Live news update for \"$normalizedQuery\": ${top.title} — ${top.source}$pubNote.$secondText",
                         results = newsResults,
                         engineUsed = "Google News RSS",
+                        isSuccess = true
+                    )
+                }
+            }
+
+            if (isWeatherQuery) {
+                val weatherInstant = searchDuckDuckGoInstant(normalizedQuery)
+                val weatherWeb = if (weatherInstant.isEmpty()) searchDuckDuckGoHtml(normalizedQuery) else emptyList()
+                val weatherNews = if (weatherInstant.isEmpty() && weatherWeb.isEmpty()) searchGoogleNewsRss(normalizedQuery) else emptyList()
+                val combined = (weatherInstant + weatherWeb + weatherNews).distinctBy { it.url.trim().lowercase(Locale.ROOT) }.take(5)
+                if (combined.isNotEmpty()) {
+                    val top = combined.first()
+                    val snippet = if (top.description.isNotBlank()) " — ${top.description.take(150)}" else ""
+                    return@withContext SearchResponse(
+                        query = normalizedQuery,
+                        summary = "Live weather search from ${top.source}: ${top.title}$snippet",
+                        results = combined,
+                        engineUsed = "Live Weather Search",
                         isSuccess = true
                     )
                 }
@@ -234,7 +264,17 @@ class InternetSearchEngine(
 
     internal fun searchGoogleNewsRss(query: String): List<SearchResultItem> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val url = "$googleNewsBaseUrl?q=$encoded&hl=en-IN&gl=IN&ceid=IN:en"
+        val lower = query.lowercase(Locale.ROOT)
+        val hasBengali = query.any { it in '\u0980'..'\u09FF' } ||
+            lower.contains("bengali") || lower.contains("bangla") || lower.contains("khobor")
+        val hasHindi = query.any { it in '\u0900'..'\u097F' } ||
+            lower.contains("hindi") || lower.contains("khabar")
+        val (hl, ceid) = when {
+            hasBengali -> "bn" to "IN:bn"
+            hasHindi -> "hi" to "IN:hi"
+            else -> "en-IN" to "IN:en"
+        }
+        val url = "$googleNewsBaseUrl?q=$encoded&hl=$hl&gl=IN&ceid=$ceid"
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)

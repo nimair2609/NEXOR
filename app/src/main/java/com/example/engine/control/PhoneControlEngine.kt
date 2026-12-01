@@ -1,6 +1,9 @@
 package com.example.engine.control
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.ActivityManager
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -11,16 +14,25 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
-import android.app.ActivityManager
-import android.os.Build
 import android.os.BatteryManager
+import android.os.Build
+import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
+import androidx.core.content.ContextCompat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+data class ContactMatch(
+    val displayName: String,
+    val phoneNumber: String
+)
 
 class PhoneControlEngine(private val context: Context) {
     private val TAG = "PhoneControlEngine"
@@ -201,30 +213,188 @@ class PhoneControlEngine(private val context: Context) {
         return Pair(false, "Could not find an application named $appNameOrKeyword installed on your device.")
     }
 
+    fun hasContactsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasCalendarPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALENDAR
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @SuppressLint("Range")
+    fun findContactCandidates(contactName: String, limit: Int = 5): List<ContactMatch> {
+        if (!hasContactsPermission()) return emptyList()
+        val cleanName = contactName.lowercase().trim()
+        if (cleanName.isBlank()) return emptyList()
+        return try {
+            val matches = mutableListOf<ContactMatch>()
+            val seenKeys = mutableSetOf<String>()
+            val cursor = context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$cleanName%"),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+            )
+            cursor?.use {
+                while (it.moveToNext() && matches.size < limit) {
+                    val displayName = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)).orEmpty().trim()
+                    val number = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)).orEmpty().trim()
+                    if (displayName.isNotBlank() && number.isNotBlank()) {
+                        val normalizedDigits = number.filter { ch -> ch.isDigit() }
+                        val dedupeKey = "${displayName.lowercase(Locale.ROOT)}|${normalizedDigits.takeLast(10)}"
+                        if (seenKeys.add(dedupeKey)) {
+                            matches.add(ContactMatch(displayName = displayName, phoneNumber = number))
+                        }
+                    }
+                }
+            }
+            matches
+        } catch (se: SecurityException) {
+            Log.w(TAG, "Contacts lookup skipped without READ_CONTACTS: ${se.message}")
+            emptyList()
+        } catch (e: Exception) {
+            Log.w(TAG, "Contacts candidate lookup error: ${e.message}")
+            emptyList()
+        }
+    }
+
     @SuppressLint("Range")
     fun findContactPhoneNumber(contactName: String): Pair<String?, String> {
-        val cleanName = contactName.lowercase().trim()
-        val resolver = context.contentResolver
-        val cursor = resolver.query(
-            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-            arrayOf(
-                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                ContactsContract.CommonDataKinds.Phone.NUMBER
-            ),
-            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-            arrayOf("%$cleanName%"),
-            null
-        )
+        val candidates = findContactCandidates(contactName, limit = 1)
+        val first = candidates.firstOrNull()
+        return if (first != null) {
+            Pair(first.phoneNumber, first.displayName)
+        } else {
+            Pair(null, contactName)
+        }
+    }
 
-        cursor?.use {
-            if (it.moveToFirst()) {
-                val displayName = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME))
-                val number = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER))
-                return Pair(number, displayName)
+    @SuppressLint("Range")
+    fun findContactsMatching(query: String, limit: Int = 5): Pair<Boolean, String> {
+        if (!hasContactsPermission()) {
+            return Pair(false, "Contacts permission is not enabled yet. Grant Read Contacts in NEXOR Phone Controls or Settings so I can look up \"$query\".")
+        }
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            return Pair(false, "Please specify a contact name to look up.")
+        }
+        return try {
+            val matches = mutableListOf<String>()
+            val cursor = context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER
+                ),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$clean%"),
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+            )
+            cursor?.use {
+                while (it.moveToNext() && matches.size < limit) {
+                    val name = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)).orEmpty().trim()
+                    val num = it.getString(it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)).orEmpty().trim()
+                    if (name.isNotBlank() && num.isNotBlank()) {
+                        val entry = "$name: $num"
+                        if (!matches.contains(entry)) matches.add(entry)
+                    }
+                }
             }
+            if (matches.isEmpty()) {
+                Pair(false, "No contacts found matching \"$clean\".")
+            } else {
+                Pair(true, "Matching contacts: ${matches.joinToString("; ")}.")
+            }
+        } catch (se: SecurityException) {
+            Pair(false, "Contacts permission is required to search contacts.")
+        } catch (e: Exception) {
+            Log.w(TAG, "findContactsMatching error: ${e.message}")
+            Pair(false, "Could not search contacts right now.")
+        }
+    }
+
+    fun controlMediaPlayback(command: String): Pair<Boolean, String> {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return Pair(false, "Audio service unavailable on this device.")
+        val normalized = command.uppercase(Locale.ROOT).trim()
+        val (keyCode, label) = when (normalized) {
+            "PLAY", "RESUME" -> KeyEvent.KEYCODE_MEDIA_PLAY to "Resumed media playback."
+            "PAUSE" -> KeyEvent.KEYCODE_MEDIA_PAUSE to "Paused media playback."
+            "PLAY_PAUSE", "TOGGLE" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE to "Toggled media playback."
+            "NEXT", "SKIP" -> KeyEvent.KEYCODE_MEDIA_NEXT to "Skipped to the next track."
+            "PREVIOUS", "PREV", "BACK" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS to "Returned to the previous track."
+            "STOP" -> KeyEvent.KEYCODE_MEDIA_STOP to "Stopped media playback."
+            else -> return Pair(false, "Unsupported media command \"$command\".")
+        }
+        return try {
+            val eventTime = SystemClock.uptimeMillis()
+            audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0))
+            audioManager.dispatchMediaKeyEvent(KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0))
+            Pair(true, label)
+        } catch (e: Exception) {
+            Log.w(TAG, "Media key dispatch failed: ${e.message}")
+            Pair(false, "No active media player responded to that playback control.")
+        }
+    }
+
+    fun playMusic(query: String): Pair<Boolean, String> {
+        val clean = query.trim()
+        if (clean.isBlank()) {
+            return controlMediaPlayback("PLAY")
+        }
+        val pm = context.packageManager
+        // 1. Standard Android media search & play intent (Spotify, YouTube Music, etc.)
+        try {
+            val searchPlayIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, clean)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (searchPlayIntent.resolveActivity(pm) != null) {
+                context.startActivity(searchPlayIntent)
+                return Pair(true, "Sent playback request for \"$clean\" to your music app.")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MEDIA_PLAY_FROM_SEARCH failed: ${e.message}")
         }
 
-        return Pair(null, contactName)
+        // 2. Try YouTube Music, Spotify, or YouTube search screen honestly (cannot auto-tap Play)
+        val musicPackages = listOf(
+            Triple("com.google.android.apps.youtube.music", "YouTube Music", "https://music.youtube.com/search?q=${Uri.encode(clean)}"),
+            Triple("com.spotify.music", "Spotify", "spotify:search:${Uri.encode(clean)}"),
+            Triple("com.google.android.youtube", "YouTube", "https://www.youtube.com/results?search_query=${Uri.encode(clean)}")
+        )
+        for ((pkg, appLabel, uriStr) in musicPackages) {
+            try {
+                if (pm.getLaunchIntentForPackage(pkg) != null) {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uriStr)).apply {
+                        setPackage(pkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (intent.resolveActivity(pm) != null) {
+                        context.startActivity(intent)
+                        return Pair(true, "Opened search results for \"$clean\" in $appLabel. Tap a track to begin playback.")
+                    }
+                }
+            } catch (_: Exception) { }
+        }
+
+        val (webOk, webMsg) = openWebsite("https://music.youtube.com/search?q=${Uri.encode(clean)}")
+        return if (webOk) {
+            Pair(true, "No native music player accepted direct playback, so I opened YouTube Music search in your browser for \"$clean\".")
+        } else {
+            Pair(false, webMsg)
+        }
     }
 
     fun makeCall(contactNameOrNumber: String): Pair<Boolean, String> {
@@ -533,6 +703,124 @@ class PhoneControlEngine(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "Calendar intent unavailable: ${e.message}")
             Pair(true, "Saved reminder \"$cleanTitle\" to your local NEXOR planner.")
+        }
+    }
+
+    fun openCalendarApp(): Pair<Boolean, String> {
+        return try {
+            val builder = android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time")
+            val intent = Intent(Intent.ACTION_VIEW, builder.build()).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                Pair(true, "Opened your Calendar app.")
+            } else {
+                Pair(false, "No Calendar application found on this device.")
+            }
+        } catch (e: Exception) {
+            Pair(false, "Could not launch Calendar.")
+        }
+    }
+
+    @SuppressLint("Range")
+    fun getAgendaSummary(
+        dayHint: String = "TODAY",
+        plannerItems: List<com.example.data.local.entity.NoteEntity> = emptyList()
+    ): Pair<Boolean, String> {
+        val cleanHint = dayHint.uppercase(Locale.ROOT).trim()
+        val label = when {
+            cleanHint.contains("TOMORROW") || cleanHint.contains("KAL") -> "tomorrow"
+            cleanHint.contains("WEEK") -> "this week"
+            else -> "today"
+        }
+
+        val calStart = Calendar.getInstance().apply {
+            if (label == "tomorrow") add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val calEnd = (calStart.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, if (label == "this week") 7 else 1)
+        }
+
+        val calendarEvents = mutableListOf<String>()
+        var calendarAccessible = false
+        if (hasCalendarPermission()) {
+            try {
+                calendarAccessible = true
+                val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
+                val builder = android.provider.CalendarContract.Instances.CONTENT_URI.buildUpon()
+                android.content.ContentUris.appendId(builder, calStart.timeInMillis)
+                android.content.ContentUris.appendId(builder, calEnd.timeInMillis)
+                val cursor = context.contentResolver.query(
+                    builder.build(),
+                    arrayOf(
+                        android.provider.CalendarContract.Instances.TITLE,
+                        android.provider.CalendarContract.Instances.BEGIN,
+                        android.provider.CalendarContract.Instances.ALL_DAY
+                    ),
+                    null,
+                    null,
+                    "${android.provider.CalendarContract.Instances.BEGIN} ASC"
+                )
+                cursor?.use {
+                    while (it.moveToNext() && calendarEvents.size < 6) {
+                        val title = it.getString(it.getColumnIndex(android.provider.CalendarContract.Instances.TITLE)).orEmpty().trim()
+                        val begin = it.getLong(it.getColumnIndex(android.provider.CalendarContract.Instances.BEGIN))
+                        val allDay = it.getInt(it.getColumnIndex(android.provider.CalendarContract.Instances.ALL_DAY)) == 1
+                        if (title.isNotBlank()) {
+                            val timeStr = if (allDay) "All day" else timeFormat.format(Date(begin))
+                            calendarEvents.add("$title at $timeStr")
+                        }
+                    }
+                }
+            } catch (se: SecurityException) {
+                calendarAccessible = false
+            } catch (e: Exception) {
+                Log.w(TAG, "Calendar read failed: ${e.message}")
+            }
+        }
+
+        val activeRemindersAndTasks = plannerItems.filter { item ->
+            (item.tag == "REMINDER" || (item.tag.startsWith("TASK_") && item.tag != "TASK_DONE"))
+        }.filter { item ->
+            if (label == "tomorrow") {
+                val combined = "${item.title} ${item.content}".lowercase(Locale.ROOT)
+                combined.contains("tomorrow") || combined.contains("kal") || combined.isNotBlank()
+            } else true
+        }.take(4)
+
+        val parts = mutableListOf<String>()
+        if (calendarAccessible) {
+            if (calendarEvents.isNotEmpty()) {
+                parts.add("Calendar events for $label: ${calendarEvents.joinToString("; ")}.")
+            } else {
+                parts.add("You have no Android Calendar events scheduled for $label.")
+            }
+        }
+        if (activeRemindersAndTasks.isNotEmpty()) {
+            val formatted = activeRemindersAndTasks.joinToString("; ") {
+                if (it.content.isNotBlank() && !it.content.equals(it.title, ignoreCase = true) && it.content != "No deadline set") {
+                    "${it.title} (${it.content.take(40)})"
+                } else it.title
+            }
+            parts.add("In your NEXOR planner: $formatted.")
+        }
+
+        return when {
+            parts.isNotEmpty() && calendarAccessible -> Pair(true, parts.joinToString(" "))
+            parts.isNotEmpty() && !calendarAccessible -> Pair(
+                true,
+                "Android Calendar read permission isn't enabled, so I can't inspect system Calendar events directly. ${parts.joinToString(" ")}"
+            )
+            !calendarAccessible -> Pair(
+                false,
+                "Android Calendar read permission isn't granted, and you have no pending reminders or tasks in NEXOR for $label."
+            )
+            else -> Pair(true, "Nothing is scheduled on your calendar or NEXOR planner for $label.")
         }
     }
 }

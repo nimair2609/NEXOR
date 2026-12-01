@@ -23,6 +23,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -39,6 +42,10 @@ class NexorVoiceService : Service() {
         const val ACTION_START = "com.example.ACTION_START_VOICE_SERVICE"
         const val ACTION_STOP = "com.example.ACTION_STOP_VOICE_SERVICE"
         const val ACTION_MUTE_MIC = "com.example.ACTION_MUTE_MIC"
+        const val EXTRA_USER_STOPPED = "extra_user_stopped"
+
+        private val _isServiceRunning = MutableStateFlow(false)
+        val isServiceRunning: StateFlow<Boolean> = _isServiceRunning.asStateFlow()
     }
 
     override fun onCreate() {
@@ -60,6 +67,11 @@ class NexorVoiceService : Service() {
 
         when (intent.action) {
             ACTION_STOP -> {
+                if (intent.getBooleanExtra(EXTRA_USER_STOPPED, false)) {
+                    serviceScope.launch {
+                        (application as? NexorApplication)?.preferencesRepository?.updateWakeWordEnabled(false)
+                    }
+                }
                 stopForegroundService()
                 return START_NOT_STICKY
             }
@@ -74,11 +86,13 @@ class NexorVoiceService : Service() {
                 // Verify RECORD_AUDIO runtime permission before attempting to launch microphone FGS
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     Log.w(TAG, "Cannot start microphone foreground service: RECORD_AUDIO permission not granted")
+                    _isServiceRunning.value = false
                     stopSelf()
                     return START_NOT_STICKY
                 }
 
                 val started = startForegroundServiceWithNotification()
+                _isServiceRunning.value = started
                 if (started) {
                     serviceScope.launch {
                         val app = application as? NexorApplication
@@ -121,14 +135,24 @@ class NexorVoiceService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
 
+            val stopIntent = Intent(this, NexorVoiceService::class.java).apply {
+                action = ACTION_STOP
+                putExtra(EXTRA_USER_STOPPED, true)
+            }
+            val pendingStopIntent = PendingIntent.getService(
+                this, 2, stopIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+
             val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle("NEXOR Voice Guard Active")
-                .setContentText("Listening for \"Hey NR\" • NR Group Personal Assistant")
+                .setContentText("Microphone standby for \"Hey NR\" • Tap to open or stop")
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentIntent(pendingOpenIntent)
                 .setOngoing(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
-                .addAction(android.R.drawable.ic_lock_power_off, "Mute Mic", pendingMuteIntent)
+                .addAction(android.R.drawable.ic_lock_silent_mode, "Mute Mic", pendingMuteIntent)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", pendingStopIntent)
                 .build()
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -159,6 +183,7 @@ class NexorVoiceService : Service() {
     }
 
     private fun stopForegroundService() {
+        _isServiceRunning.value = false
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
@@ -191,6 +216,7 @@ class NexorVoiceService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        _isServiceRunning.value = false
         try {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()

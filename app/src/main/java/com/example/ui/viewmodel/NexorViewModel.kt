@@ -23,9 +23,11 @@ import com.example.data.local.entity.VoiceProfileEntity
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
+import com.example.data.model.PermissionPromptRequest
 import com.example.data.repository.NexorSettings
 import com.example.engine.voice.SpeakerVerifier
 import com.example.service.NexorAccessibilityService
+import com.example.service.NexorVoiceService
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -164,6 +166,11 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     val elevenLabsTestResult = MutableStateFlow<ElevenLabsTtsEngine.ConnectionTestResult?>(null)
     val backupRestoreStatus = MutableStateFlow<String?>(null)
 
+    val isVoiceServiceRunning: StateFlow<Boolean> = NexorVoiceService.isServiceRunning
+
+    private val _pendingPermissionPrompt = MutableStateFlow<PermissionPromptRequest?>(null)
+    val pendingPermissionPrompt: StateFlow<PermissionPromptRequest?> = _pendingPermissionPrompt.asStateFlow()
+
     // Temporary enrollment storage
     private val enrollmentPitchSamples = mutableListOf<Float>()
     private val enrollmentCentroidSamples = mutableListOf<Float>()
@@ -181,8 +188,68 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             current == AssistantVisualState.LISTENING -> orchestrator.stopManualListening()
             current == AssistantVisualState.SPEAKING || status.isTtsSpeaking || status.isTtsPaused ->
                 orchestrator.interruptSpeakingAndListen()
+            !hasRecordAudioPermission() -> {
+                _pendingPermissionPrompt.value = PermissionPromptRequest(
+                    permissionType = "RECORD_AUDIO",
+                    title = "Microphone Access for Voice Control",
+                    rationale = "NEXOR uses the microphone only when you tap the orb or enable \"Hey NR\" listening, keeping standby audio local.",
+                    androidPermissions = listOf(Manifest.permission.RECORD_AUDIO)
+                )
+            }
             else -> orchestrator.startManualListening()
         }
+    }
+
+    fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun requestPermissionPrompt(request: PermissionPromptRequest) {
+        _pendingPermissionPrompt.value = request
+    }
+
+    fun dismissPermissionPrompt() {
+        _pendingPermissionPrompt.value = null
+    }
+
+    fun confirmEnableWakeWordAfterPermission() {
+        viewModelScope.launch {
+            if (hasRecordAudioPermission()) {
+                prefsRepo.updateWakeWordEnabled(true)
+                orchestrator.onAudioPermissionGranted()
+                startVoiceServiceInternal()
+            }
+            _pendingPermissionPrompt.value = null
+            refreshDiagnostics()
+        }
+    }
+
+    private fun startVoiceServiceInternal() {
+        val ctx = getApplication<Application>()
+        if (!hasRecordAudioPermission()) return
+        val intent = Intent(ctx, NexorVoiceService::class.java).apply {
+            action = NexorVoiceService.ACTION_START
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun stopVoiceServiceInternal() {
+        val ctx = getApplication<Application>()
+        val intent = Intent(ctx, NexorVoiceService::class.java).apply {
+            action = NexorVoiceService.ACTION_STOP
+        }
+        try {
+            ctx.startService(intent)
+        } catch (_: Exception) { }
     }
 
     fun onEmergencyMuteTapped() {
@@ -220,6 +287,12 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                     _enrollmentState.value = _enrollmentState.value.copy(
                         isRecording = false,
                         statusMessage = "Microphone permission is required for voice enrollment. Please grant mic access."
+                    )
+                    _pendingPermissionPrompt.value = PermissionPromptRequest(
+                        permissionType = "RECORD_AUDIO",
+                        title = "Microphone Access for Voice Enrollment",
+                        rationale = "NEXOR needs temporary microphone access to record 3 local voice samples and build your on-device speaker profile.",
+                        androidPermissions = listOf(Manifest.permission.RECORD_AUDIO)
                     )
                 }
                 return@launch
@@ -415,8 +488,28 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateWakeWordEnabled(enabled: Boolean) {
+        if (enabled && !hasRecordAudioPermission()) {
+            val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(getApplication(), Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            _pendingPermissionPrompt.value = PermissionPromptRequest(
+                permissionType = "WAKE_GUARD_PERMS",
+                title = "Enable Hands-Free \"Hey NR\" Guard",
+                rationale = "Microphone access lets NEXOR detect \"Hey NR\" locally, and Notifications permission displays the mandatory active-mic indicator while running in background or screen-off.",
+                androidPermissions = perms
+            )
+            return
+        }
         viewModelScope.launch {
             prefsRepo.updateWakeWordEnabled(enabled)
+            if (enabled) {
+                startVoiceServiceInternal()
+            } else {
+                stopVoiceServiceInternal()
+            }
         }
     }
 
@@ -1062,6 +1155,20 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefsRepo.updatePreferredResponseLanguage(lang) }
     }
 
+    fun updateResponseStyle(style: String) {
+        viewModelScope.launch {
+            prefsRepo.updateResponseStyle(style)
+            privacyAuditRepo.logEvent("RESPONSE_STYLE_UPDATED", "Updated spoken response style to $style")
+        }
+    }
+
+    fun buildBatteryOptimizationIntent(): Intent {
+        val pkg = app.packageName
+        return Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$pkg")
+        }
+    }
+
     fun updateTtsVoiceName(voiceName: String) {
         viewModelScope.launch { prefsRepo.updateTtsVoiceName(voiceName) }
     }
@@ -1081,6 +1188,14 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateElevenLabsVoiceId(voiceId: String) {
+        viewModelScope.launch {
+            prefsRepo.updateElevenLabsVoiceId(voiceId)
+            elevenLabsTestResult.value = null
+            privacyAuditRepo.logEvent("ELEVENLABS_VOICE_UPDATED", "Updated ElevenLabs Voice ID preference")
+        }
+    }
+
     fun updateElevenLabsModelId(modelId: String) {
         viewModelScope.launch {
             prefsRepo.updateElevenLabsModelId(modelId)
@@ -1093,7 +1208,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun testElevenLabsVoiceConnection(
         customBackendUrl: String? = null,
-        customModelId: String? = null
+        customModelId: String? = null,
+        customVoiceId: String? = null
     ) {
         viewModelScope.launch {
             isTestingElevenLabs.value = true
@@ -1101,16 +1217,19 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             val targetUrl = customBackendUrl?.trim() ?: currentSettings.elevenLabsBackendUrl
             val targetModel = customModelId?.trim()?.ifBlank { currentSettings.elevenLabsModelId }
                 ?: currentSettings.elevenLabsModelId
+            val targetVoice = customVoiceId?.trim()?.ifBlank { currentSettings.elevenLabsVoiceId }
+                ?: currentSettings.elevenLabsVoiceId
 
             val result = orchestrator.elevenLabsTts.testVoiceConnection(
                 backendUrl = targetUrl,
-                modelId = targetModel
+                modelId = targetModel,
+                voiceId = targetVoice
             )
             elevenLabsTestResult.value = result
             isTestingElevenLabs.value = false
             privacyAuditRepo.logEvent(
                 "ELEVENLABS_VOICE_TEST",
-                "Voice ${ElevenLabsTtsEngine.LOCKED_VOICE_ID} test success=${result.success}: ${result.message}"
+                "Voice ${ElevenLabsTtsEngine.resolveVoiceId(targetVoice)} test success=${result.success}: ${result.message}"
             )
         }
     }

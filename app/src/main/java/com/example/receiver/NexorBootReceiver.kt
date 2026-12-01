@@ -24,14 +24,6 @@ class NexorBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null || intent?.action != Intent.ACTION_BOOT_COMPLETED) return
 
-        // On Android 14+ (API 34+ / targetSdk 36), starting a microphone foreground service from
-        // the background (including BOOT_COMPLETED) is strictly prohibited by Android OS.
-        // The service will start cleanly when the user opens the application.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Log.d(TAG, "Skipping background microphone FGS start on Android 14+; service will start upon UI launch.")
-            return
-        }
-
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             Log.d(TAG, "RECORD_AUDIO not granted on boot; skipping service start.")
             return
@@ -41,19 +33,68 @@ class NexorBootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val settings = app.preferencesRepository.settingsFlow.first()
-                if (settings.wakeWordEnabled && !settings.emergencyMicMute) {
-                    val serviceIntent = Intent(context, NexorVoiceService::class.java).apply {
-                        action = NexorVoiceService.ACTION_START
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        context.startForegroundService(serviceIntent)
+                if (!settings.wakeWordEnabled || settings.emergencyMicMute) return@launch
+
+                // Android 14+ (API 34+) prohibits starting FOREGROUND_SERVICE_TYPE_MICROPHONE directly
+                // from BOOT_COMPLETED. Post a quiet tap-to-resume notification instead when permitted.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    val hasPostNotif = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasPostNotif) {
+                        postBootResumeNotification(context)
                     } else {
-                        context.startService(serviceIntent)
+                        Log.d(TAG, "Android 14+ boot detected; mic FGS resumes when user opens NEXOR.")
                     }
+                    return@launch
+                }
+
+                val serviceIntent = Intent(context, NexorVoiceService::class.java).apply {
+                    action = NexorVoiceService.ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(serviceIntent)
+                } else {
+                    context.startService(serviceIntent)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to start NexorVoiceService on boot", e)
+                Log.w(TAG, "Failed to handle NexorVoiceService on boot", e)
             }
+        }
+    }
+
+    private fun postBootResumeNotification(context: Context) {
+        try {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = android.app.NotificationChannel(
+                    NexorVoiceService.CHANNEL_ID,
+                    "NEXOR Always-On Voice Guard",
+                    android.app.NotificationManager.IMPORTANCE_LOW
+                )
+                nm.createNotificationChannel(channel)
+            }
+            val launchIntent = Intent(context, com.example.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pending = android.app.PendingIntent.getActivity(
+                context,
+                1002,
+                launchIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = androidx.core.app.NotificationCompat.Builder(context, NexorVoiceService.CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("NEXOR \"Hey NR\" Ready to Resume")
+                .setContentText("Android paused background mic on reboot. Tap to resume hands-free listening.")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setPriority(androidx.core.app.NotificationCompat.PRIORITY_LOW)
+                .build()
+            nm.notify(1002, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not post boot resume notification", e)
         }
     }
 }

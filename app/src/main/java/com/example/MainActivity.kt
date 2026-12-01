@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,11 +61,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -134,9 +136,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refreshDiagnostics()
+        val currentSettings = viewModel.settings.value
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             viewModel.onAudioPermissionGranted()
-            startVoiceBackgroundService()
+            if (currentSettings.wakeWordEnabled && !currentSettings.emergencyMicMute) {
+                startVoiceBackgroundService()
+            }
         }
     }
 
@@ -168,27 +173,23 @@ fun MainAppContent(
     var showPrivacyDashboard by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
     val settings by viewModel.settings.collectAsState()
+    val pendingPrompt by viewModel.pendingPermissionPrompt.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         viewModel.refreshDiagnostics()
-        if (permissions[Manifest.permission.RECORD_AUDIO] == true) {
+        val micGranted = permissions[Manifest.permission.RECORD_AUDIO] == true ||
+            viewModel.hasRecordAudioPermission()
+        val promptType = pendingPrompt?.permissionType
+        if (micGranted) {
             viewModel.onAudioPermissionGranted()
-            onStartVoiceService()
+            if (promptType == "WAKE_GUARD_PERMS") {
+                viewModel.confirmEnableWakeWordAfterPermission()
+                onStartVoiceService()
+            }
         }
-    }
-
-    LaunchedEffect(Unit) {
-        val permissions = mutableListOf(
-            Manifest.permission.RECORD_AUDIO,
-            Manifest.permission.READ_CONTACTS,
-            Manifest.permission.CALL_PHONE
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        permissionLauncher.launch(permissions.toTypedArray())
+        viewModel.dismissPermissionPrompt()
     }
 
     if (!showPrivacyDashboard && selectedTab != NexorTab.ASSISTANT) {
@@ -332,10 +333,12 @@ fun MainAppContent(
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Text(
-                                text = if (settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true)) {
-                                    "Voice: P1bg08…"
-                                } else {
-                                    "Android TTS"
+                                text = when {
+                                    settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true) ->
+                                        "Voice: ${settings.elevenLabsVoiceId.take(6)}…"
+                                    settings.ttsProvider.equals("SARVAM_TTS", ignoreCase = true) ->
+                                        "Sarvam TTS"
+                                    else -> "Android TTS"
                                 },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -441,6 +444,32 @@ fun MainAppContent(
                     Spacer(modifier = Modifier.height(16.dp))
                 }
             }
+        }
+
+        pendingPrompt?.let { req ->
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissPermissionPrompt() },
+                title = { Text(req.title, fontWeight = FontWeight.Bold) },
+                text = { Text(req.rationale, fontSize = 13.sp, lineHeight = 19.sp) },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            if (req.androidPermissions.isNotEmpty()) {
+                                permissionLauncher.launch(req.androidPermissions.toTypedArray())
+                            } else {
+                                viewModel.dismissPermissionPrompt()
+                            }
+                        }
+                    ) {
+                        Text("Continue")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissPermissionPrompt() }) {
+                        Text("Not Now")
+                    }
+                }
+            )
         }
     }
 }

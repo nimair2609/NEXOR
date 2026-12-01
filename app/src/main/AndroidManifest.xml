@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
 
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -57,9 +58,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Voice search intent filter -->
+            <!-- Voice search & Android digital assistant intent filters -->
             <intent-filter>
                 <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -80,7 +85,7 @@
             </intent-filter>
         </service>
 
-        <!-- Accessibility Service for WhatsApp messaging automation (opt-in) -->
+        <!-- Accessibility Service for optional voice-triggered global navigation (Home/Back/Recents) -->
         <service
             android:name=".service.NexorAccessibilityService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

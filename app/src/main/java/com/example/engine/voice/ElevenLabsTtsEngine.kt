@@ -64,8 +64,14 @@ class ElevenLabsTtsEngine(
     companion object {
         private const val TAG = "ElevenLabsTtsEngine"
 
-        // Required fixed voice ID for NEXOR — must never be replaced with another voice
+        // Default voice ID for NEXOR (also used when user leaves custom Voice ID blank)
         const val LOCKED_VOICE_ID = "P1bg08DkjqiVEzOn76yG"
+        private val VOICE_ID_REGEX = Regex("^[A-Za-z0-9]{10,40}$")
+
+        fun resolveVoiceId(rawVoiceId: String?): String {
+            val clean = rawVoiceId?.trim().orEmpty()
+            return if (clean.matches(VOICE_ID_REGEX)) clean else LOCKED_VOICE_ID
+        }
 
         // Official ElevenLabs multilingual models supporting English and Hindi/Hinglish
         const val MODEL_MULTILINGUAL_V2 = "eleven_multilingual_v2"
@@ -155,34 +161,69 @@ class ElevenLabsTtsEngine(
         return if (clean in SUPPORTED_MODELS) clean else MODEL_MULTILINGUAL_V2
     }
 
-    fun buildStreamUrl(validatedBaseUrl: String): String {
+    fun resolveVoiceId(rawVoiceId: String?): String = Companion.resolveVoiceId(rawVoiceId)
+
+    /**
+     * Validates whether the configured ElevenLabs model & voice reliably support the target language/script.
+     * Standard ElevenLabs multilingual v2 / flash v2.5 support English, Hindi, and Hinglish well,
+     * while Bengali script/speech is routed to Sarvam Bulbul or Android TTS for accurate pronunciation.
+     */
+    fun validateLanguageSupport(
+        languageCode: String,
+        text: String,
+        modelId: String = MODEL_MULTILINGUAL_V2
+    ): Pair<Boolean, String> {
+        val activeModel = normalizeModelId(modelId)
+        val hasBengaliScript = text.any { it in '\u0980'..'\u09FF' }
+        val isBengaliLang = languageCode.equals("bn-IN", ignoreCase = true) || languageCode.equals("bn", ignoreCase = true)
+        if (hasBengaliScript || isBengaliLang) {
+            return Pair(
+                false,
+                "ElevenLabs ($activeModel) does not reliably support Bengali pronunciation; using Sarvam / Android TTS fallback."
+            )
+        }
+        return Pair(true, "Supported on $activeModel (English/Hindi/Hinglish; pronunciation depends on selected voice).")
+    }
+
+    private fun isNetlifyFunctionUrl(cleanBaseUrl: String): Boolean {
+        val lower = cleanBaseUrl.lowercase(Locale.ROOT)
+        return lower.contains("/.netlify/functions/") || lower.endsWith("/elevenlabs")
+    }
+
+    fun buildStreamUrl(validatedBaseUrl: String, voiceId: String = LOCKED_VOICE_ID): String {
         val clean = validatedBaseUrl.trim().trimEnd('/')
-        return if (clean.endsWith("/v1")) {
-            "$clean/text-to-speech/$LOCKED_VOICE_ID/stream?output_format=$DEFAULT_OUTPUT_FORMAT&optimize_streaming_latency=$STREAM_LATENCY_OPTIMIZATION"
-        } else {
-            "$clean/api/tts/stream"
+        val resolvedVoice = resolveVoiceId(voiceId)
+        return when {
+            clean.endsWith("/v1") ->
+                "$clean/text-to-speech/$resolvedVoice/stream?output_format=$DEFAULT_OUTPUT_FORMAT&optimize_streaming_latency=$STREAM_LATENCY_OPTIMIZATION"
+            isNetlifyFunctionUrl(clean) -> clean
+            else -> "$clean/api/tts/stream"
         }
     }
 
-    fun buildTestUrl(validatedBaseUrl: String): String {
+    fun buildTestUrl(validatedBaseUrl: String, voiceId: String = LOCKED_VOICE_ID): String {
         val clean = validatedBaseUrl.trim().trimEnd('/')
-        return if (clean.endsWith("/v1")) {
-            "$clean/voices/$LOCKED_VOICE_ID"
-        } else {
-            "$clean/api/tts/test?voice_id=$LOCKED_VOICE_ID"
+        val resolvedVoice = resolveVoiceId(voiceId)
+        return when {
+            clean.endsWith("/v1") -> "$clean/voices/$resolvedVoice"
+            isNetlifyFunctionUrl(clean) -> "$clean?action=test&voice_id=$resolvedVoice"
+            else -> "$clean/api/tts/test?voice_id=$resolvedVoice"
         }
     }
 
     fun buildStreamRequestPayload(
         text: String,
         modelId: String = MODEL_MULTILINGUAL_V2,
-        speechRate: Float = 0.92f
+        speechRate: Float = 0.92f,
+        voiceId: String = LOCKED_VOICE_ID
     ): JSONObject {
         val activeModel = normalizeModelId(modelId)
+        val resolvedVoice = resolveVoiceId(voiceId)
         val clampedSpeed = speechRate.coerceIn(0.75f, 1.25f).toDouble()
         return JSONObject().apply {
             put("text", text)
-            put("voice_id", LOCKED_VOICE_ID)
+            put("voice_id", resolvedVoice)
+            put("voiceId", resolvedVoice)
             put("model_id", activeModel)
             put("output_format", DEFAULT_OUTPUT_FORMAT)
             put("optimize_streaming_latency", STREAM_LATENCY_OPTIMIZATION)
@@ -314,8 +355,8 @@ class ElevenLabsTtsEngine(
     }
 
     /**
-     * Streams Gemini/NEXOR speech audio from the secure ElevenLabs backend proxy using
-     * locked voice P1bg08DkjqiVEzOn76yG and the configured multilingual model.
+     * Streams speech audio from the secure ElevenLabs backend proxy or Netlify Function
+     * using the configured Voice ID (defaults to P1bg08DkjqiVEzOn76yG) and multilingual model.
      */
     fun speakStreaming(
         scope: CoroutineScope,
@@ -323,6 +364,7 @@ class ElevenLabsTtsEngine(
         text: String,
         modelId: String = MODEL_MULTILINGUAL_V2,
         speechRate: Float = 0.92f,
+        voiceId: String = LOCKED_VOICE_ID,
         onStateChanged: (PlaybackState) -> Unit = {},
         onStart: () -> Unit = {},
         onDone: () -> Unit = {},
@@ -341,6 +383,7 @@ class ElevenLabsTtsEngine(
             return
         }
         val validatedBase = urlValidation.getOrThrow()
+        val resolvedVoice = resolveVoiceId(voiceId)
 
         val chunks = splitIntoStreamingChunks(text)
         if (chunks.isEmpty()) {
@@ -362,12 +405,12 @@ class ElevenLabsTtsEngine(
             var startedCallbackFired = false
             try {
                 val appCheckToken = appCheckTokenProvider()
-                val streamUrl = buildStreamUrl(validatedBase)
+                val streamUrl = buildStreamUrl(validatedBase, resolvedVoice)
                 val activeModel = normalizeModelId(modelId)
 
                 // Pipeline sentence chunk fetching so chunk i+1 streams while chunk i plays
                 var currentDeferred: Deferred<Result<StreamedAudioChunk>> = async {
-                    fetchAudioChunk(streamUrl, chunks.first(), activeModel, speechRate, appCheckToken)
+                    fetchAudioChunk(streamUrl, chunks.first(), activeModel, speechRate, resolvedVoice, appCheckToken)
                 }
 
                 for (i in chunks.indices) {
@@ -383,7 +426,7 @@ class ElevenLabsTtsEngine(
 
                     val nextDeferred = if (i + 1 < chunks.size) {
                         async {
-                            fetchAudioChunk(streamUrl, chunks[i + 1], activeModel, speechRate, appCheckToken)
+                            fetchAudioChunk(streamUrl, chunks[i + 1], activeModel, speechRate, resolvedVoice, appCheckToken)
                         }
                     } else null
 
@@ -465,9 +508,10 @@ class ElevenLabsTtsEngine(
         chunkText: String,
         modelId: String,
         speechRate: Float,
+        voiceId: String,
         appCheckToken: String?
     ): Result<StreamedAudioChunk> {
-        val payloadJson = buildStreamRequestPayload(chunkText, modelId, speechRate)
+        val payloadJson = buildStreamRequestPayload(chunkText, modelId, speechRate, voiceId)
         val reqBuilder = Request.Builder()
             .url(streamUrl)
             .addHeader("Accept", "audio/mpeg, audio/pcm, application/json")
@@ -747,20 +791,23 @@ class ElevenLabsTtsEngine(
     }
 
     /**
-     * Real connection & voice verification test against the secure ElevenLabs backend proxy.
-     * Verifies locked Voice ID P1bg08DkjqiVEzOn76yG and reports detailed latency & error diagnostics.
+     * Real connection & voice verification test against the secure ElevenLabs backend proxy or Netlify Function.
+     * Verifies configured Voice ID (defaults to P1bg08DkjqiVEzOn76yG) and reports latency & diagnostics.
      */
     suspend fun testVoiceConnection(
         backendUrl: String,
-        modelId: String = MODEL_MULTILINGUAL_V2
+        modelId: String = MODEL_MULTILINGUAL_V2,
+        voiceId: String = LOCKED_VOICE_ID
     ): ConnectionTestResult = withContext(Dispatchers.IO) {
         val activeModel = normalizeModelId(modelId)
+        val expectedVoice = resolveVoiceId(voiceId)
         val trimmedUrl = backendUrl.trim()
         if (trimmedUrl.isBlank()) {
             return@withContext ConnectionTestResult(
                 success = false,
+                voiceId = expectedVoice,
                 modelId = activeModel,
-                message = "ElevenLabs backend proxy URL is not set. Deploy /backend with ELEVENLABS_API_KEY and enter its HTTPS endpoint."
+                message = "ElevenLabs proxy URL is not set. Deploy netlify/functions/elevenlabs.mjs or /backend with ELEVENLABS_API_KEY and enter its HTTPS URL."
             )
         }
 
@@ -768,13 +815,14 @@ class ElevenLabsTtsEngine(
         if (urlValidation.isFailure) {
             return@withContext ConnectionTestResult(
                 success = false,
+                voiceId = expectedVoice,
                 modelId = activeModel,
                 message = urlValidation.exceptionOrNull()?.message ?: "Invalid backend proxy URL."
             )
         }
 
         val validatedBase = urlValidation.getOrThrow()
-        val testUrl = buildTestUrl(validatedBase)
+        val testUrl = buildTestUrl(validatedBase, expectedVoice)
         val appCheckToken = appCheckTokenProvider()
         val startMs = System.currentTimeMillis()
 
@@ -794,26 +842,27 @@ class ElevenLabsTtsEngine(
                 if (!response.isSuccessful) {
                     return@withContext ConnectionTestResult(
                         success = false,
+                        voiceId = expectedVoice,
                         modelId = activeModel,
                         latencyMs = latency,
                         httpStatus = response.code,
-                        message = formatHttpError(response.code, rawBody)
+                        message = formatHttpError(response.code, rawBody, expectedVoice)
                     )
                 }
 
                 val json = try { JSONObject(rawBody) } catch (_: Exception) { null }
                 val returnedVoiceId = json?.optString("voiceId")?.ifBlank { null }
                     ?: json?.optString("voice_id")?.ifBlank { null }
-                    ?: LOCKED_VOICE_ID
+                    ?: expectedVoice
 
-                if (returnedVoiceId != LOCKED_VOICE_ID) {
+                if (returnedVoiceId != expectedVoice) {
                     return@withContext ConnectionTestResult(
                         success = false,
                         voiceId = returnedVoiceId,
                         modelId = activeModel,
                         latencyMs = latency,
                         httpStatus = response.code,
-                        message = "Voice verification mismatch: backend returned '$returnedVoiceId' instead of required '$LOCKED_VOICE_ID'."
+                        message = "Voice verification mismatch: backend returned '$returnedVoiceId' instead of expected '$expectedVoice'."
                     )
                 }
 
@@ -823,12 +872,12 @@ class ElevenLabsTtsEngine(
 
                 ConnectionTestResult(
                     success = true,
-                    voiceId = LOCKED_VOICE_ID,
+                    voiceId = expectedVoice,
                     voiceName = voiceName,
                     modelId = activeModel,
                     latencyMs = latency,
                     httpStatus = response.code,
-                    message = "ElevenLabs Voice \"$voiceName\" ($LOCKED_VOICE_ID) verified via $activeModel in ${latency}ms."
+                    message = "ElevenLabs Voice \"$voiceName\" ($expectedVoice) verified via $activeModel in ${latency}ms."
                 )
             }
         } catch (e: Exception) {
@@ -836,6 +885,7 @@ class ElevenLabsTtsEngine(
             val safeError = cryptoManager.sanitizeErrorMessage(e, "Network error")
             ConnectionTestResult(
                 success = false,
+                voiceId = expectedVoice,
                 modelId = activeModel,
                 latencyMs = latency,
                 message = "ElevenLabs voice test failed after ${latency}ms: $safeError"
@@ -843,7 +893,7 @@ class ElevenLabsTtsEngine(
         }
     }
 
-    internal fun formatHttpError(statusCode: Int, rawBody: String): String {
+    internal fun formatHttpError(statusCode: Int, rawBody: String, voiceId: String = LOCKED_VOICE_ID): String {
         val parsedMsg = try {
             val json = JSONObject(rawBody)
             json.optString("error").ifBlank {
@@ -862,7 +912,7 @@ class ElevenLabsTtsEngine(
         return when (statusCode) {
             401 -> "ElevenLabs rejected server authentication (HTTP 401). Verify ELEVENLABS_API_KEY on the backend."
             403 -> "Access denied (HTTP 403). Check App Check attestation or ElevenLabs account permissions."
-            404 -> "Voice ID $LOCKED_VOICE_ID not found on ElevenLabs or backend route missing (HTTP 404)."
+            404 -> "Voice ID $voiceId not found on ElevenLabs or backend route missing (HTTP 404)."
             429 -> "ElevenLabs quota or rate limit exceeded (HTTP 429). Please retry shortly."
             503 -> "ElevenLabs backend proxy reports ELEVENLABS_API_KEY is not configured (HTTP 503)."
             else -> "ElevenLabs backend returned HTTP $statusCode."

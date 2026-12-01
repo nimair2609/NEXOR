@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -37,22 +38,39 @@ class SpeechRecognitionManager(
     @Volatile
     private var resultDispatchedForSession: Long = 0L
 
+    private var usingOnDeviceRecognizer = false
+
     init {
-        initRecognizer()
+        initRecognizer(preferOnDevice = false)
     }
 
-    private fun initRecognizer() {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            try {
-                speechRecognizer?.destroy()
+    fun isOnDeviceRecognitionSupported(): Boolean {
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    }
+
+    private fun initRecognizer(preferOnDevice: Boolean = false) {
+        try {
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            if (preferOnDevice && isOnDeviceRecognitionSupported() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(context).apply {
+                    setRecognitionListener(createListener())
+                }
+                usingOnDeviceRecognizer = true
+                return
+            }
+            if (SpeechRecognizer.isRecognitionAvailable(context)) {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
                     setRecognitionListener(createListener())
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error creating SpeechRecognizer", e)
+                usingOnDeviceRecognizer = false
+            } else {
+                Log.w(TAG, "Speech recognition is not available on this device")
             }
-        } else {
-            Log.w(TAG, "Speech recognition is not available on this device")
+        } catch (e: Exception) {
+            Log.e(TAG, "Error creating SpeechRecognizer (preferOnDevice=$preferOnDevice)", e)
+            usingOnDeviceRecognizer = false
         }
     }
 
@@ -141,7 +159,11 @@ class SpeechRecognitionManager(
         }
     }
 
-    fun startListening(sessionId: Long, languagePreference: String = "en-IN") {
+    fun startListening(
+        sessionId: Long,
+        languagePreference: String = "en-IN",
+        preferOnDevice: Boolean = false
+    ) {
         stopListening()
 
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -153,25 +175,35 @@ class SpeechRecognitionManager(
         activeSessionId = sessionId
         resultDispatchedForSession = 0L
 
-        if (speechRecognizer == null) {
-            initRecognizer()
+        val wantsOnDevice = preferOnDevice && isOnDeviceRecognitionSupported()
+        if (speechRecognizer == null || wantsOnDevice != usingOnDeviceRecognizer) {
+            initRecognizer(wantsOnDevice)
         }
+
+        val resolvedPrimary = when (languagePreference.trim()) {
+            "bn-IN" -> "bn-IN"
+            "hi-IN" -> "hi-IN"
+            "en-US" -> "en-US"
+            else -> "en-IN"
+        }
+        val extraLanguages = listOf("en-IN", "hi-IN", "bn-IN", "en-US")
+            .filter { it != resolvedPrimary }
+            .toTypedArray()
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languagePreference)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languagePreference)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, resolvedPrimary)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, resolvedPrimary)
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            // Hindi & English multi-language support
-            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", arrayOf("hi-IN", "en-IN", "en-US"))
+            putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", extraLanguages)
         }
 
         try {
             speechRecognizer?.startListening(intent)
             _isListening.set(true)
-            Log.d(TAG, "SpeechRecognizer started listening with session $sessionId")
+            Log.d(TAG, "SpeechRecognizer started (lang=$resolvedPrimary, onDevice=$usingOnDeviceRecognizer, session=$sessionId)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start listening for session $sessionId", e)
             _isListening.set(false)

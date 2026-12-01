@@ -142,6 +142,8 @@ app.get('/health', (_req, res) => {
   });
 });
 
+const VOICE_ID_REGEX = /^[A-Za-z0-9]{10,40}$/;
+
 async function handleVoiceTest(req, res) {
   const apiKey = getApiKey();
   if (!apiKey) {
@@ -153,17 +155,17 @@ async function handleVoiceTest(req, res) {
   }
 
   const requestedVoice = (req.query?.voice_id || req.body?.voice_id || LOCKED_VOICE_ID).toString().trim();
-  if (requestedVoice !== LOCKED_VOICE_ID) {
-    return res.status(403).json({
+  if (!VOICE_ID_REGEX.test(requestedVoice)) {
+    return res.status(400).json({
       ok: false,
       voiceId: LOCKED_VOICE_ID,
-      error: `Voice ID mismatch. Only locked NEXOR voice ${LOCKED_VOICE_ID} is permitted.`
+      error: 'Invalid voice_id format.'
     });
   }
 
   const startedAt = Date.now();
   try {
-    const upstream = await fetch(`${ELEVENLABS_BASE_URL}/voices/${LOCKED_VOICE_ID}`, {
+    const upstream = await fetch(`${ELEVENLABS_BASE_URL}/voices/${encodeURIComponent(requestedVoice)}`, {
       method: 'GET',
       headers: {
         'xi-api-key': apiKey,
@@ -177,7 +179,7 @@ async function handleVoiceTest(req, res) {
     if (!upstream.ok) {
       return res.status(upstream.status).json({
         ok: false,
-        voiceId: LOCKED_VOICE_ID,
+        voiceId: requestedVoice,
         latencyMs,
         error: sanitizeUpstreamError(upstream.status, bodyText)
       });
@@ -186,7 +188,7 @@ async function handleVoiceTest(req, res) {
     const voiceData = JSON.parse(bodyText);
     return res.json({
       ok: true,
-      voiceId: voiceData.voice_id || LOCKED_VOICE_ID,
+      voiceId: voiceData.voice_id || requestedVoice,
       voiceName: voiceData.name || 'NEXOR Voice',
       category: voiceData.category || 'custom',
       supportedModels: Array.from(ALLOWED_MODELS),
@@ -195,7 +197,7 @@ async function handleVoiceTest(req, res) {
   } catch (err) {
     return res.status(502).json({
       ok: false,
-      voiceId: LOCKED_VOICE_ID,
+      voiceId: requestedVoice,
       latencyMs: Date.now() - startedAt,
       error: `Failed to reach ElevenLabs API: ${err.message}`
     });
@@ -215,11 +217,11 @@ app.post('/api/tts/stream', verifyAppCheckIfRequired, async (req, res) => {
   }
 
   const body = req.body || {};
-  const requestedVoice = (body.voice_id || LOCKED_VOICE_ID).toString().trim();
-  if (requestedVoice !== LOCKED_VOICE_ID) {
-    return res.status(403).json({
+  const requestedVoice = (body.voice_id || body.voiceId || LOCKED_VOICE_ID).toString().trim();
+  if (!VOICE_ID_REGEX.test(requestedVoice)) {
+    return res.status(400).json({
       ok: false,
-      error: `Voice substitution blocked. Only ${LOCKED_VOICE_ID} is allowed.`
+      error: 'Invalid voice_id format.'
     });
   }
 
@@ -259,7 +261,7 @@ app.post('/api/tts/stream', verifyAppCheckIfRequired, async (req, res) => {
   });
 
   try {
-    const upstreamUrl = `${ELEVENLABS_BASE_URL}/text-to-speech/${LOCKED_VOICE_ID}/stream?output_format=${encodeURIComponent(outputFormat)}&optimize_streaming_latency=${latencyParam}`;
+    const upstreamUrl = `${ELEVENLABS_BASE_URL}/text-to-speech/${encodeURIComponent(requestedVoice)}/stream?output_format=${encodeURIComponent(outputFormat)}&optimize_streaming_latency=${latencyParam}`;
     const upstream = await fetch(upstreamUrl, {
       method: 'POST',
       headers: {
@@ -287,7 +289,7 @@ app.post('/api/tts/stream', verifyAppCheckIfRequired, async (req, res) => {
     res.status(200);
     res.setHeader('Content-Type', contentType);
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Nexor-Voice-Id', LOCKED_VOICE_ID);
+    res.setHeader('X-Nexor-Voice-Id', requestedVoice);
     res.setHeader('X-Nexor-Model-Id', modelId);
 
     if (!upstream.body) {
@@ -448,6 +450,108 @@ app.post('/api/ai/chat', verifyAppCheckIfRequired, async (req, res) => {
   }
 });
 
+// =============================================================================
+// Sarvam AI Bulbul TTS Proxy (server-side SARVAM_API_KEY, English / Hindi / Bengali)
+// =============================================================================
+
+const ALLOWED_SARVAM_TTS_LANGS = new Set(['en-IN', 'hi-IN', 'bn-IN']);
+const ALLOWED_SARVAM_TTS_SPEAKERS = new Set([
+  'anushka', 'abhilash', 'manisha', 'vidya', 'arya', 'karun', 'hitesh',
+  'meera', 'pavithra', 'maitreyi', 'arvind', 'amol', 'amartya'
+]);
+
+app.post('/api/tts/sarvam', verifyAppCheckIfRequired, async (req, res) => {
+  const apiKey = getSarvamApiKey();
+  if (!apiKey) {
+    return res.status(503).json({
+      ok: false,
+      provider: 'SARVAM_TTS',
+      error: 'SARVAM_API_KEY is not configured in backend environment variables.'
+    });
+  }
+
+  const body = req.body || {};
+  const text = typeof body.text === 'string' ? body.text.trim() : '';
+  if (!text) {
+    return res.status(400).json({ ok: false, error: 'text must be a non-empty string.' });
+  }
+  if (text.length > 1500) {
+    return res.status(400).json({ ok: false, error: 'text exceeds 1500 characters limit for Sarvam TTS.' });
+  }
+
+  const rawLang = typeof body.language === 'string' ? body.language.trim() : 'en-IN';
+  const targetLang = ALLOWED_SARVAM_TTS_LANGS.has(rawLang) ? rawLang : 'en-IN';
+
+  const rawSpeaker = typeof body.speaker === 'string' ? body.speaker.trim().toLowerCase() : 'anushka';
+  const speaker = ALLOWED_SARVAM_TTS_SPEAKERS.has(rawSpeaker) ? rawSpeaker : 'anushka';
+
+  const pace = Number.isFinite(body.pace)
+    ? Math.min(Math.max(Number(body.pace), 0.5), 1.8)
+    : 1.0;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  req.on('close', () => {
+    clearTimeout(timeout);
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    const upstream = await fetch('https://api.sarvam.ai/text-to-speech', {
+      method: 'POST',
+      headers: {
+        'api-subscription-key': apiKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        inputs: [text],
+        target_language_code: targetLang,
+        speaker,
+        model: 'bulbul:v2',
+        pace,
+        enable_preprocessing: true
+      }),
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+
+    if (!upstream.ok) {
+      const errText = await upstream.text();
+      return res.status(upstream.status).json({
+        ok: false,
+        provider: 'SARVAM_TTS',
+        error: sanitizeUpstreamError(upstream.status, errText)
+      });
+    }
+
+    const data = await upstream.json();
+    const b64Audio = Array.isArray(data?.audios) ? data.audios[0] : null;
+    if (!b64Audio || typeof b64Audio !== 'string') {
+      return res.status(502).json({
+        ok: false,
+        provider: 'SARVAM_TTS',
+        error: 'Sarvam TTS returned no audio payload.'
+      });
+    }
+
+    const audioBuffer = Buffer.from(b64Audio, 'base64');
+    res.status(200);
+    res.setHeader('Content-Type', 'audio/wav');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Nexor-Tts-Provider', 'SARVAM_BULBUL_V2');
+    res.setHeader('X-Nexor-Language', targetLang);
+    return res.send(audioBuffer);
+  } catch (err) {
+    clearTimeout(timeout);
+    if (err.name === 'AbortError') return;
+    return res.status(502).json({
+      ok: false,
+      provider: 'SARVAM_TTS',
+      error: `Sarvam TTS proxy error: ${err.message}`
+    });
+  }
+});
+
 app.listen(PORT, () => {
-  console.log(`[NEXOR-BACKEND] Secure AI & ElevenLabs proxy listening on port ${PORT} (Voice: ${LOCKED_VOICE_ID}, Default AI: ${SARVAM_DEFAULT_MODEL})`);
+  console.log(`[NEXOR-BACKEND] Secure AI & ElevenLabs proxy listening on port ${PORT} (Default Voice: ${LOCKED_VOICE_ID}, Default AI: ${SARVAM_DEFAULT_MODEL})`);
 });

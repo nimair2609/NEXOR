@@ -35,10 +35,11 @@ data class NexorSettings(
     val speechPitch: Float = 1.02f, // Natural pitch (1.02x)
     val sentencePauseMs: Long = 350L, // Natural 350ms pause between sentences
     val ttsLanguage: String = "en-IN",
-    val preferredResponseLanguage: String = "AUTO", // AUTO, en-IN, hi-IN, en-US
+    val preferredResponseLanguage: String = "AUTO", // AUTO, en-IN, hi-IN, bn-IN, en-US
     val ttsVoiceName: String = "",
-    val ttsProvider: String = "ELEVENLABS", // ELEVENLABS or ANDROID_TTS
+    val ttsProvider: String = "ELEVENLABS", // ELEVENLABS, SARVAM_TTS, or ANDROID_TTS
     val elevenLabsBackendUrl: String = "", // HTTPS secure proxy URL (ELEVENLABS_API_KEY lives exclusively on backend)
+    val elevenLabsVoiceId: String = "P1bg08DkjqiVEzOn76yG",
     val elevenLabsModelId: String = "eleven_multilingual_v2", // eleven_multilingual_v2 or eleven_flash_v2_5
     val autoSpeakResponse: Boolean = true,
     val spokenResponseEnabled: Boolean = true,
@@ -51,7 +52,8 @@ data class NexorSettings(
     val offlineModelPath: String = "",
     val fallbackPin: String = "1234",
     val conversationMemoryEnabled: Boolean = true,
-    val continuousConversationEnabled: Boolean = true
+    val continuousConversationEnabled: Boolean = true,
+    val responseStyle: String = "CONCISE" // CONCISE (JARVIS), BALANCED, or DETAILED
 )
 
 class NexorPreferencesRepository(
@@ -85,6 +87,7 @@ class NexorPreferencesRepository(
         val TTS_VOICE_NAME = stringPreferencesKey("tts_voice_name")
         val TTS_PROVIDER = stringPreferencesKey("tts_provider")
         val ELEVENLABS_BACKEND_URL = stringPreferencesKey("elevenlabs_backend_url")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val ELEVENLABS_MODEL_ID = stringPreferencesKey("elevenlabs_model_id")
         val AUTO_SPEAK_RESPONSE = booleanPreferencesKey("auto_speak_response")
         val SPOKEN_RESPONSE_ENABLED = booleanPreferencesKey("spoken_response_enabled")
@@ -98,6 +101,7 @@ class NexorPreferencesRepository(
         val OFFLINE_MODEL_PATH = stringPreferencesKey("offline_model_path")
         val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
         val CONTINUOUS_CONVERSATION_ENABLED = booleanPreferencesKey("continuous_conversation_enabled")
+        val RESPONSE_STYLE = stringPreferencesKey("response_style")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -139,6 +143,8 @@ class NexorPreferencesRepository(
             ttsVoiceName = prefs[Keys.TTS_VOICE_NAME] ?: "",
             ttsProvider = prefs[Keys.TTS_PROVIDER] ?: "ELEVENLABS",
             elevenLabsBackendUrl = prefs[Keys.ELEVENLABS_BACKEND_URL] ?: "",
+            elevenLabsVoiceId = (prefs[Keys.ELEVENLABS_VOICE_ID] ?: "P1bg08DkjqiVEzOn76yG")
+                .ifBlank { "P1bg08DkjqiVEzOn76yG" },
             elevenLabsModelId = (prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2")
                 .ifBlank { "eleven_multilingual_v2" },
             autoSpeakResponse = prefs[Keys.AUTO_SPEAK_RESPONSE] ?: true,
@@ -152,7 +158,10 @@ class NexorPreferencesRepository(
             offlineModelName = prefs[Keys.OFFLINE_MODEL_NAME] ?: "gemma3-1b-it-int4.litertlm",
             offlineModelPath = prefs[Keys.OFFLINE_MODEL_PATH] ?: "",
             conversationMemoryEnabled = prefs[Keys.CONVERSATION_MEMORY_ENABLED] ?: true,
-            continuousConversationEnabled = prefs[Keys.CONTINUOUS_CONVERSATION_ENABLED] ?: true
+            continuousConversationEnabled = prefs[Keys.CONTINUOUS_CONVERSATION_ENABLED] ?: true,
+            responseStyle = (prefs[Keys.RESPONSE_STYLE] ?: "CONCISE").uppercase().let {
+                if (it in setOf("CONCISE", "BALANCED", "DETAILED")) it else "CONCISE"
+            }
         )
     }
 
@@ -267,12 +276,21 @@ class NexorPreferencesRepository(
     }
 
     suspend fun updateTtsProvider(provider: String) {
-        val clean = if (provider.equals("ANDROID_TTS", ignoreCase = true)) "ANDROID_TTS" else "ELEVENLABS"
+        val clean = when (provider.uppercase()) {
+            "ANDROID_TTS" -> "ANDROID_TTS"
+            "SARVAM_TTS" -> "SARVAM_TTS"
+            else -> "ELEVENLABS"
+        }
         context.dataStore.edit { it[Keys.TTS_PROVIDER] = clean }
     }
 
     suspend fun updateElevenLabsBackendUrl(url: String) {
         context.dataStore.edit { it[Keys.ELEVENLABS_BACKEND_URL] = url.trim() }
+    }
+
+    suspend fun updateElevenLabsVoiceId(voiceId: String) {
+        val clean = voiceId.trim().ifBlank { "P1bg08DkjqiVEzOn76yG" }
+        context.dataStore.edit { it[Keys.ELEVENLABS_VOICE_ID] = clean }
     }
 
     suspend fun updateElevenLabsModelId(modelId: String) {
@@ -309,6 +327,15 @@ class NexorPreferencesRepository(
 
     suspend fun updateConversationMemoryEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.CONVERSATION_MEMORY_ENABLED] = enabled }
+    }
+
+    suspend fun updateResponseStyle(style: String) {
+        val clean = when (style.uppercase().trim()) {
+            "DETAILED" -> "DETAILED"
+            "BALANCED" -> "BALANCED"
+            else -> "CONCISE"
+        }
+        context.dataStore.edit { it[Keys.RESPONSE_STYLE] = clean }
     }
 
     suspend fun clearAllCredentials() {

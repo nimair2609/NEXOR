@@ -132,5 +132,14 @@ data class CommandResult(
     val success: Boolean = true,
     val actionId: String = "ACTION_DEFAULT",
     val parameters: Map<String, String> = emptyMap(),
-    val searchResultsJson: String? = null
+    val searchResultsJson: String? = null,
+    val clarification: com.example.engine.ai.PendingClarification? = null
+)
+
+data class PermissionPromptRequest(
+    val permissionType: String,
+    val title: String,
+    val rationale: String,
+    val androidPermissions: List<String> = emptyList(),
+    val settingsAction: String? = null
 )

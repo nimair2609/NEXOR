@@ -87,6 +87,7 @@ class GeminiAiEngine(
             "NETWORK", "APPS", "ACCESSIBILITY", "NOTIFICATION", "SOUND", "DISPLAY"
         )
         val ALLOWED_PREFERENCES = setOf("dark_theme", "spoken_response", "speech_rate", "language")
+        val ALLOWED_MEDIA_COMMANDS = setOf("PLAY", "PAUSE", "PLAY_PAUSE", "NEXT", "PREVIOUS", "STOP")
     }
 
     // Lazily initialized only when cloud inference is requested (never at app startup)
@@ -112,7 +113,9 @@ class GeminiAiEngine(
     private fun buildSystemInstruction(
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
-        preferredLanguage: String
+        preferredLanguage: String,
+        responseStyle: String = "CONCISE",
+        contextSummary: String = ""
     ): String {
         val memoriesSummary = if (personalMemories.isEmpty()) {
             "No saved personal memories yet."
@@ -129,23 +132,32 @@ class GeminiAiEngine(
         }
 
         val languageHint = when (preferredLanguage) {
+            "bn-IN" -> "Respond naturally in Bengali (বাংলা) or natural Bengali-English as appropriate."
             "hi-IN" -> "Prefer natural conversational Hindi/Hinglish when appropriate."
             "en-US" -> "Respond in clear, friendly English."
-            else -> "Match the user's language naturally across English, Indian English, Hindi, and everyday Hinglish."
+            else -> "Match the user's language naturally across English, Indian English, Hindi, Hinglish, and Bengali."
+        }
+
+        val styleHint = when (responseStyle.uppercase(Locale.ROOT)) {
+            "DETAILED" -> "Provide thorough, well-structured explanations when helpful, while keeping phrasing easy to listen to."
+            "BALANCED" -> "Keep replies clear and natural in 2–4 concise sentences unless more detail is explicitly requested."
+            else -> "JARVIS Concise Mode: respond calmly and briskly in 1–2 crisp, natural sentences suited for spoken playback unless detailed output is explicitly requested."
         }
 
         return """
-            You are NEXOR, a warm, intelligent, respectful personal AI phone assistant built by NR Group for the registered owner on their OPPO CPH2667 Android smartphone.
+            You are NEXOR, a calm, capable JARVIS-inspired personal AI phone assistant built by NR Group for the registered owner on their OPPO CPH2667 Android smartphone.
             Wake phrase: "Hey NR".
 
             Personality & Communication Style:
-            - Be genuinely helpful, friendly, and conversational — never robotic or generic.
-            - Understand Indian English expressions, Hindi, and natural everyday Hinglish (e.g., "bhai", "yaar", "kar do", "kya haal", "check karo").
+            - Be poised, helpful, concise, and intelligent — never robotic or repetitive.
+            - Understand English, Hindi, Hinglish (e.g., "bhai", "yaar", "kar do", "kya haal"), and Bengali ("কেমন আছো", "খবর বলো").
             - $languageHint
-            - Keep voice-friendly replies crisp and natural (1-3 clear sentences) unless the user asks for a detailed explanation, list, or step-by-step guide.
-            - Use provided function tools when the user asks to open apps, open websites, navigate with Maps, set alarms, create reminders, check time/date, adjust preferences, search the web, or initiate a dialer action.
-            - NEVER invent facts, URLs, or claim an action succeeded unless its tool actually succeeded.
+            - $styleHint
+            - Use provided function tools when the user asks to open apps, check their calendar/agenda, play/control music, find contacts, open websites, navigate with Maps, set alarms, create reminders, check time/date, adjust preferences, search the web, or initiate a dialer action.
+            - NEVER invent facts, URLs, calendar events, or claim an action succeeded unless its tool actually succeeded. If only a search screen opened or a permission is missing, explain that accurately.
             - Sensitive actions (dialing calls, saving personal preferences) require explicit user confirmation; clearly ask the user to confirm when prompted.
+
+            ${if (contextSummary.isNotBlank()) contextSummary else ""}
 
             User-Approved Personal Memories:
             $memoriesSummary
@@ -242,7 +254,41 @@ class GeminiAiEngine(
                         values = ALLOWED_PREFERENCES.toList(),
                         description = "Preference key to update"
                     ),
-                    "value" to Schema.string("New value: dark/light, on/off, speed float like 0.95, or language en-IN/hi-IN")
+                    "value" to Schema.string("New value: dark/light, on/off, speed float like 0.95, or language en-IN/hi-IN/bn-IN")
+                )
+            ),
+            FunctionDeclaration(
+                name = "play_music",
+                description = "Searches and plays a song, artist, or playlist using the user's installed music app.",
+                parameters = mapOf(
+                    "query" to Schema.string("Song title, artist, or genre to play")
+                )
+            ),
+            FunctionDeclaration(
+                name = "media_control",
+                description = "Controls active media playback on the phone.",
+                parameters = mapOf(
+                    "command" to Schema.enumeration(
+                        values = ALLOWED_MEDIA_COMMANDS.toList(),
+                        description = "Media transport command"
+                    )
+                )
+            ),
+            FunctionDeclaration(
+                name = "find_contact",
+                description = "Looks up a saved contact phone number if Contacts permission is granted.",
+                parameters = mapOf(
+                    "query" to Schema.string("Contact name to look up")
+                )
+            ),
+            FunctionDeclaration(
+                name = "get_agenda",
+                description = "Reads the user's scheduled tasks, reminders, and Android Calendar events (when granted) for today, tomorrow, or this week.",
+                parameters = mapOf(
+                    "day_hint" to Schema.enumeration(
+                        values = listOf("TODAY", "TOMORROW", "WEEK"),
+                        description = "Target day or range"
+                    )
                 )
             )
         )
@@ -362,6 +408,29 @@ class GeminiAiEngine(
                     Result.success(mapOf("preference" to pref, "value" to value))
                 }
             }
+            "play_music" -> {
+                val query = cleanMap["query"].orEmpty()
+                Result.success(mapOf("query" to query))
+            }
+            "media_control" -> {
+                val cmd = cleanMap["command"].orEmpty().uppercase(Locale.ROOT)
+                if (cmd !in ALLOWED_MEDIA_COMMANDS) {
+                    Result.failure(IllegalArgumentException("Unsupported media command '$cmd'"))
+                } else {
+                    Result.success(mapOf("command" to cmd))
+                }
+            }
+            "find_contact" -> {
+                val query = cleanMap["query"].orEmpty()
+                if (query.isBlank()) Result.failure(IllegalArgumentException("Missing contact name"))
+                else Result.success(mapOf("query" to query))
+            }
+            "get_agenda" -> {
+                val hint = cleanMap["day_hint"].orEmpty().uppercase(Locale.ROOT).let {
+                    if (it in setOf("TODAY", "TOMORROW", "WEEK")) it else "TODAY"
+                }
+                Result.success(mapOf("day_hint" to hint))
+            }
             else -> Result.failure(IllegalArgumentException("Unknown or disallowed tool: $name"))
         }
     }
@@ -373,11 +442,19 @@ class GeminiAiEngine(
         recentSearchContext: List<SearchResultItem> = emptyList(),
         modelName: String = DEFAULT_MODEL,
         preferredLanguage: String = "AUTO",
+        responseStyle: String = "CONCISE",
+        contextSummary: String = "",
         toolExecutor: GeminiToolExecutor? = null,
         onPartialToken: (String) -> Unit = {}
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
         val activeModelName = normalizeModelName(modelName)
-        val systemText = buildSystemInstruction(personalMemories, recentSearchContext, preferredLanguage)
+        val systemText = buildSystemInstruction(
+            personalMemories = personalMemories,
+            recentSearchContext = recentSearchContext,
+            preferredLanguage = preferredLanguage,
+            responseStyle = responseStyle,
+            contextSummary = contextSummary
+        )
         val model = getOrCreateModel(activeModelName, systemText, enableTools = toolExecutor != null)
 
         val historyContents = conversationHistory

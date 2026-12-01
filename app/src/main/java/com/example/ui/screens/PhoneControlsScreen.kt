@@ -28,18 +28,23 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -48,6 +53,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +83,8 @@ fun PhoneControlsScreen(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     var pendingFlashCommand by remember { mutableStateOf<String?>(null) }
+    var showCameraRationale by remember { mutableStateOf(false) }
+    var showCalendarRationale by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -90,13 +98,82 @@ fun PhoneControlsScreen(
         pendingFlashCommand = null
     }
 
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshDiagnostics()
+        viewModel.submitTextCommand("What's on my calendar today?")
+        if (!granted) {
+            Toast.makeText(context, "Showing local tasks only; Calendar access denied.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    if (showCameraRationale) {
+        AlertDialog(
+            onDismissRequest = {
+                showCameraRationale = false
+                pendingFlashCommand = null
+            },
+            title = { Text("Camera Permission for Flashlight") },
+            text = { Text("NEXOR only uses Camera access to toggle the rear LED torch hardware on your device. No photos or video are captured.") },
+            confirmButton = {
+                Button(onClick = {
+                    showCameraRationale = false
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }) {
+                    Text("Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCameraRationale = false
+                    pendingFlashCommand = null
+                }) {
+                    Text("Not Now")
+                }
+            }
+        )
+    }
+
+    if (showCalendarRationale) {
+        AlertDialog(
+            onDismissRequest = { showCalendarRationale = false },
+            title = { Text("Calendar Access for Daily Agenda") },
+            text = { Text("Grant read-only Calendar access so NEXOR can include phone calendar events alongside your local tasks.") },
+            confirmButton = {
+                Button(onClick = {
+                    showCalendarRationale = false
+                    calendarPermissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                }) {
+                    Text("Allow Calendar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCalendarRationale = false
+                    viewModel.submitTextCommand("What's on my calendar today?")
+                }) {
+                    Text("Tasks Only")
+                }
+            }
+        )
+    }
+
     fun triggerFlashlight(turnOn: Boolean) {
         val cmd = if (turnOn) "Turn on flashlight" else "Turn off flashlight"
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             viewModel.submitTextCommand(cmd)
         } else {
             pendingFlashCommand = cmd
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            showCameraRationale = true
+        }
+    }
+
+    fun triggerDailyAgenda() {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.submitTextCommand("What's on my calendar today?")
+        } else {
+            showCalendarRationale = true
         }
     }
 
@@ -236,6 +313,18 @@ fun PhoneControlsScreen(
             Text("Read Recent Notifications Aloud", color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
         }
 
+        Spacer(modifier = Modifier.height(8.dp))
+
+        OutlinedButton(
+            onClick = { triggerDailyAgenda() },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("read_today_agenda_button")
+        ) {
+            Icon(Icons.Default.CalendarToday, contentDescription = null, tint = NexorNeonGreen, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Check Today's Calendar & Tasks", color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+        }
+
         Spacer(modifier = Modifier.height(16.dp))
 
         // Application Launchers
@@ -362,6 +451,41 @@ fun PhoneControlsScreen(
                 Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Volume Up")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Previous song") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("media_prev_button")
+            ) {
+                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous track", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Prev", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Pause music") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("media_pause_button")
+            ) {
+                Icon(Icons.Default.Pause, contentDescription = "Pause media", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Pause", fontSize = 12.sp)
+            }
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Next song") },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).testTag("media_next_button")
+            ) {
+                Icon(Icons.Default.SkipNext, contentDescription = "Next track", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Next", fontSize = 12.sp)
             }
         }
 

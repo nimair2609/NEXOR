@@ -73,6 +73,12 @@ class TextToSpeechManager(
         tts = TextToSpeech(context.applicationContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 isInitialized = true
+                tts?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
                 val result = tts?.setLanguage(Locale.forLanguageTag("en-IN"))
                 if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts?.language = Locale.getDefault()
@@ -232,8 +238,8 @@ class TextToSpeechManager(
         val cleaned = sanitizeForSpeech(text)
         if (cleaned.isBlank()) return emptyList()
 
-        // Split on punctuation followed by whitespace or end of line
-        val rawSentences = cleaned.split(Regex("(?<=[.!?])\\s+"))
+        // Split on English, Hindi, and Bengali sentence punctuation followed by whitespace
+        val rawSentences = cleaned.split(Regex("(?<=[.!?।])\\s+"))
         val result = mutableListOf<String>()
 
         for (s in rawSentences) {
@@ -310,13 +316,21 @@ class TextToSpeechManager(
         isPaused = false
 
         try {
-            val targetLocale = when (lastLanguageCode) {
-                "hi-IN" -> Locale.forLanguageTag("hi-IN")
-                "en-US" -> Locale.US
-                "en-GB" -> Locale.UK
+            val targetLocale = when {
+                lastLanguageCode.equals("bn-IN", ignoreCase = true) -> Locale.forLanguageTag("bn-IN")
+                lastLanguageCode.equals("hi-IN", ignoreCase = true) -> Locale.forLanguageTag("hi-IN")
+                lastLanguageCode.equals("en-US", ignoreCase = true) -> Locale.US
+                lastLanguageCode.equals("en-GB", ignoreCase = true) -> Locale.UK
                 else -> Locale.forLanguageTag("en-IN")
             }
-            tts?.language = targetLocale
+            val langResult = tts?.setLanguage(targetLocale)
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                val fallbackTag = if (targetLocale.language == "bn") Locale.forLanguageTag("bn") else Locale.forLanguageTag("en-IN")
+                val fbResult = tts?.setLanguage(fallbackTag)
+                if (fbResult == TextToSpeech.LANG_MISSING_DATA || fbResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.language = Locale.getDefault()
+                }
+            }
             tts?.setSpeechRate(lastSpeechRate.coerceIn(0.5f, 2.0f))
             tts?.setPitch(lastSpeechPitch.coerceIn(0.5f, 2.0f))
 

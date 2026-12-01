@@ -67,10 +67,18 @@ class LocalIntentFallbackEngine(
         val prompt = rawPrompt.lowercase(Locale.ROOT).trim()
 
         // 1. Identity & Creators
-        if (prompt.contains("who are you") || prompt.contains("tum kaun ho") || prompt.contains("what is your name") || prompt == "nexor" || prompt == "nexora") {
+        if (prompt.contains("who are you") || prompt.contains("tum kaun ho") || prompt.contains("what is your name") ||
+            prompt == "nexor" || prompt == "nexora" || prompt.contains("tumi ke") ||
+            rawPrompt.contains("তুমি কে") || rawPrompt.contains("তোমার নাম")) {
+            val isBengali = rawPrompt.any { it in '\u0980'..'\u09FF' } || prompt.contains("tumi ke")
+            val speech = if (isBengali) {
+                "আমি নেক্সর, এনআর গ্রুপের তৈরি আপনার ব্যক্তিগত এআই সহকারী।"
+            } else {
+                "I am NEXOR, your personal AI assistant developed by NR Group."
+            }
             return CommandResult(
                 handled = true,
-                speechResponse = "I am NEXOR, your personal AI assistant developed by NR Group.",
+                speechResponse = speech,
                 actionType = "IDENTITY",
                 actionId = ActionRegistry.ACTION_IDENTITY
             )
@@ -291,8 +299,41 @@ class LocalIntentFallbackEngine(
             }
         }
 
+        // 7b. Calendar & Daily Agenda ("What's on my calendar tomorrow?", "What's my schedule today?")
+        if (prompt.contains("open calendar") || prompt == "calendar") {
+            val (ok, msg) = phoneControlEngine.openCalendarApp()
+            return CommandResult(
+                handled = true,
+                speechResponse = msg,
+                actionType = "OPEN_CALENDAR",
+                actionId = ActionRegistry.ACTION_GET_AGENDA,
+                success = ok
+            )
+        }
+        if ((prompt.contains("calendar") || prompt.contains("agenda") || prompt.contains("schedule") ||
+                prompt.contains("events") || prompt.contains("kal ka plan") || rawPrompt.contains("ক্যালেন্ডার")) &&
+            !prompt.contains("remind") && !prompt.contains("add event")
+        ) {
+            val dayHint = when {
+                prompt.contains("tomorrow") || prompt.contains("kal") || rawPrompt.contains("আগামীকাল") -> "TOMORROW"
+                prompt.contains("week") -> "WEEK"
+                else -> "TODAY"
+            }
+            val plannerItems = noteRepository.getNotesSnapshot()
+            val (ok, msg) = phoneControlEngine.getAgendaSummary(dayHint, plannerItems)
+            return CommandResult(
+                handled = true,
+                speechResponse = msg,
+                actionType = "GET_AGENDA",
+                actionId = ActionRegistry.ACTION_GET_AGENDA,
+                parameters = mapOf("day_hint" to dayHint),
+                success = ok
+            )
+        }
+
         // 8. Time & Date queries
-        if (prompt.contains("time") || prompt.contains("kya time") || prompt.contains("kitna baje") || prompt.contains("time batao")) {
+        if (prompt.contains("time") || prompt.contains("kya time") || prompt.contains("kitna baje") || prompt.contains("time batao") ||
+            prompt.contains("koto baje") || prompt.contains("shomoy koto") || rawPrompt.contains("কটা বাজে") || rawPrompt.contains("সময় কত")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getCurrentTime(),
@@ -301,7 +342,8 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        if (prompt.contains("date") || prompt.contains("aaj kaun sa din") || prompt.contains("today's date") || prompt.contains("aaj ki date")) {
+        if (prompt.contains("date") || prompt.contains("aaj kaun sa din") || prompt.contains("today's date") || prompt.contains("aaj ki date") ||
+            prompt.contains("ajker tarikh") || prompt.contains("aj ki bar") || rawPrompt.contains("তারিখ") || rawPrompt.contains("আজ কি বার")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getCurrentDate(),
@@ -311,7 +353,8 @@ class LocalIntentFallbackEngine(
         }
 
         // 9. Battery, Device Info, Network
-        if (prompt.contains("battery") || prompt.contains("charge") || prompt.contains("kitni charging") || prompt.contains("battery percentage")) {
+        if (prompt.contains("battery") || prompt.contains("charge") || prompt.contains("kitni charging") || prompt.contains("battery percentage") ||
+            rawPrompt.contains("ব্যাটারি")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.getBatteryInfo(),
@@ -343,7 +386,9 @@ class LocalIntentFallbackEngine(
         if (prompt.contains("flashlight on") || prompt.contains("torch on") || prompt.contains("turn on flashlight") ||
             prompt.contains("turn on torch") || prompt.contains("turn on the torch") || prompt.contains("torch chalu karo") ||
             prompt.contains("torch jalao") || prompt.contains("torch on karo") || prompt.contains("flashlight chalu karo") ||
-            prompt.contains("light on") || prompt.contains("light jalao") || prompt.contains("light chalu karo")) {
+            prompt.contains("light on") || prompt.contains("light jalao") || prompt.contains("light chalu karo") ||
+            prompt.contains("torch jwalo") || prompt.contains("torch on koro") ||
+            rawPrompt.contains("টর্চ জ্বালাও") || rawPrompt.contains("লাইট জ্বালাও")) {
             val (success, speech) = phoneControlEngine.controlFlashlight(true)
             return CommandResult(
                 handled = true,
@@ -357,7 +402,9 @@ class LocalIntentFallbackEngine(
         if (prompt.contains("flashlight off") || prompt.contains("torch off") || prompt.contains("turn off flashlight") ||
             prompt.contains("turn off torch") || prompt.contains("turn off the torch") || prompt.contains("torch band karo") ||
             prompt.contains("torch bujhao") || prompt.contains("torch off karo") || prompt.contains("flashlight band karo") ||
-            prompt.contains("light off") || prompt.contains("light bujhao") || prompt.contains("light band karo")) {
+            prompt.contains("light off") || prompt.contains("light bujhao") || prompt.contains("light band karo") ||
+            prompt.contains("torch bondho koro") ||
+            rawPrompt.contains("টর্চ বন্ধ") || rawPrompt.contains("লাইট বন্ধ")) {
             val (success, speech) = phoneControlEngine.controlFlashlight(false)
             return CommandResult(
                 handled = true,
@@ -423,7 +470,9 @@ class LocalIntentFallbackEngine(
 
         // 13. Volume controls
         if (prompt.contains("volume up") || prompt.contains("increase volume") || prompt.contains("volume badhao") ||
-            prompt.contains("aawaz badhao") || prompt.contains("turn up volume") || prompt.contains("aawaz tez karo")) {
+            prompt.contains("aawaz badhao") || prompt.contains("turn up volume") || prompt.contains("aawaz tez karo") ||
+            prompt.contains("sound barao") || prompt.contains("awaj barao") ||
+            rawPrompt.contains("সাউন্ড বাড়াও") || rawPrompt.contains("আওয়াজ বাড়াও")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.adjustVolume(true),
@@ -433,7 +482,9 @@ class LocalIntentFallbackEngine(
             )
         }
         if (prompt.contains("volume down") || prompt.contains("decrease volume") || prompt.contains("volume kam karo") ||
-            prompt.contains("aawaz kam karo") || prompt.contains("turn down volume") || prompt.contains("aawaz dheemi karo")) {
+            prompt.contains("aawaz kam karo") || prompt.contains("turn down volume") || prompt.contains("aawaz dheemi karo") ||
+            prompt.contains("sound komao") || prompt.contains("awaj komao") ||
+            rawPrompt.contains("সাউন্ড কমাও") || rawPrompt.contains("আওয়াজ কমাও")) {
             return CommandResult(
                 handled = true,
                 speechResponse = phoneControlEngine.adjustVolume(false),
@@ -541,26 +592,178 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        // 16. SMS composition
+        // 16. SMS composition (with contact lookup / disambiguation)
         val smsPattern = Pattern.compile("(?:send\\s+(?:an?\\s+)?sms\\s+to|sms)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|that)\\s+)(.+)", Pattern.CASE_INSENSITIVE)
         val smsMatcher = smsPattern.matcher(rawPrompt)
         if (smsMatcher.find()) {
             val recipient = smsMatcher.group(1)?.trim() ?: ""
             val messageBody = smsMatcher.group(2)?.trim() ?: ""
             if (recipient.isNotBlank() && messageBody.isNotBlank()) {
+                val hasDigits = recipient.any { it.isDigit() }
+                if (!hasDigits && !phoneControlEngine.hasContactsPermission()) {
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = "I need Contacts permission to look up $recipient for SMS. Please grant Read Contacts or provide the phone number.",
+                        actionType = "PERMISSION_REQUIRED",
+                        actionId = ActionRegistry.ACTION_FIND_CONTACT,
+                        parameters = mapOf("query" to recipient),
+                        success = false
+                    )
+                }
+                val candidates = if (hasDigits) emptyList() else phoneControlEngine.findContactCandidates(recipient, limit = 5)
+                if (candidates.size > 1) {
+                    val listing = candidates.mapIndexed { idx, c -> "${idx + 1}. ${c.displayName}" }.joinToString(", ")
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = "I found ${candidates.size} contacts matching $recipient: $listing. Which one should I text?",
+                        actionType = "CONTACT_DISAMBIGUATION",
+                        actionId = ActionRegistry.ACTION_SEND_SMS,
+                        parameters = mapOf("recipient" to recipient, "message" to messageBody),
+                        clarification = PendingClarification.ContactSelection(
+                            actionKind = "SMS",
+                            queryName = recipient,
+                            pendingMessage = messageBody,
+                            candidates = candidates
+                        )
+                    )
+                }
+                val resolvedRecipient = if (hasDigits) recipient else candidates.firstOrNull()?.phoneNumber ?: recipient
+                val displayRecipient = if (hasDigits) recipient else candidates.firstOrNull()?.displayName ?: recipient
+                if (!hasDigits && candidates.isEmpty()) {
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = "I couldn't find a saved contact named \"$recipient\" for SMS. Please tell me their phone number.",
+                        actionType = "CONTACT_NOT_FOUND",
+                        actionId = ActionRegistry.ACTION_FIND_CONTACT,
+                        parameters = mapOf("query" to recipient),
+                        success = false
+                    )
+                }
                 return CommandResult(
                     handled = true,
-                    speechResponse = "I prepared an SMS for $recipient: \"$messageBody\". Would you like me to prepare it? Say yes or confirm.",
+                    speechResponse = "I prepared an SMS for $displayRecipient: \"$messageBody\". Would you like me to prepare it? Say yes or confirm.",
                     actionType = "SMS_SEND",
                     actionId = ActionRegistry.ACTION_SEND_SMS,
                     requiresConfirmation = true,
                     pendingAction = PendingConfirmationAction.SendSms(
-                        recipientOrNumber = recipient,
+                        recipientOrNumber = resolvedRecipient,
                         message = messageBody
                     ),
-                    parameters = mapOf("recipient" to recipient, "message" to messageBody)
+                    parameters = mapOf("recipient" to displayRecipient, "message" to messageBody)
                 )
             }
+        }
+
+        // 16b. Find Contact (handles multiple-match disambiguation)
+        val contactLookupPatterns = listOf(
+            Pattern.compile("^(?:find|search|lookup|look\\s+up)\\s+contact\\s+(.+)", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^(?:what\\s+is|get|find)\\s+(.+?)\\s+(?:phone\\s+)?number$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^(.+?)\\s+ka\\s+(?:phone\\s+)?number\\s*(?:batao|nikalo)?$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^(.+?)\\s+er\\s+(?:phone\\s+)?number\\s*(?:bolo|khujo)?$", Pattern.CASE_INSENSITIVE)
+        )
+        for (pattern in contactLookupPatterns) {
+            val matcher = pattern.matcher(rawPrompt.trim())
+            if (matcher.find()) {
+                val query = matcher.group(1)?.trim().orEmpty()
+                if (query.isNotBlank()) {
+                    val candidates = phoneControlEngine.findContactCandidates(query, limit = 5)
+                    if (candidates.size > 1) {
+                        val listing = candidates.mapIndexed { idx, c -> "${idx + 1}. ${c.displayName} (${c.phoneNumber})" }.joinToString(", ")
+                        return CommandResult(
+                            handled = true,
+                            speechResponse = "I found ${candidates.size} matching contacts: $listing. Which one do you mean?",
+                            actionType = "CONTACT_DISAMBIGUATION",
+                            actionId = ActionRegistry.ACTION_FIND_CONTACT,
+                            parameters = mapOf("query" to query),
+                            clarification = PendingClarification.ContactSelection(
+                                actionKind = "FIND",
+                                queryName = query,
+                                candidates = candidates
+                            )
+                        )
+                    }
+                    val (success, response) = phoneControlEngine.findContactsMatching(query)
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = response,
+                        actionType = "FIND_CONTACT",
+                        actionId = ActionRegistry.ACTION_FIND_CONTACT,
+                        parameters = mapOf("query" to query),
+                        success = success
+                    )
+                }
+            }
+        }
+
+        // 16c. Media Playback Controls (pause, resume, next, previous, stop) & Music Search/Play
+        val mediaCmd = when {
+            prompt == "pause" || prompt.contains("pause music") || prompt.contains("pause song") ||
+                prompt.contains("pause playback") || prompt.contains("gaana roko") || prompt.contains("gaan thamao") ||
+                rawPrompt.contains("গান থামাও") -> "PAUSE"
+            prompt == "resume music" || prompt.contains("resume song") || prompt.contains("continue music") ||
+                prompt.contains("resume playback") || prompt.contains("গান চালাও") -> "PLAY"
+            prompt.contains("next song") || prompt.contains("next track") || prompt.contains("skip song") ||
+                prompt.contains("skip track") || prompt.contains("agla gaana") || prompt.contains("porer gaan") ||
+                rawPrompt.contains("পরের গান") -> "NEXT"
+            prompt.contains("previous song") || prompt.contains("previous track") || prompt.contains("last song") ||
+                prompt.contains("pichla gaana") || prompt.contains("ager gaan") ||
+                rawPrompt.contains("আগের গান") -> "PREVIOUS"
+            prompt.contains("stop music") || prompt.contains("stop song") || prompt.contains("music band karo") -> "STOP"
+            else -> null
+        }
+        if (mediaCmd != null) {
+            val (success, response) = phoneControlEngine.controlMediaPlayback(mediaCmd)
+            return CommandResult(
+                handled = true,
+                speechResponse = response,
+                actionType = "MEDIA_CONTROL",
+                actionId = ActionRegistry.ACTION_MEDIA_CONTROL,
+                parameters = mapOf("command" to mediaCmd),
+                success = success
+            )
+        }
+
+        // Open-ended music discovery prompt -> ask short clarifying question before launching music app
+        if ((prompt.startsWith("find ") || prompt.startsWith("suggest ") || prompt.startsWith("recommend ")) &&
+            (prompt.contains("music") || prompt.contains("songs") || prompt.contains("playlist")) &&
+            !prompt.contains("instrumental") && !prompt.contains("lofi") && !prompt.contains("youtube")
+        ) {
+            val cleanQuery = rawPrompt.trim()
+                .replace(Regex("^(?:find|suggest|recommend)\\s+(?:me\\s+)?(?:some\\s+)?", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifBlank { "relaxing music" }
+            val question = "Would you prefer instrumental music?"
+            return CommandResult(
+                handled = true,
+                speechResponse = question,
+                actionType = "MUSIC_CLARIFICATION",
+                actionId = ActionRegistry.ACTION_PLAY_MUSIC,
+                parameters = mapOf("query" to cleanQuery),
+                clarification = PendingClarification.MusicStyle(
+                    originalQuery = cleanQuery,
+                    suggestedQuery = "instrumental $cleanQuery",
+                    question = question
+                )
+            )
+        }
+
+        if ((prompt == "play music" || prompt == "play song" || prompt.startsWith("play ") ||
+                prompt.contains("gana bajao") || prompt.contains("gaan bajao") || rawPrompt.contains("গান বাজাও")) &&
+            !prompt.contains("play store")
+        ) {
+            val musicQuery = rawPrompt.trim()
+                .replace(Regex("^(?:play\\s+music|play\\s+song|play\\s+the\\s+song|play)\\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("(?:gana\\s+bajao|gaan\\s+bajao|গান\\s+বাজাও)$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val (success, response) = phoneControlEngine.playMusic(musicQuery)
+            return CommandResult(
+                handled = true,
+                speechResponse = response,
+                actionType = "PLAY_MUSIC",
+                actionId = ActionRegistry.ACTION_PLAY_MUSIC,
+                parameters = mapOf("query" to musicQuery),
+                success = success
+            )
         }
 
         // 17. Live Internet Search (detect before Open App / General AI so "search YouTube for Excel tutorials" runs real search!)
@@ -636,13 +839,56 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 19. Phone Call
+        // 19. Phone Call (with multiple-contact disambiguation + missing permission honesty)
         if (prompt.startsWith("call ") || prompt.endsWith(" ko call karo") || prompt.endsWith(" ko phone lagao")) {
             val contactQuery = prompt.removePrefix("call ")
                 .removeSuffix(" ko call karo")
                 .removeSuffix(" ko phone lagao")
                 .trim()
-            val (number, resolvedName) = phoneControlEngine.findContactPhoneNumber(contactQuery)
+            val hasDigits = contactQuery.any { it.isDigit() }
+            if (!hasDigits && !phoneControlEngine.hasContactsPermission()) {
+                return CommandResult(
+                    handled = true,
+                    speechResponse = "I need Contacts permission to look up $contactQuery. Please grant Read Contacts in Menu -> Phone Controls or Diagnostics, or say the phone number directly.",
+                    actionType = "PERMISSION_REQUIRED",
+                    actionId = ActionRegistry.ACTION_FIND_CONTACT,
+                    parameters = mapOf("query" to contactQuery),
+                    success = false
+                )
+            }
+            val candidates = if (hasDigits) emptyList() else phoneControlEngine.findContactCandidates(contactQuery, limit = 5)
+            if (candidates.size > 1) {
+                val listing = candidates.mapIndexed { idx, c -> "${idx + 1}. ${c.displayName}" }.joinToString(", ")
+                return CommandResult(
+                    handled = true,
+                    speechResponse = "I found ${candidates.size} matching contacts: $listing. Which one do you mean?",
+                    actionType = "CONTACT_DISAMBIGUATION",
+                    actionId = ActionRegistry.ACTION_CALL_CONTACT,
+                    parameters = mapOf("contact" to contactQuery),
+                    clarification = PendingClarification.ContactSelection(
+                        actionKind = "CALL",
+                        queryName = contactQuery,
+                        candidates = candidates
+                    )
+                )
+            }
+            val (number, resolvedName) = if (hasDigits) {
+                Pair(contactQuery, contactQuery)
+            } else if (candidates.size == 1) {
+                Pair(candidates[0].phoneNumber, candidates[0].displayName)
+            } else {
+                Pair(null, contactQuery)
+            }
+            if (!hasDigits && number.isNullOrBlank()) {
+                return CommandResult(
+                    handled = true,
+                    speechResponse = "I couldn't find a saved contact named \"$contactQuery\". Would you like to spell the name or tell me the number?",
+                    actionType = "CONTACT_NOT_FOUND",
+                    actionId = ActionRegistry.ACTION_FIND_CONTACT,
+                    parameters = mapOf("query" to contactQuery),
+                    success = false
+                )
+            }
             return CommandResult(
                 handled = true,
                 speechResponse = "Do you want to place a call to $resolvedName? Say yes or confirm.",
@@ -721,13 +967,17 @@ class LocalIntentFallbackEngine(
     internal fun isInternetSearchQuery(lowerPrompt: String): Boolean {
         val prefixes = listOf(
             "search ", "search youtube", "find ", "google ", "look up ",
-            "what happened ", "latest ", "today's news", "todays news"
+            "what happened ", "latest ", "today's news", "todays news",
+            "what's the weather", "whats the weather", "weather in ", "weather at ", "forecast for "
         )
         if (prefixes.any { lowerPrompt.startsWith(it) }) return true
 
         val keywords = listOf(
-            "latest ai news", "news today", "khabar batao", "dhundho",
-            "search youtube for", "on youtube", "best laptop under"
+            "latest ai news", "latest news", "news today", "khabar batao", "ajker khobor", "khobor",
+            "bangla news", "bengali news", "dhundho", "search youtube for", "on youtube",
+            "best laptop under", "weather forecast", "temperature today", "mausam", "abohawa",
+            "cricket score", "sports update", "match score",
+            "আবহাওয়া", "मौसम", "খবর", "সংবাদ", "समाचार", "खबर"
         )
         return keywords.any { lowerPrompt.contains(it) }
     }
