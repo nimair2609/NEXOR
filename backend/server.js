@@ -254,7 +254,7 @@ app.post('/api/tts/stream', verifyAppCheckIfRequired, async (req, res) => {
       };
 
   const controller = new AbortController();
-  req.on('close', () => {
+  res.on('close', () => {
     if (!res.writableEnded) {
       controller.abort();
     }
