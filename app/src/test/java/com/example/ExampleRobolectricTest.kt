@@ -1,5 +1,7 @@
 package com.example
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -25,6 +27,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -176,6 +179,9 @@ class ExampleRobolectricTest {
 
     @Test
     fun `verify security confirmation gating on sensitive actions`() = runBlocking {
+        Shadows.shadowOf(context.applicationContext as Application)
+            .grantPermissions(Manifest.permission.READ_CONTACTS)
+
         // WhatsApp message must require confirmation before sending
         val waResult = localIntentEngine.processIntent("JCS Group ko message bhejo ki All systems normal", emptyList())
         assertTrue(waResult.handled)
@@ -183,8 +189,8 @@ class ExampleRobolectricTest {
         assertEquals("WHATSAPP_SEND", waResult.actionType)
         assertNotNull(waResult.pendingAction)
 
-        // Phone call must require confirmation before placing
-        val callResult = localIntentEngine.processIntent("Rahul ko call karo", emptyList())
+        // Phone call to a digit number must require confirmation before placing even without matching saved contacts
+        val callResult = localIntentEngine.processIntent("call 9876543210", emptyList())
         assertTrue(callResult.handled)
         assertTrue("Placing calls must require explicit user confirmation", callResult.requiresConfirmation)
         assertEquals("PHONE_CALL", callResult.actionType)

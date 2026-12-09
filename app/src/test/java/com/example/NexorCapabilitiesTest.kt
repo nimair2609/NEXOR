@@ -109,7 +109,7 @@ class NexorCapabilitiesTest {
     @Test
     fun `multiProviderAiEngine extracts valid allowlisted action directives and blocks unsafe tools`() {
         val multi = MultiProviderAiEngine(context = context)
-        val gemini = GeminiAiEngine(context = context)
+        val gemini = GeminiAiEngine()
 
         val rawSarvamReply = """Opening WhatsApp for you right away. <<NEXOR_ACTION:{"tool":"open_app","args":{"app_name":"WhatsApp"}}>>"""
         val parsed = multi.parseAiActionDirective(rawSarvamReply)
@@ -224,29 +224,50 @@ class NexorCapabilitiesTest {
     }
 
     @Test
-    fun `internetSearchEngine plans multilingual queries and preserves source attribution`() {
-        val searchEngine = InternetSearchEngine()
-        val bnPlan = searchEngine.buildLiveSearchPlan("আজকের খবর")
-        assertTrue(bnPlan.googleNewsRssUrl.contains("hl=bn"))
+    fun `internetSearchEngine plans multilingual queries and preserves source attribution`() = runBlocking {
+        val capturedUrls = mutableListOf<String>()
+        val mockClient = okhttp3.OkHttpClient.Builder()
+            .addInterceptor(okhttp3.Interceptor { chain ->
+                val url = chain.request().url.toString()
+                capturedUrls.add(url)
+                val xml = """
+                    <rss><channel><item>
+                      <title>Kolkata 31C Partly Cloudy - Weather Desk</title>
+                      <link>https://weather.example.com/kolkata</link>
+                      <description>Light breeze with humidity at 68%.</description>
+                      <source>Weather Desk</source>
+                      <pubDate>Today 10:00 AM</pubDate>
+                    </item></channel></rss>
+                """.trimIndent()
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        xml.let {
+                            @Suppress("DEPRECATION")
+                            okhttp3.ResponseBody.create(null, it)
+                        }
+                    )
+                    .build()
+            })
+            .build()
 
-        val hiPlan = searchEngine.buildLiveSearchPlan("आज की खबर")
-        assertTrue(hiPlan.googleNewsRssUrl.contains("hl=hi"))
+        val searchEngine = InternetSearchEngine(client = mockClient)
+        val bnRes = searchEngine.search("আজকের খবর")
+        assertTrue(bnRes.isSuccess)
+        assertTrue(capturedUrls.any { it.contains("hl=bn") })
 
-        val summary = searchEngine.summarizeResults(
-            query = "weather Kolkata",
-            results = listOf(
-                SearchResultItem(
-                    title = "Kolkata 31C Partly Cloudy",
-                    url = "https://weather.example.com/kolkata",
-                    snippet = "Light breeze with humidity at 68%.",
-                    source = "Weather Desk",
-                    publishedAt = "Today 10:00 AM"
-                )
-            )
-        )
-        assertTrue(summary.contains("Weather Desk"))
-        assertTrue(summary.contains("Today 10:00 AM"))
-        assertTrue(summary.contains("Kolkata 31C"))
+        val hiRes = searchEngine.search("आज की खबर")
+        assertTrue(hiRes.isSuccess)
+        assertTrue(capturedUrls.any { it.contains("hl=hi") })
+
+        val weatherNews = searchEngine.search("weather today Kolkata")
+        assertTrue(weatherNews.isSuccess)
+        assertTrue(weatherNews.summary.contains("Weather Desk"))
+        assertTrue(weatherNews.summary.contains("Today 10:00 AM"))
+        assertTrue(weatherNews.summary.contains("Kolkata 31C"))
     }
 
     // -------------------------------------------------------------------------
@@ -277,6 +298,7 @@ class NexorCapabilitiesTest {
         try {
             orchestrator.initialize()
             prefsRepo.updateSpokenResponseEnabled(false)
+            prefsRepo.updateConversationMemoryEnabled(true)
             delay(80)
             Shadows.shadowOf(Looper.getMainLooper()).idle()
 
@@ -287,7 +309,15 @@ class NexorCapabilitiesTest {
 
             // Turn 1: Open-ended music discovery asks clarifying question
             orchestrator.processCommand("Find some relaxing music", isVoice = false)
-            delay(150)
+            repeat(40) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                if (orchestrator.contextManager.pendingClarification is PendingClarification.MusicStyle &&
+                    orchestrator.assistantStatus.value.currentSpokenText.isNotBlank()
+                ) {
+                    return@repeat
+                }
+                delay(50)
+            }
             Shadows.shadowOf(Looper.getMainLooper()).idle()
 
             assertTrue(orchestrator.contextManager.pendingClarification is PendingClarification.MusicStyle)
@@ -295,7 +325,15 @@ class NexorCapabilitiesTest {
 
             // Turn 2: Short affirmative "Yes" executes music intent for instrumental relaxing music
             orchestrator.processCommand("Yes", isVoice = false)
-            delay(150)
+            repeat(40) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                if (orchestrator.contextManager.pendingClarification == null &&
+                    orchestrator.assistantStatus.value.lastActionId == ActionRegistry.ACTION_PLAY_MUSIC
+                ) {
+                    return@repeat
+                }
+                delay(50)
+            }
             Shadows.shadowOf(Looper.getMainLooper()).idle()
 
             assertNull(orchestrator.contextManager.pendingClarification)

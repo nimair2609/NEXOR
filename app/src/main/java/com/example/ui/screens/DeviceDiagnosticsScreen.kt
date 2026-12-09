@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,10 +18,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,7 +34,6 @@ import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Memory
@@ -41,8 +45,6 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,28 +59,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.ui.components.CyberBadge
+import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
-import com.example.ui.theme.NexorElectricBlue
+import com.example.ui.theme.NexorEmerald
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceCardBorder
-import com.example.ui.theme.NexorSurfaceDark
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
-import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -94,133 +93,123 @@ fun DeviceDiagnosticsScreen(
     val modelState by viewModel.modelImportState.collectAsState()
     var showFullTrace by remember { mutableStateOf(false) }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState())
+            .background(colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Icon(
-                    imageVector = Icons.Default.Security,
-                    contentDescription = null,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "DEVICE DIAGNOSTICS",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onBackground,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = "OPPO CPH2667 ColorOS & Runtime Health",
-                        fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            OutlinedButton(
-                onClick = {
-                    viewModel.refreshDiagnostics()
-                    viewModel.refreshModelStatus()
-                },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
-                modifier = Modifier.testTag("refresh_diagnostics_button")
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Refresh Diagnostics", modifier = Modifier.size(16.dp))
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Device Target Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, if (diagnostics.isTargetOppo) NexorNeonGreen else colorScheme.primary),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    Text(
-                        text = "HARDWARE PROFILE",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary,
-                        letterSpacing = 1.sp
-                    )
-                    Surface(
-                        color = if (diagnostics.isTargetOppo) NexorNeonGreen.copy(alpha = 0.2f) else colorScheme.primary.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(6.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.primary.copy(alpha = 0.14f))
+                            .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (diagnostics.isTargetOppo) "OPPO CPH2667 COMPATIBLE" else "COMPATIBLE ANDROID",
-                            fontSize = 10.sp,
+                            text = "DEVICE DIAGNOSTICS",
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (diagnostics.isTargetOppo) NexorNeonGreen else colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            color = colorScheme.onBackground,
+                            letterSpacing = 1.sp
+                        )
+                        Text(
+                            text = "OPPO CPH2667 ColorOS & Runtime Health",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = {
+                        viewModel.refreshDiagnostics()
+                        viewModel.refreshModelStatus()
+                    },
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("refresh_diagnostics_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Diagnostics", modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Device Target Card
+            CyberCommandCard(isHighlighted = diagnostics.isTargetOppo) {
+                CyberSectionHeader(
+                    title = "HARDWARE PROFILE",
+                    icon = Icons.Default.Security,
+                    badgeText = if (diagnostics.isTargetOppo) "OPPO CPH2667" else "ANDROID",
+                    badgeColor = if (diagnostics.isTargetOppo) NexorNeonGreen else colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "${diagnostics.deviceModel} (Target: OPPO CPH2667)",
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.onSurface
                 )
                 Text(
                     text = "${diagnostics.androidVersion} • Encrypted Local Runtime",
-                    fontSize = 13.sp,
+                    fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        val assistantStatus by viewModel.assistantStatus.collectAsState()
-        val actionAuditLogs by viewModel.actionAuditLogs.collectAsState()
-        val isImeVisible = WindowInsets.isImeVisible
+            val assistantStatus by viewModel.assistantStatus.collectAsState()
+            val actionAuditLogs by viewModel.actionAuditLogs.collectAsState()
+            val isImeVisible = WindowInsets.isImeVisible
 
-        // 1. PHONE CONTROL & ACTION EXECUTION DIAGNOSTICS
-        Text(
-            text = "PHONE CONTROL & ACTION EXECUTION ENGINE",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = NexorCyan,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+            // 1. PHONE CONTROL & ACTION EXECUTION DIAGNOSTICS
+            Text(
+                text = "PHONE CONTROL & ACTION EXECUTION ENGINE",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = colorScheme.primary,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().testTag("phone_control_diagnostics_card")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            CyberCommandCard(modifier = Modifier.testTag("phone_control_diagnostics_card")) {
                 DiagnosticRow(label = "Action Registry", value = "Centralized ActionRegistry (Active)")
                 DiagnosticRow(label = "Last Recognized Action", value = assistantStatus.lastActionId)
                 DiagnosticRow(label = "Execution State", value = assistantStatus.lastActionStatus, highlightColor = if (assistantStatus.lastActionStatus == "SUCCESS" || assistantStatus.lastActionStatus == "VERIFIED_SUCCESS") NexorNeonGreen else colorScheme.primary)
                 DiagnosticRow(label = "Verification Result", value = assistantStatus.lastVerificationResult)
-                DiagnosticRow(label = "Autonomy Gate State", value = if (assistantStatus.pendingAction != null) "Awaiting User Approval (${assistantStatus.pendingAction?.actionTitle})" else "Idle / Approved")
+                DiagnosticRow(label = "Autonomy Gate State", value = if (assistantStatus.pendingAction != null) "Awaiting Approval (${assistantStatus.pendingAction?.actionTitle})" else "Idle / Approved")
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(text = "Recent Action Audit Log (On-Device):", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurfaceVariant)
@@ -231,18 +220,31 @@ fun DeviceDiagnosticsScreen(
                 } else {
                     actionAuditLogs.take(3).forEach { record ->
                         Surface(
-                            color = colorScheme.surface,
+                            color = colorScheme.background,
                             shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(text = record.actionId, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                                    Text(text = record.state.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (record.state == com.example.engine.control.action.ActionState.SUCCESS) NexorNeonGreen else NexorAmber)
+                                    Text(
+                                        text = record.actionId,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colorScheme.primary,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                    Text(
+                                        text = record.state.name,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (record.state == com.example.engine.control.action.ActionState.SUCCESS) NexorNeonGreen else NexorAmber,
+                                        softWrap = false
+                                    )
                                 }
                                 Text(text = record.executionMessage ?: "No message", fontSize = 10.sp, color = colorScheme.onSurface)
                                 if (record.failureReason != null) {
@@ -253,44 +255,36 @@ fun DeviceDiagnosticsScreen(
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // 2. VOICE RECOGNITION & TTS ECHO PREVENTION DIAGNOSTICS
-        Text(
-            text = "VOICE ENGINE & TTS ECHO PREVENTION",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = NexorCyan,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+            // 2. VOICE RECOGNITION & TTS ECHO PREVENTION DIAGNOSTICS
+            Text(
+                text = "VOICE ENGINE & TTS ECHO PREVENTION",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = colorScheme.primary,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NexorElectricBlue.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().testTag("voice_diagnostics_card")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            CyberCommandCard(modifier = Modifier.testTag("voice_diagnostics_card")) {
                 DiagnosticRow(label = "Current Voice State", value = assistantStatus.visualState.name, highlightColor = when (assistantStatus.visualState) {
                     com.example.data.model.AssistantVisualState.IDLE -> NexorNeonGreen
                     com.example.data.model.AssistantVisualState.LISTENING -> colorScheme.primary
                     com.example.data.model.AssistantVisualState.PROCESSING -> NexorAmber
-                    com.example.data.model.AssistantVisualState.SPEAKING -> NexorElectricBlue
+                    com.example.data.model.AssistantVisualState.SPEAKING -> NexorEmerald
                     com.example.data.model.AssistantVisualState.WAITING -> colorScheme.primary
                     com.example.data.model.AssistantVisualState.ERROR -> NexorCrimson
                 })
                 DiagnosticRow(label = "Active Session ID", value = "#${assistantStatus.currentSessionId}")
                 DiagnosticRow(label = "Speech Recognition", value = if (assistantStatus.isMicActive) "ACTIVE (Listening)" else "PAUSED / INACTIVE", highlightColor = if (assistantStatus.isMicActive) colorScheme.primary else colorScheme.onSurfaceVariant)
-                DiagnosticRow(label = "TTS Speaking State", value = if (assistantStatus.isTtsSpeaking) "ACTIVE (Speaking)" else "INACTIVE (Silent)", highlightColor = if (assistantStatus.isTtsSpeaking) NexorElectricBlue else colorScheme.onSurfaceVariant)
-                DiagnosticRow(label = "TTS Echo Prevention", value = "STRICT (Mic muted & wake paused during TTS)", highlightColor = NexorNeonGreen)
-                DiagnosticRow(label = "Hardware Echo Cancellation", value = if (assistantStatus.hardwareEchoCancellationSupported) "Supported & Enabled (AEC)" else "Hardware AEC Unavailable (Software guarded)", highlightColor = if (assistantStatus.hardwareEchoCancellationSupported) NexorNeonGreen else NexorAmber)
-                DiagnosticRow(label = "Hardware Noise Suppressor", value = if (assistantStatus.hardwareNoiseSuppressionSupported) "Supported & Active" else "Unavailable (Filtered in software)", highlightColor = if (assistantStatus.hardwareNoiseSuppressionSupported) NexorNeonGreen else colorScheme.onSurfaceVariant)
-                DiagnosticRow(label = "Last Recognition Error", value = assistantStatus.lastRecognitionError ?: "None")
+                DiagnosticRow(label = "TTS Speaking State", value = if (assistantStatus.isTtsSpeaking) "ACTIVE (Speaking)" else "INACTIVE (Silent)", highlightColor = if (assistantStatus.isTtsSpeaking) NexorEmerald else colorScheme.onSurfaceVariant)
+                DiagnosticRow(label = "TTS Echo Prevention", value = "STRICT (Mic muted during TTS)", highlightColor = NexorNeonGreen)
+                DiagnosticRow(label = "Hardware Echo Cancel", value = if (assistantStatus.hardwareEchoCancellationSupported) "Supported & Enabled (AEC)" else "Software Guarded", highlightColor = if (assistantStatus.hardwareEchoCancellationSupported) NexorNeonGreen else NexorAmber)
+                DiagnosticRow(label = "Hardware Noise Suppr.", value = if (assistantStatus.hardwareNoiseSuppressionSupported) "Supported & Active" else "Software Filtered", highlightColor = if (assistantStatus.hardwareNoiseSuppressionSupported) NexorNeonGreen else colorScheme.onSurfaceVariant)
+                DiagnosticRow(label = "Last Recog. Error", value = assistantStatus.lastRecognitionError ?: "None")
             }
-        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -304,19 +298,12 @@ fun DeviceDiagnosticsScreen(
         )
         Spacer(modifier = Modifier.height(8.dp))
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().testTag("chat_ui_diagnostics_card")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                DiagnosticRow(label = "Soft Keyboard (IME)", value = if (isImeVisible) "OPEN / VISIBLE" else "CLOSED / HIDDEN", highlightColor = if (isImeVisible) NexorAmber else NexorNeonGreen)
-                DiagnosticRow(label = "Double-Inset Protection", value = "ACTIVE (Scaffold Isolated)", highlightColor = NexorNeonGreen)
-                DiagnosticRow(label = "Dynamic Viewport Sizing", value = if (isImeVisible) "Collapsed Orb Mode (Max Chat Area)" else "Expanded Interactive Orb Mode")
-                DiagnosticRow(label = "Intelligent Auto-Scroll", value = "ACTIVE (Follows Bottom & Preserves History)", highlightColor = NexorNeonGreen)
-                DiagnosticRow(label = "Composer Touch Target", value = "48dp Compliant / Multiline Supported")
-            }
+        CyberCommandCard(modifier = Modifier.testTag("chat_ui_diagnostics_card")) {
+            DiagnosticRow(label = "Soft Keyboard (IME)", value = if (isImeVisible) "OPEN / VISIBLE" else "CLOSED / HIDDEN", highlightColor = if (isImeVisible) NexorAmber else NexorNeonGreen)
+            DiagnosticRow(label = "Double-Inset Protection", value = "ACTIVE (Scaffold Isolated)", highlightColor = NexorNeonGreen)
+            DiagnosticRow(label = "Dynamic Viewport Sizing", value = if (isImeVisible) "Collapsed Orb Mode" else "Expanded Orb Mode")
+            DiagnosticRow(label = "Intelligent Auto-Scroll", value = "ACTIVE (Bottom & History)", highlightColor = NexorNeonGreen)
+            DiagnosticRow(label = "Composer Touch Target", value = "48dp Compliant / Multiline")
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -328,7 +315,7 @@ fun DeviceDiagnosticsScreen(
             text = "GEMMA 3 1B • LITERT-LM RUNTIME DIAGNOSTICS",
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = NexorCyan,
+            color = colorScheme.primary,
             letterSpacing = 1.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -343,53 +330,45 @@ fun DeviceDiagnosticsScreen(
             LiteRtLmEngine.ModelVerificationStatus.NOT_FOUND -> colorScheme.onSurfaceVariant
         }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, statusColor.copy(alpha = 0.6f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().testTag("gemma_diagnostics_card")
+        CyberCommandCard(
+            isHighlighted = modelState.modelVerificationStatus == LiteRtLmEngine.ModelVerificationStatus.READY,
+            accentColor = statusColor,
+            modifier = Modifier.testTag("gemma_diagnostics_card")
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.Memory,
-                            contentDescription = null,
-                            tint = statusColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "MODEL STATUS:",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Surface(
-                        color = statusColor.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(6.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, statusColor)
-                    ) {
-                        Text(
-                            text = modelState.modelVerificationStatus.name,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Black,
-                            color = statusColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Memory,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "MODEL STATUS:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurfaceVariant
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                CyberBadge(
+                    text = modelState.modelVerificationStatus.name,
+                    color = statusColor
+                )
+            }
 
-                DiagnosticRow(label = "Model Filename", value = modelState.modelFileName ?: "gemma3-1b-it-int4.litertlm (missing)")
-                DiagnosticRow(label = "Model Path", value = modelState.modelFilePath ?: "/data/data/com.aistudio.nexor.nrgp/files/models/...")
+            Spacer(modifier = Modifier.height(14.dp))
+
+            DiagnosticRow(label = "Model Filename", value = modelState.modelFileName ?: "gemma3-1b-it-int4.litertlm")
+            DiagnosticRow(label = "Model Path", value = modelState.modelFilePath ?: "/files/models/...")
 
                 val sizeBytes = modelState.modelFileSizeBytes
                 val sizeMb = String.format(java.util.Locale.US, "%.1f", sizeBytes / (1024.0 * 1024.0))
@@ -503,24 +482,25 @@ fun DeviceDiagnosticsScreen(
                 ) {
                     OutlinedButton(
                         onClick = { viewModel.revalidateModel() },
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).testTag("revalidate_model_button")
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("revalidate_model_button")
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Revalidate", fontSize = 11.sp)
+                        Text(text = "Revalidate", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
 
                     Button(
                         onClick = { viewModel.initializeLocalModel() },
                         colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).testTag("retry_init_button")
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("retry_init_button")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Retry Init", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "Retry Init", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -529,15 +509,15 @@ fun DeviceDiagnosticsScreen(
                     Button(
                         onClick = { viewModel.testLocalModel(LiteRtLmEngine.TEST_INFERENCE_PROMPT) },
                         colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = colorScheme.onPrimary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth().testTag("test_inference_button")
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("test_inference_button")
                     ) {
                         if (modelState.isTesting) {
                             CircularProgressIndicator(color = colorScheme.onPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(text = "Running On-Device Gemma 3...", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         } else {
-                            Text(text = "Test Inference: \"Reply with NEXOR READY.\"", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(text = "Test Inference: \"Reply with NEXOR READY.\"", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
 
@@ -546,7 +526,7 @@ fun DeviceDiagnosticsScreen(
                         Surface(
                             color = NexorNeonGreen.copy(alpha = 0.15f),
                             shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.4f)),
+                            border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -558,7 +538,6 @@ fun DeviceDiagnosticsScreen(
                         }
                     }
                 }
-            }
         }
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -568,7 +547,7 @@ fun DeviceDiagnosticsScreen(
             text = "SYSTEM PERMISSIONS & BACKGROUND RESTRICTIONS",
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = NexorTextSecondary,
+            color = colorScheme.onSurfaceVariant,
             letterSpacing = 1.sp
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -648,16 +627,58 @@ fun DeviceDiagnosticsScreen(
             }
         )
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        DiagnosticCheckItem(
+            title = "Telecom Phone State & Answer Permissions",
+            description = "READ_PHONE_STATE & ANSWER_PHONE_CALLS for Telecom call controls when Phone & Calls features are used.",
+            isGranted = diagnostics.hasReadPhoneStatePermission && diagnostics.hasAnswerPhoneCallsPermission,
+            icon = Icons.Default.Call,
+            onFixClick = {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        DiagnosticCheckItem(
+            title = "Default Phone App Role (Optional)",
+            description = if (diagnostics.isNexorDefaultDialer) {
+                "NEXOR holds Android ROLE_DIALER for Telecom InCallService UI."
+            } else {
+                "System Phone app remains default (recommended unless testing NEXOR dialer UI)."
+            },
+            isGranted = diagnostics.isNexorDefaultDialer,
+            icon = Icons.Default.Shield,
+            onFixClick = {
+                val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            }
+        )
+
         Spacer(modifier = Modifier.height(14.dp))
 
         OutlinedButton(
             onClick = onOpenPrivacyDashboard,
+            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().testTag("diagnostics_privacy_button")
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("diagnostics_privacy_button")
         ) {
             Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Open Privacy & Security Dashboard", fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -670,16 +691,27 @@ private fun DiagnosticRow(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Top
     ) {
-        Text(text = label, fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .weight(0.42f)
+                .padding(end = 8.dp)
+        )
         Text(
             text = value,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = highlightColor ?: colorScheme.onSurface
+            color = highlightColor ?: colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(0.58f)
         )
     }
 }
@@ -693,21 +725,16 @@ private fun DiagnosticCheckItem(
     onFixClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    CyberCommandCard(isHighlighted = isGranted) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -727,7 +754,7 @@ private fun DiagnosticCheckItem(
 
                 Spacer(modifier = Modifier.width(12.dp))
 
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
                         fontSize = 14.sp,
@@ -738,12 +765,10 @@ private fun DiagnosticCheckItem(
                         text = description,
                         fontSize = 11.sp,
                         color = colorScheme.onSurfaceVariant,
-                        lineHeight = 14.sp
+                        lineHeight = 15.sp
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.width(8.dp))
 
             if (isGranted) {
                 Icon(
@@ -755,10 +780,12 @@ private fun DiagnosticCheckItem(
             } else {
                 OutlinedButton(
                     onClick = onFixClick,
+                    border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.65f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(text = "Grant", fontSize = 12.sp)
+                    Text(text = "Grant", fontSize = 12.sp, softWrap = false, maxLines = 1)
                 }
             }
         }

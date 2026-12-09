@@ -35,4 +35,12 @@
     <string name="action_set_timer">Set Timer</string>
     <string name="action_read_notifications">Read Notifications</string>
     <string name="action_whatsapp_msg">Send WhatsApp Message</string>
+
+    <!-- Phone & AI Call Assistant -->
+    <string name="nexor_phone_label">NEXOR Phone</string>
+    <string name="phone_calls_title">Phone &amp; Calls</string>
+    <string name="call_assistant_title">NEXOR Call Assistant</string>
+    <string name="incoming_call_channel_name">Incoming Calls</string>
+    <string name="ongoing_call_channel_name">Active Phone Calls</string>
 </resources>
+

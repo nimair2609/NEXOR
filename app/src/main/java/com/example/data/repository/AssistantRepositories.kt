@@ -1,9 +1,11 @@
 package com.example.data.repository
 
+import com.example.data.local.dao.CallSummaryDao
 import com.example.data.local.dao.ChatDao
 import com.example.data.local.dao.NotificationDao
 import com.example.data.local.dao.PrivacyAuditDao
 import com.example.data.local.dao.VoiceProfileDao
+import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
@@ -149,3 +151,65 @@ class PrivacyAuditRepository(private val privacyAuditDao: PrivacyAuditDao) {
         privacyAuditDao.clearAuditLogs()
     }
 }
+
+class CallSummaryRepository(
+    private val callSummaryDao: CallSummaryDao,
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
+) {
+    private fun CallSummaryEntity.decrypted(): CallSummaryEntity = copy(
+        callerLabel = cryptoManager.decrypt(callerLabel),
+        callerNumberMasked = cryptoManager.decrypt(callerNumberMasked),
+        summaryText = cryptoManager.decrypt(summaryText),
+        notesText = cryptoManager.decrypt(notesText)
+    )
+
+    val allSummaries: Flow<List<CallSummaryEntity>> = callSummaryDao.getAllSummariesFlow().map { list ->
+        list.map { it.decrypted() }
+    }
+
+    suspend fun getAllSummariesSnapshot(): List<CallSummaryEntity> =
+        callSummaryDao.getAllSummaries().map { it.decrypted() }
+
+    suspend fun saveCallSummary(
+        callId: String,
+        callerLabel: String,
+        rawPhoneNumber: String,
+        callDirection: String,
+        durationSeconds: Long,
+        aiAssisted: Boolean,
+        summaryText: String,
+        notesText: String = ""
+    ): Long {
+        val maskedNumber = maskPhoneNumber(rawPhoneNumber)
+        return callSummaryDao.insertSummary(
+            CallSummaryEntity(
+                callId = callId,
+                callerLabel = cryptoManager.encrypt(callerLabel.ifBlank { "Unknown Caller" }),
+                callerNumberMasked = cryptoManager.encrypt(maskedNumber),
+                callDirection = callDirection,
+                durationSeconds = durationSeconds.coerceAtLeast(0L),
+                aiAssisted = aiAssisted,
+                summaryText = cryptoManager.encrypt(summaryText.trim()),
+                notesText = cryptoManager.encrypt(notesText.trim())
+            )
+        )
+    }
+
+    suspend fun deleteSummary(id: Long) {
+        callSummaryDao.deleteSummaryById(id)
+    }
+
+    suspend fun clearAll() {
+        callSummaryDao.clearAllSummaries()
+    }
+
+    companion object {
+        fun maskPhoneNumber(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.length <= 4) return trimmed
+            val tail = trimmed.takeLast(4)
+            return "${"*".repeat((trimmed.length - 4).coerceAtMost(8))}$tail"
+        }
+    }
+}
+

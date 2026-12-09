@@ -35,11 +35,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AssistantVisualState
 import com.example.ui.theme.NexorAmber
+import com.example.ui.theme.NexorBlack
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
-import com.example.ui.theme.NexorElectricBlue
-import com.example.ui.theme.NexorViolet
+import com.example.ui.theme.NexorEmerald
+import com.example.ui.theme.NexorNeonDeep
+import com.example.ui.theme.NexorNeonGlow
+import com.example.ui.theme.NexorNeonGreen
+import com.example.ui.theme.NexorSurfaceDark
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -103,26 +105,26 @@ fun AnimatedVoiceOrb(
     }
 
     val brightAccent = when (visualState) {
-        AssistantVisualState.IDLE -> Color(0xFF7CE8FF)
-        AssistantVisualState.LISTENING -> NexorCyanGlow
-        AssistantVisualState.PROCESSING -> Color(0xFFA78BFA)
-        AssistantVisualState.SPEAKING -> Color(0xFF60CFFF)
-        AssistantVisualState.WAITING -> NexorCyan
+        AssistantVisualState.IDLE -> NexorNeonGreen
+        AssistantVisualState.LISTENING -> NexorNeonGlow
+        AssistantVisualState.PROCESSING -> NexorAmber
+        AssistantVisualState.SPEAKING -> NexorNeonGreen
+        AssistantVisualState.WAITING -> NexorNeonGlow
         AssistantVisualState.ERROR -> NexorCrimson
     }
 
-    val midBlueAccent = when (visualState) {
-        AssistantVisualState.IDLE -> Color(0xFF2563EB)
-        AssistantVisualState.LISTENING -> NexorElectricBlue
-        AssistantVisualState.PROCESSING -> NexorViolet
-        AssistantVisualState.SPEAKING -> Color(0xFF3B82F6)
-        AssistantVisualState.WAITING -> NexorElectricBlue
+    val midAccent = when (visualState) {
+        AssistantVisualState.IDLE -> NexorEmerald
+        AssistantVisualState.LISTENING -> NexorNeonGreen
+        AssistantVisualState.PROCESSING -> NexorEmerald
+        AssistantVisualState.SPEAKING -> NexorEmerald
+        AssistantVisualState.WAITING -> NexorEmerald
         AssistantVisualState.ERROR -> NexorAmber
     }
 
-    val deepIndigoAccent = when (visualState) {
-        AssistantVisualState.ERROR -> Color(0xFF7F1D1D)
-        else -> Color(0xFF3730A3)
+    val deepAccent = when (visualState) {
+        AssistantVisualState.ERROR -> Color(0xFF661122)
+        else -> NexorNeonDeep
     }
 
     Box(
@@ -149,28 +151,28 @@ fun AnimatedVoiceOrb(
             }
             val r = baseRadius * effectiveScale
 
-            // 1. Wide ambient atmospheric sapphire bloom behind the sphere
+            // 1. Controlled ambient cyber green bloom behind the orb
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        midBlueAccent.copy(alpha = if (visualState == AssistantVisualState.IDLE) 0.34f else 0.52f),
-                        deepIndigoAccent.copy(alpha = 0.16f),
+                        midAccent.copy(alpha = if (visualState == AssistantVisualState.IDLE) 0.24f else 0.38f),
+                        deepAccent.copy(alpha = 0.14f),
                         Color.Transparent
                     ),
                     center = center,
-                    radius = r * 1.75f
+                    radius = r * 1.72f
                 ),
-                radius = r * 1.75f,
+                radius = r * 1.72f,
                 center = center
             )
 
-            // 2. Deep dark translucent glass sphere interior
+            // 2. Deep pure black cyber glass sphere interior
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF030712),
-                        Color(0xFF060E21),
-                        midBlueAccent.copy(alpha = 0.32f),
+                        NexorBlack,
+                        NexorSurfaceDark,
+                        midAccent.copy(alpha = 0.28f),
                         brightAccent.copy(alpha = 0.14f)
                     ),
                     center = Offset(center.x - r * 0.12f, center.y - r * 0.12f),
@@ -180,37 +182,37 @@ fun AnimatedVoiceOrb(
                 center = center
             )
 
-            // 3. Swirling layered plasma ribbon 1 (bright cyan-blue diagonal flow)
+            // 3. Swirling layered plasma ribbon 1 (neon green orbital energy)
             rotate(degrees = slowOrbit * 0.45f - 28f, pivot = center) {
                 val ovalTopLeft = Offset(center.x - r * 0.98f, center.y - r * 0.78f)
                 val ovalSize = Size(r * 1.96f, r * 1.56f)
                 drawOval(
                     brush = Brush.sweepGradient(
                         0.0f to Color.Transparent,
-                        0.18f to midBlueAccent.copy(alpha = 0.65f),
+                        0.18f to midAccent.copy(alpha = 0.62f),
                         0.36f to brightAccent.copy(alpha = 0.92f),
-                        0.48f to Color.White.copy(alpha = 0.85f),
-                        0.62f to midBlueAccent.copy(alpha = 0.50f),
+                        0.48f to Color.White.copy(alpha = 0.78f),
+                        0.62f to midAccent.copy(alpha = 0.48f),
                         0.85f to Color.Transparent,
                         1.0f to Color.Transparent,
                         center = center
                     ),
                     topLeft = ovalTopLeft,
                     size = ovalSize,
-                    style = Stroke(width = 7.dp.toPx()),
+                    style = Stroke(width = 6.5.dp.toPx()),
                     blendMode = BlendMode.Screen
                 )
             }
 
-            // 4. Swirling layered plasma ribbon 2 (counter-rotating cobalt/violet wave)
+            // 4. Swirling layered plasma ribbon 2 (counter-rotating emerald stream)
             rotate(degrees = counterOrbit * 0.55f + 35f, pivot = center) {
                 val ovalTopLeft = Offset(center.x - r * 0.86f, center.y - r * 1.02f)
                 val ovalSize = Size(r * 1.72f, r * 2.04f)
                 drawOval(
                     brush = Brush.sweepGradient(
                         0.0f to Color.Transparent,
-                        0.15f to deepIndigoAccent.copy(alpha = 0.7f),
-                        0.35f to midBlueAccent.copy(alpha = 0.85f),
+                        0.15f to deepAccent.copy(alpha = 0.72f),
+                        0.35f to midAccent.copy(alpha = 0.82f),
                         0.55f to brightAccent.copy(alpha = 0.78f),
                         0.75f to Color.Transparent,
                         1.0f to Color.Transparent,
@@ -218,30 +220,30 @@ fun AnimatedVoiceOrb(
                     ),
                     topLeft = ovalTopLeft,
                     size = ovalSize,
-                    style = Stroke(width = 5.5.dp.toPx()),
+                    style = Stroke(width = 5.dp.toPx()),
                     blendMode = BlendMode.Screen
                 )
             }
 
-            // 5. Crisp luminous glass rim highlight arc (lower-right specular crescent like reference)
+            // 5. Crisp cyber command ring highlight
             rotate(degrees = slowOrbit * 0.25f, pivot = center) {
                 drawCircle(
                     brush = Brush.sweepGradient(
-                        0.0f to Color.White.copy(alpha = 0.85f),
-                        0.16f to brightAccent.copy(alpha = 0.90f),
-                        0.35f to midBlueAccent.copy(alpha = 0.45f),
-                        0.58f to deepIndigoAccent.copy(alpha = 0.25f),
+                        0.0f to Color.White.copy(alpha = 0.78f),
+                        0.16f to brightAccent.copy(alpha = 0.92f),
+                        0.35f to midAccent.copy(alpha = 0.45f),
+                        0.58f to deepAccent.copy(alpha = 0.30f),
                         0.78f to brightAccent.copy(alpha = 0.55f),
-                        1.0f to Color.White.copy(alpha = 0.85f),
+                        1.0f to Color.White.copy(alpha = 0.78f),
                         center = center
                     ),
                     radius = r * 0.96f,
                     center = center,
-                    style = Stroke(width = 2.6.dp.toPx())
+                    style = Stroke(width = 2.4.dp.toPx())
                 )
             }
 
-            // 6. Subtle inner caustic veil for 3D depth
+            // 6. Subtle inner caustic veil
             val causticAngle = Math.toRadians((slowOrbit * 0.5).toDouble())
             val causticCenter = Offset(
                 x = center.x + (r * 0.35f * cos(causticAngle)).toFloat(),
@@ -250,7 +252,7 @@ fun AnimatedVoiceOrb(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        brightAccent.copy(alpha = if (visualState == AssistantVisualState.LISTENING || visualState == AssistantVisualState.SPEAKING) 0.35f else 0.18f),
+                        brightAccent.copy(alpha = if (visualState == AssistantVisualState.LISTENING || visualState == AssistantVisualState.SPEAKING) 0.32f else 0.16f),
                         Color.Transparent
                     ),
                     center = causticCenter,

@@ -100,9 +100,16 @@ import com.example.engine.search.SearchResultItem
 import com.example.ui.components.AnimatedVoiceOrb
 import com.example.ui.components.AudioWaveformVisualizer
 import com.example.ui.theme.NexorAmber
+import com.example.ui.theme.NexorBlack
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorElectricBlue
+import com.example.ui.theme.NexorEmerald
+import com.example.ui.theme.NexorNeonDeep
+import com.example.ui.theme.NexorNeonGlow
 import com.example.ui.theme.NexorNeonGreen
+import com.example.ui.theme.NexorSurfaceCard
+import com.example.ui.theme.NexorSurfaceDark
+import com.example.ui.theme.NexorTextPrimary
+import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -150,45 +157,59 @@ fun AssistantScreen(
         .fillMaxSize()
         .drawBehind {
             if (isDark) {
-                // Deep obsidian midnight fading into rich sapphire-blue bottom ambiance
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to Color(0xFF020408),
-                        0.48f to Color(0xFF040914),
-                        0.76f to Color(0xFF091B40),
-                        0.92f to Color(0xFF133F94),
-                        1.0f to Color(0xFF2164D6)
+                        0.0f to NexorBlack,
+                        0.72f to NexorBlack,
+                        1.0f to NexorSurfaceDark
                     )
                 )
-                // Soft ambient cobalt aura behind the floating orb
+                // Ultra-subtle cyber terminal grid lines
+                val gridStep = 36.dp.toPx()
+                val gridColor = NexorNeonGreen.copy(alpha = 0.035f)
+                var x = gridStep
+                while (x < size.width) {
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = 1f
+                    )
+                    x += gridStep
+                }
+                var y = gridStep
+                while (y < size.height) {
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1f
+                    )
+                    y += gridStep
+                }
+                // Controlled radial emerald glow behind voice orb
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFF1D4ED8).copy(alpha = 0.24f),
-                            Color(0xFF0F2960).copy(alpha = 0.10f),
+                            NexorNeonGreen.copy(alpha = 0.14f),
+                            NexorEmerald.copy(alpha = 0.05f),
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.5f, size.height * (if (isHeroMode) 0.34f else 0.18f)),
-                        radius = size.width * 0.72f
+                        radius = size.width * 0.68f
                     ),
                     center = Offset(size.width * 0.5f, size.height * (if (isHeroMode) 0.34f else 0.18f)),
-                    radius = size.width * 0.72f
+                    radius = size.width * 0.68f
                 )
             } else {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color(0xFFF8FAFC),
-                        0.65f to Color(0xFFEFF6FF),
-                        1.0f to Color(0xFFBFDBFE)
-                    )
-                )
+                drawRect(color = colorScheme.background)
             }
         }
 
-    val primaryTextColor = if (isDark) Color(0xFFF8FAFC) else colorScheme.onBackground
-    val secondaryTextColor = if (isDark) Color(0xFF93A6C8) else colorScheme.onSurfaceVariant
-    val glassCircleBg = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.06f)
-    val glassCircleBorder = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.10f)
+    val primaryTextColor = if (isDark) NexorTextPrimary else colorScheme.onBackground
+    val secondaryTextColor = if (isDark) NexorTextSecondary else colorScheme.onSurfaceVariant
+    val glassCircleBg = if (isDark) NexorSurfaceDark else colorScheme.surface
+    val glassCircleBorder = if (isDark) colorScheme.outline.copy(alpha = 0.85f) else colorScheme.outline.copy(alpha = 0.45f)
 
     Box(modifier = modifier.then(backgroundModifier)) {
         Column(
@@ -254,8 +275,7 @@ fun AssistantScreen(
                                     .background(
                                         when {
                                             !status.lastAiError.isNullOrBlank() -> NexorAmber
-                                            settings.aiProvider == "OFFLINE_GEMMA" || settings.aiProvider == "OFFLINE_SMART" -> NexorNeonGreen
-                                            else -> Color(0xFF60CFFF)
+                                            else -> NexorNeonGreen
                                         }
                                     )
                             )
@@ -493,14 +513,14 @@ fun AssistantScreen(
                                     horizontalArrangement = Arrangement.Start
                                 ) {
                                     Surface(
-                                        color = if (isDark) Color(0xFF0E1B38).copy(alpha = 0.85f) else colorScheme.surfaceVariant,
+                                        color = if (isDark) NexorSurfaceDark else colorScheme.surfaceVariant,
                                         shape = RoundedCornerShape(
                                             topStart = 18.dp,
                                             topEnd = 18.dp,
                                             bottomStart = 4.dp,
                                             bottomEnd = 18.dp
                                         ),
-                                        border = BorderStroke(1.dp, Color(0xFF60CFFF).copy(alpha = 0.45f)),
+                                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
                                         modifier = Modifier
                                             .fillMaxWidth(0.88f)
                                             .testTag("streaming_response_bubble")
@@ -510,7 +530,7 @@ fun AssistantScreen(
                                                 text = "NEXOR • Streaming…",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF60CFFF)
+                                                color = colorScheme.primary
                                             )
                                             Spacer(modifier = Modifier.height(3.dp))
                                             Text(
@@ -537,8 +557,8 @@ fun AssistantScreen(
                             ) {
                                 Surface(
                                     color = when {
-                                        isDark && isUser -> Color(0xFF1E40AF).copy(alpha = 0.48f)
-                                        isDark && !isUser -> Color(0xFF0B152C).copy(alpha = 0.84f)
+                                        isDark && isUser -> NexorNeonDeep.copy(alpha = 0.85f)
+                                        isDark && !isUser -> NexorSurfaceDark
                                         isUser -> colorScheme.primaryContainer
                                         else -> colorScheme.surfaceVariant
                                     },
@@ -550,8 +570,8 @@ fun AssistantScreen(
                                     ),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isUser) Color(0xFF60A5FA).copy(alpha = 0.45f)
-                                        else if (isDark) Color.White.copy(alpha = 0.14f)
+                                        if (isUser) colorScheme.primary.copy(alpha = 0.55f)
+                                        else if (isDark) colorScheme.outline.copy(alpha = 0.75f)
                                         else colorScheme.outline.copy(alpha = 0.45f)
                                     ),
                                     modifier = Modifier.fillMaxWidth(0.88f)
@@ -566,7 +586,7 @@ fun AssistantScreen(
                                                 text = if (isUser) "You" else "NEXOR",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (isDark) Color(0xFF7DD3FC) else colorScheme.primary
+                                                color = if (isDark) NexorNeonGreen else colorScheme.primary
                                             )
                                             if (!isUser) {
                                                 IconButton(
@@ -578,7 +598,7 @@ fun AssistantScreen(
                                                     Icon(
                                                         imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                                         contentDescription = "Play NEXOR response",
-                                                        tint = if (isDark) Color(0xFF7DD3FC) else colorScheme.primary,
+                                                        tint = if (isDark) NexorNeonGreen else colorScheme.primary,
                                                         modifier = Modifier.size(16.dp)
                                                     )
                                                 }
@@ -598,7 +618,7 @@ fun AssistantScreen(
                                                 Icon(
                                                     imageVector = Icons.Default.Public,
                                                     contentDescription = null,
-                                                    tint = if (isDark) Color(0xFF7DD3FC) else colorScheme.primary,
+                                                    tint = if (isDark) NexorNeonGreen else colorScheme.primary,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
@@ -606,7 +626,7 @@ fun AssistantScreen(
                                                     text = "LIVE WEB RESULTS (${searchResults.size})",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = if (isDark) Color(0xFF7DD3FC) else colorScheme.primary,
+                                                    color = if (isDark) NexorNeonGreen else colorScheme.primary,
                                                     letterSpacing = 0.6.sp
                                                 )
                                             }
@@ -634,22 +654,11 @@ fun AssistantScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // 3. Frosted Luminous Pill Input Bar ("Ask anything..." + Waveform/Send)
+            // 3. Cyber Command Pill Input Bar ("Ask anything..." + Waveform/Send)
             val pillBrush = if (isDark) {
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFF3E70D4).copy(alpha = 0.36f),
-                        Color(0xFF6BA3FF).copy(alpha = 0.44f),
-                        Color(0xFF4C80E0).copy(alpha = 0.38f)
-                    )
-                )
+                SolidColor(NexorSurfaceDark)
             } else {
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = 0.85f),
-                        Color(0xFFE0EEFF).copy(alpha = 0.92f)
-                    )
-                )
+                SolidColor(colorScheme.surface)
             }
 
             val sendAction = {
@@ -665,13 +674,13 @@ fun AssistantScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp)
+                    .widthIn(max = 580.dp)
                     .padding(bottom = 6.dp)
                     .clip(RoundedCornerShape(30.dp))
                     .background(pillBrush)
                     .border(
-                        width = 1.dp,
-                        color = if (isDark) Color.White.copy(alpha = 0.30f) else colorScheme.outline.copy(alpha = 0.4f),
+                        width = 1.2.dp,
+                        color = if (isDark) NexorNeonGreen.copy(alpha = 0.55f) else colorScheme.primary.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(30.dp)
                     )
                     .padding(start = 20.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
@@ -741,11 +750,11 @@ private fun PlaybackAndStatusPill(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
-        color = if (isDark) Color(0xFF0A142B).copy(alpha = 0.80f) else colorScheme.surfaceVariant.copy(alpha = 0.92f),
+        color = if (isDark) NexorSurfaceDark else colorScheme.surfaceVariant,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(
             1.dp,
-            if (isDark) Color.White.copy(alpha = 0.16f) else colorScheme.outline.copy(alpha = 0.5f)
+            if (isDark) colorScheme.outline.copy(alpha = 0.75f) else colorScheme.outline.copy(alpha = 0.5f)
         ),
         modifier = Modifier.padding(horizontal = 4.dp)
     ) {
@@ -760,10 +769,10 @@ private fun PlaybackAndStatusPill(
                     .background(
                         when (status.visualState) {
                             AssistantVisualState.IDLE -> NexorNeonGreen
-                            AssistantVisualState.LISTENING -> Color(0xFF60EFFF)
+                            AssistantVisualState.LISTENING -> NexorNeonGlow
                             AssistantVisualState.PROCESSING -> NexorAmber
-                            AssistantVisualState.SPEAKING -> NexorElectricBlue
-                            AssistantVisualState.WAITING -> Color(0xFF60EFFF)
+                            AssistantVisualState.SPEAKING -> NexorEmerald
+                            AssistantVisualState.WAITING -> NexorNeonGlow
                             AssistantVisualState.ERROR -> NexorCrimson
                         }
                     )
@@ -773,7 +782,7 @@ private fun PlaybackAndStatusPill(
                 text = status.statusMessage,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
-                color = if (isDark) Color(0xFFE2E8F0) else colorScheme.onSurface,
+                color = if (isDark) NexorTextPrimary else colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -838,9 +847,9 @@ private fun PlaybackAndStatusPill(
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 Surface(
-                    color = NexorElectricBlue.copy(alpha = 0.2f),
+                    color = NexorEmerald.copy(alpha = 0.18f),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, NexorElectricBlue.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, NexorEmerald.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .clickable(onClick = onInterrupt)
                         .testTag("interrupt_speaking_button")
@@ -849,17 +858,17 @@ private fun PlaybackAndStatusPill(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.Mic, contentDescription = "Interrupt", tint = NexorElectricBlue, modifier = Modifier.size(12.dp))
+                        Icon(Icons.Default.Mic, contentDescription = "Interrupt", tint = NexorNeonGreen, modifier = Modifier.size(12.dp))
                         Spacer(modifier = Modifier.width(2.dp))
-                        Text("Interrupt", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = NexorElectricBlue)
+                        Text("Interrupt", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = NexorNeonGreen)
                     }
                 }
             } else if (status.currentSpokenText.isNotBlank()) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Surface(
-                    color = Color(0xFF60CFFF).copy(alpha = 0.16f),
+                    color = NexorNeonGreen.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, Color(0xFF60CFFF).copy(alpha = 0.5f)),
+                    border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.5f)),
                     modifier = Modifier
                         .clickable(onClick = onReplayLast)
                         .testTag("replay_last_button")
@@ -868,9 +877,9 @@ private fun PlaybackAndStatusPill(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Play last response", tint = Color(0xFF60CFFF), modifier = Modifier.size(12.dp))
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play last response", tint = NexorNeonGreen, modifier = Modifier.size(12.dp))
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("Play", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF60CFFF))
+                        Text("Play", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = NexorNeonGreen)
                     }
                 }
             }

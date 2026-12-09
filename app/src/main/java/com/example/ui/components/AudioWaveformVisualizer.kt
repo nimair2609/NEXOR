@@ -14,11 +14,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorElectricBlue
-import com.example.ui.theme.NexorViolet
+import com.example.ui.theme.NexorEmerald
+import com.example.ui.theme.NexorNeonDeep
+import com.example.ui.theme.NexorNeonGlow
+import com.example.ui.theme.NexorNeonGreen
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -36,14 +36,14 @@ fun AudioWaveformVisualizer(
         animatedRms.animateTo(target, tween(60, easing = LinearEasing))
     }
 
-    Canvas(modifier = modifier.fillMaxWidth().height(48.dp)) {
+    Canvas(modifier = modifier.fillMaxWidth().height(44.dp)) {
         val width = size.width
         val height = size.height
         val barWidth = (width / (barCount * 1.6f)).coerceAtLeast(3f)
         val spacing = (width - (barCount * barWidth)) / (barCount - 1).coerceAtLeast(1)
 
         val gradient = Brush.verticalGradient(
-            colors = listOf(NexorCyan, NexorElectricBlue, NexorViolet),
+            colors = listOf(NexorNeonGlow, NexorNeonGreen, NexorEmerald, NexorNeonDeep),
             startY = 0f,
             endY = height
         )

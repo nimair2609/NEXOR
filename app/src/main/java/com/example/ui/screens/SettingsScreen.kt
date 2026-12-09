@@ -1,25 +1,37 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brightness4
@@ -29,12 +41,13 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
@@ -43,29 +56,23 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import com.example.engine.ai.LiteRtLmEngine
-import com.example.engine.voice.ElevenLabsTtsEngine
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -77,24 +84,43 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.engine.ai.GeminiAiEngine
+import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.voice.ElevenLabsTtsEngine
+import com.example.ui.components.CyberBadge
+import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberDropdownSelector
+import com.example.ui.components.CyberSectionHeader
+import com.example.ui.components.CyberSelectableOptionRow
+import com.example.ui.components.cyberOutlinedTextFieldColors
+import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
     viewModel: NexorViewModel,
     onOpenPrivacyDashboard: () -> Unit = {},
+    onOpenPhoneCalls: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
+    val dialerRoleStatus by viewModel.dialerRoleStatus.collectAsState()
+    val callAiUiState by viewModel.callAiUiState.collectAsState()
     val assistantStatus by viewModel.assistantStatus.collectAsState()
     val isTesting by viewModel.isTestingConnection.collectAsState()
     val testStatus by viewModel.connectionTestStatus.collectAsState()
@@ -128,587 +154,835 @@ fun SettingsScreen(
         }
     }
 
-    Column(
+    val textFieldColors = cyberOutlinedTextFieldColors()
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
-            .padding(16.dp)
-            .imePadding()
-            .verticalScroll(rememberScrollState())
+            .background(colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.Settings,
-                contentDescription = null,
-                tint = colorScheme.primary,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = "NEXOR SETTINGS",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground,
-                    letterSpacing = 1.sp
-                )
-                Text(
-                    text = "Independent AI engines, theme, voice synthesis & privacy",
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Appearance & Privacy Quick Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.primary.copy(alpha = 0.14f))
+                            .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "COMMAND SETTINGS",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground,
+                            letterSpacing = 1.sp
+                        )
+                        Text(
+                            text = "AI engines, theme, voice synthesis & privacy",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+                CyberBadge(text = "ONLINE", color = NexorNeonGreen)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Appearance & Privacy Quick Card
+            CyberCommandCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Brightness4, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Brightness4,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Dark Cyber Theme",
+                                text = "Cyber Command Dark Theme",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colorScheme.onSurface
                             )
                             Text(
-                                text = if (settings.darkTheme) "Obsidian & Cyan dark mode active" else "Clean high-contrast light mode active",
+                                text = if (settings.darkTheme) {
+                                    "Pure Black (#030605) & Neon Green active"
+                                } else {
+                                    "Clean high-contrast light mode active"
+                                },
                                 fontSize = 11.sp,
-                                color = colorScheme.onSurfaceVariant
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 15.sp
                             )
                         }
                     }
                     Switch(
                         checked = settings.darkTheme,
                         onCheckedChange = { viewModel.updateDarkTheme(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary,
+                            uncheckedThumbColor = colorScheme.onSurfaceVariant,
+                            uncheckedTrackColor = colorScheme.surfaceVariant
+                        ),
                         modifier = Modifier.testTag("dark_theme_switch")
                     )
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
                     onClick = onOpenPrivacyDashboard,
-                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("settings_open_privacy_button")
                 ) {
                     Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open Privacy & Security Dashboard", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // 1. Modular AI Architecture Selector (Independent AI Engine)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Computer, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "AI ENGINE ARCHITECTURE",
-                        fontSize = 12.sp,
+                        text = "Open Privacy & Security Dashboard",
                         fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary,
-                        letterSpacing = 1.sp
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Phone & Calls • Default Dialer & AI Call Assistant Entry
+            CyberCommandCard {
+                CyberSectionHeader(
+                    title = "PHONE & CALLS • CALL ASSISTANT",
+                    icon = Icons.Default.PhoneInTalk,
+                    badgeText = if (dialerRoleStatus.isNexorDefaultDialer) "DEFAULT DIALER" else "SYSTEM PHONE",
+                    badgeColor = if (dialerRoleStatus.isNexorDefaultDialer) NexorNeonGreen else colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (dialerRoleStatus.isNexorDefaultDialer) {
+                        "Default Phone App: NEXOR (${dialerRoleStatus.currentDefaultDialerPackage ?: "active"})"
+                    } else {
+                        "Default Phone App: System Phone (${dialerRoleStatus.currentDefaultDialerPackage ?: "Android default"})"
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "AI Call Assistant: ${if (callAiUiState.isMasterEnabled) "ON" else "OFF (Default)"} • SIM Audio Feasibility: ${callAiUiState.feasibilityReport.overallTwoWayAiStatus.name}",
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onOpenPhoneCalls,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_open_phone_calls_button")
+                ) {
+                    Icon(Icons.Default.PhoneInTalk, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open Phone & Calls", fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 1. Modular AI Engine Architecture Selector
+            CyberCommandCard(isHighlighted = true) {
+                CyberSectionHeader(
+                    title = "AI ENGINE ARCHITECTURE",
+                    icon = Icons.Default.Computer,
+                    badgeText = settings.aiProvider.uppercase()
+                )
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Select your AI provider. NEXOR operates 100% offline for device commands and supports encrypted cloud keys or self-hosted Ollama.",
+                    text = "Select your primary intelligence engine. Device actions run locally while cloud chat supports Sarvam AI, Firebase Gemini, or private servers.",
                     fontSize = 12.sp,
                     color = colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp
+                    lineHeight = 17.sp
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Provider Options
-                val providers = listOf(
-                    Triple("SARVAM", "Sarvam AI (Default • Hinglish / Hindi / English)", "Natural multilingual chat (sarvam-105b-conversations) via secure backend or encrypted key."),
-                    Triple("GEMINI", "Google Gemini (Firebase AI Logic)", "Cloud intelligence via Firebase AI Logic & App Check with zero embedded API key."),
-                    Triple("OFFLINE_GEMMA", "Offline Gemma 3 1B (LiteRT-LM On-Device)", "Compatible with gemma3-1b-it-int4.litertlm. 100% local neural model with zero cloud fallback."),
-                    Triple("OFFLINE_SMART", "Offline Smart (Rules & Memory)", "Zero cloud or API key. 100% on-device commands & math."),
-                    Triple("GROQ", "Groq Cloud Intelligence (Optional)", "Ultra-fast cloud AI with Llama 3.3 70B. Only runs when explicitly chosen."),
-                    Triple("LOCAL_SERVER", "Self-Hosted Local Server", "Connect to Ollama, LM Studio, or vLLM at your local IP."),
-                    Triple("OPENAI_COMPATIBLE", "OpenAI Compatible Endpoint", "Custom cloud endpoint (OpenRouter, DeepSeek, etc.).")
+                data class AiProviderOption(
+                    val id: String,
+                    val title: String,
+                    val description: String,
+                    val badge: String? = null
                 )
 
-                providers.forEach { (id, title, desc) ->
-                    val isSelected = settings.aiProvider.equals(id, ignoreCase = true)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isSelected) colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent)
-                            .border(1.dp, if (isSelected) colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(10.dp))
-                            .clickable {
-                                viewModel.updateAiProvider(id)
+                val providers = listOf(
+                    AiProviderOption(
+                        id = "SARVAM",
+                        title = "Sarvam AI",
+                        description = "Hinglish, Hindi & English natural chat (sarvam-105b) via proxy or encrypted key.",
+                        badge = "DEFAULT"
+                    ),
+                    AiProviderOption(
+                        id = "GEMINI",
+                        title = "Google Gemini (Firebase AI Logic)",
+                        description = "Cloud intelligence via Firebase AI Logic & App Check with zero embedded API key."
+                    ),
+                    AiProviderOption(
+                        id = "OFFLINE_GEMMA",
+                        title = "Offline Gemma 3 1B (LiteRT-LM)",
+                        description = "On-device neural model (gemma3-1b-it-int4.litertlm) with zero cloud fallback."
+                    ),
+                    AiProviderOption(
+                        id = "OFFLINE_SMART",
+                        title = "Offline Smart (Rules & Memory)",
+                        description = "Zero cloud or API key. 100% on-device commands, notes, timers & math."
+                    ),
+                    AiProviderOption(
+                        id = "GROQ",
+                        title = "Groq Cloud Intelligence",
+                        description = "Ultra-fast Llama 3.3 70B inference when explicitly chosen."
+                    ),
+                    AiProviderOption(
+                        id = "LOCAL_SERVER",
+                        title = "Self-Hosted Local Server",
+                        description = "Connect to Ollama, LM Studio, or vLLM on your local network."
+                    ),
+                    AiProviderOption(
+                        id = "OPENAI_COMPATIBLE",
+                        title = "OpenAI Compatible Endpoint",
+                        description = "Custom HTTPS endpoint (OpenRouter, DeepSeek, or compatible servers)."
+                    )
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    providers.forEach { option ->
+                        val isSelected = settings.aiProvider.equals(option.id, ignoreCase = true)
+                        CyberSelectableOptionRow(
+                            title = option.title,
+                            description = option.description,
+                            isSelected = isSelected,
+                            badgeText = option.badge,
+                            testTagName = "ai_provider_option_${option.id.lowercase()}",
+                            onClick = {
+                                viewModel.updateAiProvider(option.id)
                                 viewModel.clearConnectionTestStatus()
                             }
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.updateAiProvider(id)
-                                viewModel.clearConnectionTestStatus()
-                            },
-                            colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary, unselectedColor = colorScheme.onSurfaceVariant)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = title,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface
-                            )
-                            Text(
-                                text = desc,
-                                fontSize = 11.sp,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Specific Fields based on selected Provider
+                // Active Engine Configuration Panel
                 when (settings.aiProvider) {
                     "SARVAM" -> {
-                        Column(
+                        Surface(
+                            color = colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colorScheme.surface)
-                                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                                .padding(14.dp)
+                                .testTag("sarvam_engine_panel")
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Sarvam AI • Hinglish, Hindi & English",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.primary
-                                )
-                                Surface(
-                                    color = NexorNeonGreen.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp)
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                // Clean Horizontal Header + Non-Wrapping Default Engine Bar
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        text = "Default Engine",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = NexorNeonGreen,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Connect via your NEXOR backend URL (keeps SARVAM_API_KEY in backend/.env) or enter your Sarvam key below (AES-256 encrypted on device).",
-                                fontSize = 11.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                lineHeight = 16.sp
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Sarvam Model",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val modelChoices = listOf(
-                                    "sarvam-105b-conversations" to "105B Conversational",
-                                    "sarvam-105b" to "105B Reasoning"
-                                )
-                                modelChoices.forEach { (modelId, label) ->
-                                    val selected = sarvamModelInput == modelId
-                                    Surface(
-                                        color = if (selected) colorScheme.primary.copy(alpha = 0.18f) else colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)
-                                        ),
+                                    Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable {
-                                                sarvamModelInput = modelId
-                                                viewModel.updateSarvamModel(modelId)
-                                                viewModel.clearConnectionTestStatus()
-                                            }
-                                            .testTag("sarvam_model_$modelId")
+                                            .padding(end = 10.dp)
                                     ) {
                                         Text(
-                                            text = label,
+                                            text = "Sarvam AI Engine",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Hinglish, Hindi & English",
                                             fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                            color = colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    CyberBadge(
+                                        text = "✓ Default Engine",
+                                        color = NexorNeonGreen,
+                                        modifier = Modifier.testTag("sarvam_default_engine_badge")
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                // Horizontal Default Engine Indicator Strip
+                                Surface(
+                                    color = colorScheme.background,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Default Engine Status",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colorScheme.onSurfaceVariant,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp)
+                                        )
+                                        Text(
+                                            text = if (sarvamBackendUrlInput.isNotBlank()) "PROXY + ENCRYPTED KEY" else "ENCRYPTED KEY / LOCAL",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = NexorNeonGreen,
+                                            softWrap = false,
+                                            maxLines = 1
                                         )
                                     }
                                 }
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = sarvamBackendUrlInput,
-                                onValueChange = { sarvamBackendUrlInput = it },
-                                label = { Text("NEXOR Backend Proxy URL (Recommended)") },
-                                placeholder = { Text("https://your-nexor-backend.run.app") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("sarvam_backend_url_input")
-                            )
-                            if (settings.elevenLabsBackendUrl.isNotBlank() && sarvamBackendUrlInput.isBlank()) {
-                                Spacer(modifier = Modifier.height(4.dp))
+
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "Automatically using ElevenLabs backend URL: ${settings.elevenLabsBackendUrl}",
-                                    fontSize = 10.sp,
-                                    color = colorScheme.primary
+                                    text = "Connect via your NEXOR backend URL (keeps SARVAM_API_KEY on server) or enter your Sarvam key below (AES-256 encrypted on device).",
+                                    fontSize = 11.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
                                 )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = sarvamApiKeyInput,
-                                onValueChange = { sarvamApiKeyInput = it },
-                                label = { Text("Direct Sarvam API Key (Optional, AES-256)") },
-                                placeholder = { Text("sk_… (leave blank when using backend proxy)") },
-                                singleLine = true,
-                                visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
-                                trailingIcon = {
-                                    IconButton(onClick = { showApiKeys = !showApiKeys }) {
-                                        Icon(if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "Toggle key visibility")
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(
+                                    text = "Sarvam Model",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                // Aligned Equal-Height Model Buttons
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    val modelChoices = listOf(
+                                        Triple("sarvam-105b-conversations", "105B Conversational", "Fast multilingual chat"),
+                                        Triple("sarvam-105b", "105B Reasoning", "Deep multi-step logic")
+                                    )
+                                    modelChoices.forEach { (modelId, title, subtitle) ->
+                                        val selected = sarvamModelInput == modelId
+                                        val tileBg by animateColorAsState(
+                                            targetValue = if (selected) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.background,
+                                            animationSpec = tween(180),
+                                            label = "sarvamModelBg"
+                                        )
+                                        val tileBorder by animateColorAsState(
+                                            targetValue = if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.65f),
+                                            animationSpec = tween(180),
+                                            label = "sarvamModelBorder"
+                                        )
+                                        Surface(
+                                            color = tileBg,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(if (selected) 1.3.dp else 1.dp, tileBorder),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .heightIn(min = 58.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    sarvamModelInput = modelId
+                                                    viewModel.updateSarvamModel(modelId)
+                                                    viewModel.clearConnectionTestStatus()
+                                                }
+                                                .testTag("sarvam_model_$modelId")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.Center
+                                            ) {
+                                                Text(
+                                                    text = title,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                                                    maxLines = 2
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = subtitle,
+                                                    fontSize = 10.sp,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth().testTag("sarvam_api_key_input")
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = {
-                                    viewModel.updateSarvamConfig(sarvamModelInput, sarvamBackendUrlInput, sarvamApiKeyInput)
-                                    viewModel.clearConnectionTestStatus()
-                                    Toast.makeText(context, "Sarvam AI configuration saved", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                                modifier = Modifier.fillMaxWidth().testTag("save_sarvam_config_btn")
-                            ) {
-                                Text("Save Sarvam AI Config", fontWeight = FontWeight.Bold)
+                                }
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                OutlinedTextField(
+                                    value = sarvamBackendUrlInput,
+                                    onValueChange = { sarvamBackendUrlInput = it },
+                                    label = { Text("NEXOR Backend Proxy URL (Recommended)") },
+                                    placeholder = { Text("https://nexor-voice-proxy.onrender.com") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Public,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        imeAction = ImeAction.Next
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("sarvam_backend_url_input")
+                                )
+
+                                if (settings.elevenLabsBackendUrl.isNotBlank() && sarvamBackendUrlInput.isBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "Automatically using Voice proxy URL: ${settings.elevenLabsBackendUrl}",
+                                        fontSize = 10.sp,
+                                        color = colorScheme.primary
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = sarvamApiKeyInput,
+                                    onValueChange = { sarvamApiKeyInput = it },
+                                    label = { Text("Direct Sarvam API Key (Optional, AES-256)") },
+                                    placeholder = { Text("sk_… (leave blank when using backend proxy)") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { showApiKeys = !showApiKeys },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = "Toggle key visibility",
+                                                tint = colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("sarvam_api_key_input")
+                                )
+
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.updateSarvamConfig(sarvamModelInput, sarvamBackendUrlInput, sarvamApiKeyInput)
+                                        viewModel.clearConnectionTestStatus()
+                                        Toast.makeText(context, "Sarvam AI configuration saved", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("save_sarvam_config_btn")
+                                ) {
+                                    Text("Save Sarvam AI Config", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
 
                     "GROQ" -> {
-                        Text("Groq Cloud Intelligence Configuration (AES-256 Encrypted)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = groqApiKeyInput,
-                            onValueChange = { groqApiKeyInput = it },
-                            label = { Text("Groq API Key") },
-                            placeholder = { Text("gsk_…") },
-                            singleLine = true,
-                            visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showApiKeys = !showApiKeys }) {
-                                    Icon(if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "Toggle key visibility")
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("groq_api_key_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = groqModelInput,
-                            onValueChange = { groqModelInput = it },
-                            label = { Text("Groq Model") },
-                            placeholder = { Text("llama-3.3-70b-versatile") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("groq_model_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                viewModel.updateGroqConfig(groqApiKeyInput, groqModelInput)
-                                Toast.makeText(context, "Encrypted Groq configuration saved", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                            modifier = Modifier.fillMaxWidth().testTag("save_groq_config_btn")
+                        Surface(
+                            color = colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Save Groq Configuration", fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text(
+                                    text = "Groq Cloud Configuration (AES-256 Encrypted)",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = groqApiKeyInput,
+                                    onValueChange = { groqApiKeyInput = it },
+                                    label = { Text("Groq API Key") },
+                                    placeholder = { Text("gsk_…") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showApiKeys = !showApiKeys }) {
+                                            Icon(
+                                                imageVector = if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = "Toggle key visibility",
+                                                tint = colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("groq_api_key_input")
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = groqModelInput,
+                                    onValueChange = { groqModelInput = it },
+                                    label = { Text("Groq Model") },
+                                    placeholder = { Text("llama-3.3-70b-versatile") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    modifier = Modifier.fillMaxWidth().testTag("groq_model_input")
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.updateGroqConfig(groqApiKeyInput, groqModelInput)
+                                        Toast.makeText(context, "Encrypted Groq configuration saved", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_groq_config_btn")
+                                ) {
+                                    Text("Save Groq Configuration", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
 
                     "LOCAL_SERVER" -> {
-                        Text("Local Inference Endpoint", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = localServerUrlInput,
-                            onValueChange = { localServerUrlInput = it },
-                            label = { Text("Server Base URL") },
-                            placeholder = { Text("http://192.168.1.100:11434/v1") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("local_server_url_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = localServerModelInput,
-                            onValueChange = { localServerModelInput = it },
-                            label = { Text("Model Name") },
-                            placeholder = { Text("llama3.2 or mistral") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("local_server_model_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                viewModel.updateLocalServerConfig(localServerUrlInput, localServerModelInput)
-                                Toast.makeText(context, "Local server settings saved", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                            modifier = Modifier.fillMaxWidth().testTag("save_local_server_btn")
+                        Surface(
+                            color = colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Save Local Server Config", fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text("Local Inference Endpoint", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = localServerUrlInput,
+                                    onValueChange = { localServerUrlInput = it },
+                                    label = { Text("Server Base URL") },
+                                    placeholder = { Text("http://192.168.1.100:11434/v1") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                    modifier = Modifier.fillMaxWidth().testTag("local_server_url_input")
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = localServerModelInput,
+                                    onValueChange = { localServerModelInput = it },
+                                    label = { Text("Model Name") },
+                                    placeholder = { Text("llama3.2 or mistral") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    modifier = Modifier.fillMaxWidth().testTag("local_server_model_input")
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.updateLocalServerConfig(localServerUrlInput, localServerModelInput)
+                                        Toast.makeText(context, "Local server settings saved", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_local_server_btn")
+                                ) {
+                                    Text("Save Local Server Config", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
 
                     "GEMINI" -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colorScheme.surface)
-                                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                                .padding(14.dp)
+                        Surface(
+                            color = colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Firebase AI Logic • Zero API Key in APK",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.primary
-                                )
-                                Surface(
-                                    color = (if (viewModel.appCheckConfigured) NexorNeonGreen else NexorCrimson).copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp)
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = if (viewModel.appCheckConfigured) "App Check Active" else "App Check Issue",
-                                        fontSize = 10.sp,
+                                        text = "Firebase AI Logic • Zero API Key",
+                                        fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (viewModel.appCheckConfigured) NexorNeonGreen else NexorCrimson,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Attestation: ${viewModel.appCheckProviderMode}. Gemini calls go through Firebase AI SDK with no hardcoded or user-entered Gemini API keys.",
-                                fontSize = 11.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                lineHeight = 16.sp
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "Active Gemini Model (Runtime Configurable)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                com.example.engine.ai.GeminiAiEngine.SUPPORTED_MODELS.forEach { presetModel ->
-                                    val selected = settings.geminiModel == presetModel
-                                    Surface(
-                                        color = if (selected) colorScheme.primary.copy(alpha = 0.18f) else colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)
-                                        ),
+                                        color = colorScheme.primary,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clickable {
-                                                geminiModelInput = presetModel
-                                                viewModel.updateGeminiModel(presetModel)
-                                                viewModel.clearConnectionTestStatus()
-                                                Toast.makeText(context, "Model set to $presetModel", Toast.LENGTH_SHORT).show()
+                                            .padding(end = 8.dp)
+                                    )
+                                    CyberBadge(
+                                        text = if (viewModel.appCheckConfigured) "App Check Active" else "App Check Issue",
+                                        color = if (viewModel.appCheckConfigured) NexorNeonGreen else NexorCrimson
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Attestation: ${viewModel.appCheckProviderMode}. Gemini runs via Firebase AI SDK with zero embedded API key.",
+                                    fontSize = 11.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "Active Gemini Model (Runtime Configurable)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    GeminiAiEngine.SUPPORTED_MODELS.forEach { presetModel ->
+                                        val selected = settings.geminiModel == presetModel
+                                        Surface(
+                                            color = if (selected) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.background,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.6f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    geminiModelInput = presetModel
+                                                    viewModel.updateGeminiModel(presetModel)
+                                                    viewModel.clearConnectionTestStatus()
+                                                    Toast.makeText(context, "Model set to $presetModel", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .testTag("gemini_preset_$presetModel")
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                                            ) {
+                                                Text(
+                                                    text = presetModel.removePrefix("gemini-"),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) colorScheme.primary else colorScheme.onSurface,
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
-                                            .testTag("gemini_preset_$presetModel")
-                                    ) {
-                                        Text(
-                                            text = presetModel.removePrefix("gemini-"),
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (selected) colorScheme.primary else colorScheme.onSurface,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                                        )
+                                        }
                                     }
                                 }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = geminiModelInput,
-                                onValueChange = { geminiModelInput = it },
-                                label = { Text("Custom Gemini Model ID") },
-                                placeholder = { Text("gemini-3.8-flash") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth().testTag("gemini_model_input")
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(
-                                onClick = {
-                                    viewModel.updateGeminiModel(geminiModelInput)
-                                    viewModel.clearConnectionTestStatus()
-                                    Toast.makeText(context, "Gemini model updated at runtime", Toast.LENGTH_SHORT).show()
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                                modifier = Modifier.fillMaxWidth().testTag("save_gemini_model_btn")
-                            ) {
-                                Text("Apply Gemini Model", fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = geminiModelInput,
+                                    onValueChange = { geminiModelInput = it },
+                                    label = { Text("Custom Gemini Model ID") },
+                                    placeholder = { Text("gemini-3.8-flash") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    modifier = Modifier.fillMaxWidth().testTag("gemini_model_input")
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.updateGeminiModel(geminiModelInput)
+                                        viewModel.clearConnectionTestStatus()
+                                        Toast.makeText(context, "Gemini model updated", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_gemini_model_btn")
+                                ) {
+                                    Text("Apply Gemini Model", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
 
                     "OPENAI_COMPATIBLE" -> {
-                        Text("OpenAI-Compatible Cloud Endpoint (HTTPS)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(
-                            onClick = {
-                                openAiBaseUrlInput = "https://api.groq.com/openai/v1"
-                                openAiModelInput = "llama-3.3-70b-versatile"
-                                viewModel.applyGroqPreset(apiKeyInput)
-                                Toast.makeText(context, "Groq Preset (Llama 3.3 70B) applied!", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("groq_preset_btn"),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
+                        Surface(
+                            color = colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Use Groq Cloud Preset (Llama 3.3 70B)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = openAiBaseUrlInput,
-                            onValueChange = { openAiBaseUrlInput = it },
-                            label = { Text("Endpoint Base URL (HTTPS required)") },
-                            placeholder = { Text("https://api.openai.com/v1") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("openai_url_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = openAiModelInput,
-                            onValueChange = { openAiModelInput = it },
-                            label = { Text("Model Name") },
-                            placeholder = { Text("gpt-4o-mini") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("openai_model_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = apiKeyInput,
-                            onValueChange = { apiKeyInput = it },
-                            label = { Text("API Key / Bearer Token") },
-                            placeholder = { Text("gsk_… or sk-…") },
-                            singleLine = true,
-                            visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showApiKeys = !showApiKeys }) {
-                                    Icon(if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "Toggle key visibility")
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Text("OpenAI-Compatible Cloud Endpoint (HTTPS)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        openAiBaseUrlInput = "https://api.groq.com/openai/v1"
+                                        openAiModelInput = "llama-3.3-70b-versatile"
+                                        viewModel.applyGroqPreset(apiKeyInput)
+                                        Toast.makeText(context, "Groq Preset (Llama 3.3 70B) applied!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("groq_preset_btn")
+                                ) {
+                                    Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Use Groq Cloud Preset (Llama 3.3 70B)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
-                            },
-                            modifier = Modifier.fillMaxWidth().testTag("openai_api_key_input")
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = {
-                                viewModel.updateOpenAiConfig(openAiBaseUrlInput, openAiModelInput)
-                                viewModel.updateApiKey(apiKeyInput)
-                                Toast.makeText(context, "Encrypted endpoint settings saved", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                            modifier = Modifier.fillMaxWidth().testTag("save_openai_config_btn")
-                        ) {
-                            Text("Save Endpoint Config", fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = openAiBaseUrlInput,
+                                    onValueChange = { openAiBaseUrlInput = it },
+                                    label = { Text("Endpoint Base URL (HTTPS required)") },
+                                    placeholder = { Text("https://api.openai.com/v1") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                    modifier = Modifier.fillMaxWidth().testTag("openai_url_input")
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = openAiModelInput,
+                                    onValueChange = { openAiModelInput = it },
+                                    label = { Text("Model Name") },
+                                    placeholder = { Text("gpt-4o-mini") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    modifier = Modifier.fillMaxWidth().testTag("openai_model_input")
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = apiKeyInput,
+                                    onValueChange = { apiKeyInput = it },
+                                    label = { Text("API Key / Bearer Token") },
+                                    placeholder = { Text("gsk_… or sk-…") },
+                                    singleLine = true,
+                                    colors = textFieldColors,
+                                    visualTransformation = if (showApiKeys) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showApiKeys = !showApiKeys }) {
+                                            Icon(
+                                                imageVector = if (showApiKeys) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                                contentDescription = "Toggle key visibility",
+                                                tint = colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().testTag("openai_api_key_input")
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(
+                                    onClick = {
+                                        viewModel.updateOpenAiConfig(openAiBaseUrlInput, openAiModelInput)
+                                        viewModel.updateApiKey(apiKeyInput)
+                                        Toast.makeText(context, "Encrypted endpoint settings saved", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save_openai_config_btn")
+                                ) {
+                                    Text("Save Endpoint Config", fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
 
                     "OFFLINE_GEMMA", "OFFLINE_SMART" -> {
-                        // OFFLINE_GEMMA & OFFLINE_SMART - 100% On-Device Intelligence
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(colorScheme.surface)
-                                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                                .padding(14.dp)
+                        Surface(
+                            color = colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Computer,
-                                        contentDescription = null,
-                                        tint = colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "GEMMA 3 1B INT4 (LITERT-LM)",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colorScheme.primary
-                                    )
-                                }
-
-                                // Status Badge
+                            Column(modifier = Modifier.padding(14.dp)) {
                                 val badgeColor = when (modelImportState.modelState) {
                                     LiteRtLmEngine.State.READY -> NexorNeonGreen
                                     LiteRtLmEngine.State.INITIALIZING -> colorScheme.primary
@@ -722,384 +996,251 @@ fun SettingsScreen(
                                     LiteRtLmEngine.State.UNINITIALIZED -> if (modelImportState.modelFileName != null) "In Storage" else "Not Imported"
                                 }
 
-                                Surface(
-                                    color = badgeColor.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, badgeColor.copy(alpha = 0.4f))
-                                ) {
-                                    Text(
-                                        text = badgeText,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = badgeColor,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(10.dp))
-
-                            // Model Details & Integrity Diagnostics
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colorScheme.background)
-                                    .padding(10.dp)
-                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Model File:", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
-                                    Text(
-                                        text = modelImportState.modelFileName ?: "gemma3-1b-it-int4.litertlm",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (modelImportState.modelFileName != null) colorScheme.onSurface else NexorCrimson
-                                    )
-                                }
-
-                                if (modelImportState.modelFilePath != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Column {
-                                        Text("Destination Path:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
-                                        Text(
-                                            text = modelImportState.modelFilePath ?: "",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Normal,
-                                            color = colorScheme.primary
-                                        )
-                                    }
-                                }
-
-                                if (modelImportState.sourceUri != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Column {
-                                        Text("Source URI (SAF):", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
-                                        Text(
-                                            text = modelImportState.sourceUri ?: "",
-                                            fontSize = 10.sp,
-                                            color = colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-
-                                if (modelImportState.modelFileSizeBytes > 0L) {
-                                    Spacer(modifier = Modifier.height(4.dp))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
                                     ) {
-                                        Text("Exact Size:", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
-                                        Text(
-                                            text = "${modelImportState.modelFileSizeBytes} bytes (${String.format(java.util.Locale.US, "%.1f MB", modelImportState.modelFileSizeBytes / (1024.0 * 1024.0))})",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colorScheme.onSurface
+                                        Icon(
+                                            imageVector = Icons.Default.Computer,
+                                            contentDescription = null,
+                                            tint = colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                    }
-                                }
-
-                                if (modelImportState.modelSha256 != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Column {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text("SHA-256 Digest:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
-                                            Text("Verified Match", fontSize = 10.sp, color = NexorNeonGreen)
-                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = modelImportState.modelSha256 ?: "",
-                                            fontSize = 9.sp,
-                                            color = colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                if (modelImportState.modelInfoSummary != null) {
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Column {
-                                        Text("Container Metadata:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
-                                        Text(
-                                            text = modelImportState.modelInfoSummary ?: "",
-                                            fontSize = 10.sp,
+                                            text = "GEMMA 3 1B INT4 (LITERT-LM)",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
                                             color = colorScheme.primary
                                         )
                                     }
+                                    CyberBadge(text = badgeText, color = badgeColor)
                                 }
 
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Inference Runtime:", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
-                                    Text(
-                                        text = "Official LiteRT-LM 0.18.0 (CPU)",
-                                        fontSize = 11.sp,
-                                        color = NexorNeonGreen
-                                    )
-                                }
-                            }
-
-                            // Import Progress Indicator
-                            if (modelImportState.isImporting) {
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Text(
-                                    text = modelImportState.statusMessage.ifBlank { "Copying model file to private storage..." },
-                                    fontSize = 11.sp,
-                                    color = colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                LinearProgressIndicator(
-                                    progress = { modelImportState.importProgress },
+
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                    color = colorScheme.primary,
-                                    trackColor = colorScheme.surfaceVariant
-                                )
-                            }
-
-                            // Error Display & Stack Trace
-                            if (modelImportState.errorMessage != null) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = NexorCrimson.copy(alpha = 0.12f)),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.5f)),
-                                    shape = RoundedCornerShape(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colorScheme.background)
+                                        .border(1.dp, colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                Icons.Default.Info,
-                                                contentDescription = null,
-                                                tint = NexorCrimson,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = "Verification / Load Diagnostic",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = NexorCrimson
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = modelImportState.errorMessage ?: "",
-                                            fontSize = 11.sp,
-                                            color = colorScheme.onSurface,
-                                            lineHeight = 16.sp
-                                        )
-
-                                        if (!modelImportState.technicalDetails.isNullOrBlank()) {
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text("Native Trace / Root Cause:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
-                                            Text(
-                                                text = modelImportState.technicalDetails ?: "",
-                                                fontSize = 9.sp,
-                                                color = colorScheme.onSurfaceVariant,
-                                                maxLines = 6
-                                            )
-                                        }
+                                    TelemetryRow(
+                                        label = "Model File",
+                                        value = modelImportState.modelFileName ?: "gemma3-1b-it-int4.litertlm",
+                                        valueColor = if (modelImportState.modelFileName != null) colorScheme.onSurface else NexorCrimson
+                                    )
+                                    modelImportState.modelFilePath?.let { path ->
+                                        Text("Destination Path:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
+                                        Text(path, fontSize = 10.sp, color = colorScheme.primary)
                                     }
+                                    modelImportState.sourceUri?.let { uri ->
+                                        Text("Source URI (SAF):", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
+                                        Text(uri, fontSize = 10.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    if (modelImportState.modelFileSizeBytes > 0L) {
+                                        TelemetryRow(
+                                            label = "Exact Size",
+                                            value = "${modelImportState.modelFileSizeBytes} bytes (${String.format(Locale.US, "%.1f MB", modelImportState.modelFileSizeBytes / (1024.0 * 1024.0))})"
+                                        )
+                                    }
+                                    modelImportState.modelSha256?.let { sha ->
+                                        TelemetryRow("SHA-256 Digest", "Verified Match", NexorNeonGreen)
+                                        Text(sha, fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.onSurfaceVariant)
+                                    }
+                                    modelImportState.modelInfoSummary?.let { info ->
+                                        Text("Container Metadata:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
+                                        Text(info, fontSize = 10.sp, color = colorScheme.primary)
+                                    }
+                                    TelemetryRow("Inference Runtime", "LiteRT-LM 0.18.0 (CPU)", NexorNeonGreen)
                                 }
-                            }
 
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Import Model Action Button (SAF File Picker)
-                            Button(
-                                onClick = {
-                                    modelPickerLauncher.launch(arrayOf("*/*"))
-                                },
-                                enabled = !modelImportState.isImporting,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = colorScheme.primary,
-                                    contentColor = colorScheme.onPrimary
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("import_model_button")
-                            ) {
                                 if (modelImportState.isImporting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = colorScheme.onPrimary,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Importing Model…", fontWeight = FontWeight.Bold)
-                                } else {
-                                    Icon(
-                                        Icons.Default.Folder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.height(10.dp))
                                     Text(
-                                        text = if (modelImportState.modelFileName != null) "Import New Model (.litertlm)" else "Import Model (.litertlm)",
-                                        fontWeight = FontWeight.Bold
+                                        text = modelImportState.statusMessage.ifBlank { "Copying model file to private storage..." },
+                                        fontSize = 11.sp,
+                                        color = colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    LinearProgressIndicator(
+                                        progress = { modelImportState.importProgress },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp)),
+                                        color = colorScheme.primary,
+                                        trackColor = colorScheme.surface
                                     )
                                 }
-                            }
 
-                            Text(
-                                text = "Select your downloaded gemma3-1b-it-int4.litertlm file via Android Storage Access Framework. It will be copied into NEXOR's private application storage.",
-                                fontSize = 10.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
-                                lineHeight = 14.sp
-                            )
-
-                            // Initialize & Management actions if model exists
-                            if (modelImportState.modelFileName != null && !modelImportState.isImporting) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { viewModel.initializeLocalModel() },
-                                        enabled = modelImportState.modelState != LiteRtLmEngine.State.INITIALIZING,
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.weight(1f)
+                                if (modelImportState.errorMessage != null) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        color = NexorCrimson.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.5f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        if (modelImportState.modelState == LiteRtLmEngine.State.INITIALIZING) {
-                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), color = colorScheme.primary, strokeWidth = 2.dp)
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Loading…", fontSize = 11.sp)
-                                        } else {
-                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Reload Model", fontSize = 11.sp)
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.Info, contentDescription = null, tint = NexorCrimson, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text("Verification / Load Diagnostic", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NexorCrimson)
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(modelImportState.errorMessage ?: "", fontSize = 11.sp, color = colorScheme.onSurface, lineHeight = 16.sp)
+                                            if (!modelImportState.technicalDetails.isNullOrBlank()) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text("Native Trace / Root Cause:", fontSize = 10.sp, color = colorScheme.onSurfaceVariant)
+                                                Text(modelImportState.technicalDetails ?: "", fontSize = 9.sp, color = colorScheme.onSurfaceVariant, maxLines = 6)
+                                            }
                                         }
                                     }
-
-                                    OutlinedButton(
-                                        onClick = { viewModel.deleteLocalModel() },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Delete Model", fontSize = 11.sp)
-                                    }
                                 }
-                            }
 
-                            // Interactive Test Model Section
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = "TEST LOCAL MODEL INFERENCE",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.primary,
-                                letterSpacing = 0.5.sp
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-
-                            OutlinedTextField(
-                                value = testModelPromptInput,
-                                onValueChange = { testModelPromptInput = it },
-                                label = { Text("Test Prompt") },
-                                singleLine = false,
-                                maxLines = 3,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colorScheme.primary,
-                                    unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.5f),
-                                    focusedTextColor = colorScheme.onSurface,
-                                    unfocusedTextColor = colorScheme.onSurface,
-                                    focusedContainerColor = colorScheme.surface,
-                                    unfocusedContainerColor = colorScheme.surface
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("test_model_prompt_input")
-                            )
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Button(
-                                onClick = {
-                                    viewModel.testLocalModel(testModelPromptInput)
-                                },
-                                enabled = !modelImportState.isTesting && modelImportState.modelState == LiteRtLmEngine.State.READY,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (modelImportState.modelState == LiteRtLmEngine.State.READY) NexorNeonGreen else colorScheme.surfaceVariant,
-                                    contentColor = colorScheme.onPrimary,
-                                    disabledContainerColor = colorScheme.surfaceVariant,
-                                    disabledContentColor = colorScheme.onSurfaceVariant
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("test_model_button")
-                            ) {
-                                if (modelImportState.isTesting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = colorScheme.onPrimary,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Generating on-device…", fontWeight = FontWeight.Bold)
-                                } else {
-                                    Icon(
-                                        Icons.Default.PlayArrow,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = if (modelImportState.modelState == LiteRtLmEngine.State.READY) "Test Model (Local Inference)" else "Import & Load Model to Test",
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
-                            // Test Response Output Card
-                            if (modelImportState.testResponse != null) {
-                                Spacer(modifier = Modifier.height(10.dp))
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = colorScheme.onPrimary),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.5f)),
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Button(
+                                    onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                                    enabled = !modelImportState.isImporting,
+                                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("import_model_button")
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                Icons.Default.CheckCircle,
-                                                contentDescription = null,
-                                                tint = NexorNeonGreen,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "100% On-Device LiteRT-LM Response",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = NexorNeonGreen
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                    if (modelImportState.isImporting) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = colorScheme.onPrimary, strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Importing Model…", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = modelImportState.testResponse ?: "",
-                                            fontSize = 12.sp,
-                                            color = colorScheme.onSurface,
-                                            lineHeight = 18.sp
+                                            text = if (modelImportState.modelFileName != null) "Import New Model (.litertlm)" else "Import Model (.litertlm)",
+                                            fontWeight = FontWeight.Bold
                                         )
+                                    }
+                                }
+
+                                Text(
+                                    text = "Select your downloaded gemma3-1b-it-int4.litertlm file via Android Storage Access Framework.",
+                                    fontSize = 10.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                    lineHeight = 14.sp
+                                )
+
+                                if (modelImportState.modelFileName != null && !modelImportState.isImporting) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { viewModel.initializeLocalModel() },
+                                            enabled = modelImportState.modelState != LiteRtLmEngine.State.INITIALIZING,
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            if (modelImportState.modelState == LiteRtLmEngine.State.INITIALIZING) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = colorScheme.primary, strokeWidth = 2.dp)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Loading…", fontSize = 11.sp)
+                                            } else {
+                                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Reload Model", fontSize = 11.sp)
+                                            }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = { viewModel.deleteLocalModel() },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Delete Model", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    text = "TEST LOCAL MODEL INFERENCE",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary,
+                                    letterSpacing = 0.5.sp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = testModelPromptInput,
+                                    onValueChange = { testModelPromptInput = it },
+                                    label = { Text("Test Prompt") },
+                                    singleLine = false,
+                                    maxLines = 3,
+                                    colors = textFieldColors,
+                                    modifier = Modifier.fillMaxWidth().testTag("test_model_prompt_input")
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Button(
+                                    onClick = { viewModel.testLocalModel(testModelPromptInput) },
+                                    enabled = !modelImportState.isTesting && modelImportState.modelState == LiteRtLmEngine.State.READY,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (modelImportState.modelState == LiteRtLmEngine.State.READY) NexorNeonGreen else colorScheme.surfaceVariant,
+                                        contentColor = colorScheme.onPrimary,
+                                        disabledContainerColor = colorScheme.surface,
+                                        disabledContentColor = colorScheme.onSurfaceVariant
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("test_model_button")
+                                ) {
+                                    if (modelImportState.isTesting) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = colorScheme.onPrimary, strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Generating on-device…", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (modelImportState.modelState == LiteRtLmEngine.State.READY) "Test Model (Local Inference)" else "Import & Load Model to Test",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                if (modelImportState.testResponse != null) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Surface(
+                                        color = colorScheme.background,
+                                        border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.55f)),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NexorNeonGreen, modifier = Modifier.size(14.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("100% On-Device LiteRT-LM Response", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NexorNeonGreen)
+                                            }
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(modelImportState.testResponse ?: "", fontSize = 12.sp, color = colorScheme.onSurface, lineHeight = 18.sp)
+                                        }
                                     }
                                 }
                             }
@@ -1109,12 +1250,16 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Test Connection Button & Indicator
                 OutlinedButton(
                     onClick = { viewModel.testAiConnection() },
                     enabled = !isTesting,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth().testTag("test_ai_connection_button")
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("test_ai_connection_button")
                 ) {
                     if (isTesting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), color = colorScheme.primary, strokeWidth = 2.dp)
@@ -1136,73 +1281,61 @@ fun SettingsScreen(
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // 2. Wake Word Engine Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // 2. Wake Word Engine Card
+            CyberCommandCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Mic, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "VOICE ACTIVITY GUARD (\"Hey NR\")",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.primary,
-                                    letterSpacing = 1.sp
-                                )
-                                Surface(
-                                    color = (if (isVoiceServiceRunning) NexorNeonGreen else colorScheme.onSurfaceVariant).copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (isVoiceServiceRunning) "ACTIVE" else "IDLE",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isVoiceServiceRunning) NexorNeonGreen else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            .testTag("voice_service_status_badge")
-                                    )
-                                }
-                            }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Mic, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "Local acoustic VAD pre-trigger -> on-device SpeechRecognizer phrase check (no standby cloud upload)",
-                                fontSize = 11.sp,
-                                color = colorScheme.onSurfaceVariant
+                                text = "VOICE ACTIVITY GUARD",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.primary,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            CyberBadge(
+                                text = if (isVoiceServiceRunning) "ACTIVE" else "IDLE",
+                                color = if (isVoiceServiceRunning) NexorNeonGreen else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("voice_service_status_badge")
                             )
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "\"Hey NR\" local acoustic VAD pre-trigger -> on-device SpeechRecognizer check (zero standby upload)",
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
                     }
                     Switch(
                         checked = settings.wakeWordEnabled,
                         onCheckedChange = { viewModel.updateWakeWordEnabled(it) },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = colorScheme.primary,
-                            checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f),
-                            uncheckedThumbColor = colorScheme.onSurfaceVariant,
-                            uncheckedTrackColor = colorScheme.surface
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
                         ),
                         modifier = Modifier.testTag("wake_word_switch")
                     )
                 }
 
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.4f))
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
@@ -1210,22 +1343,30 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Screen-Off Foreground Guard", fontSize = 13.sp, color = colorScheme.onSurface)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Text(text = "Screen-Off Foreground Guard", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                         Text(
                             text = "Keeps microphone foreground notification active while screen locks (subject to OEM battery rules)",
                             fontSize = 11.sp,
-                            color = colorScheme.onSurfaceVariant
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 15.sp
                         )
                     }
                     Switch(
                         checked = settings.screenOffListening,
                         onCheckedChange = { viewModel.updateScreenOffListening(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
+                        )
                     )
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedButton(
                     onClick = {
@@ -1233,14 +1374,18 @@ fun SettingsScreen(
                             context.startActivity(viewModel.buildBatteryOptimizationIntent())
                         } catch (_: Exception) {
                             try {
-                                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                             } catch (_: Exception) {
                                 Toast.makeText(context, "Open Battery settings manually to allow background activity.", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("battery_optimization_btn")
+                    border = BorderStroke(1.dp, (if (diagnostics.isBatteryOptimizedIgnored) NexorNeonGreen else colorScheme.primary).copy(alpha = 0.6f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("battery_optimization_btn")
                 ) {
                     Text(
                         text = if (diagnostics.isBatteryOptimizedIgnored) {
@@ -1256,69 +1401,38 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "OPPO ColorOS / Android 14+ Tip: Enable 'Allow background activity', enable 'Auto-Launch' if listed, and lock NEXOR in Recents. After reboot, Android requires one tap on the notification or app icon to restart mic listening.",
+                    text = "OPPO ColorOS / Android 14+ Tip: Enable 'Allow background activity', enable 'Auto-Launch' if listed, and lock NEXOR in Recents.",
                     fontSize = 10.sp,
                     color = colorScheme.onSurfaceVariant,
                     lineHeight = 14.sp
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // 3. Voice & Human Personality Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth().testTag("voice_personality_card")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.RecordVoiceOver, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "VOICE & HUMAN PERSONALITY",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.primary,
-                            letterSpacing = 1.sp
-                        )
-                    }
-
-                    Surface(
-                        color = NexorNeonGreen.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = when (settings.ttsProvider.uppercase()) {
-                                "ELEVENLABS" -> "ELEVENLABS STREAM"
-                                "SARVAM_TTS" -> "SARVAM BULBUL TTS"
-                                else -> "ON-DEVICE TTS"
-                            },
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = NexorNeonGreen,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
+            // 3. Voice & Human Personality Card
+            CyberCommandCard(modifier = Modifier.testTag("voice_personality_card")) {
+                CyberSectionHeader(
+                    title = "VOICE & HUMAN PERSONALITY",
+                    icon = Icons.Default.RecordVoiceOver,
+                    badgeText = when (settings.ttsProvider.uppercase()) {
+                        "ELEVENLABS" -> "ELEVENLABS STREAM"
+                        "SARVAM_TTS" -> "SARVAM BULBUL TTS"
+                        else -> "ON-DEVICE TTS"
+                    },
+                    badgeColor = NexorNeonGreen
+                )
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // ElevenLabs Neural Voice Configuration
+                // Voice Output Engine Selector Card
                 Surface(
-                    color = colorScheme.surface.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.35f)),
+                    color = colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.6f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1326,136 +1440,100 @@ fun SettingsScreen(
                         ) {
                             Text(
                                 text = "Voice Output Engine",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onSurface,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp)
                             )
-                            Surface(
-                                color = colorScheme.primary.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(6.dp)
-                            ) {
-                                Text(
-                                    text = "Voice ID: ${ElevenLabsTtsEngine.resolveVoiceId(settings.elevenLabsVoiceId)}",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        .testTag("elevenlabs_locked_voice_badge")
-                                )
-                            }
+                            CyberBadge(
+                                text = "ID: ${ElevenLabsTtsEngine.resolveVoiceId(settings.elevenLabsVoiceId).take(10)}…",
+                                color = colorScheme.primary,
+                                modifier = Modifier.testTag("elevenlabs_locked_voice_badge")
+                            )
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         val ttsProviders = listOf(
-                            "ELEVENLABS" to "ElevenLabs Streaming (English & Hindi/Hinglish)",
-                            "SARVAM_TTS" to "Sarvam Bulbul TTS (English / Hindi / Bengali)",
-                            "ANDROID_TTS" to "On-Device Android TTS (Offline Fallback)"
+                            Triple("ELEVENLABS", "ElevenLabs Streaming", "Natural neural voice (English & Hindi/Hinglish)"),
+                            Triple("SARVAM_TTS", "Sarvam Bulbul TTS", "Indian multilingual fallback (English / Hindi / Bengali)"),
+                            Triple("ANDROID_TTS", "On-Device Android TTS", "Offline system voice fallback with zero network use")
                         )
-                        ttsProviders.forEach { (code, label) ->
-                            val isSelected = settings.ttsProvider.equals(code, ignoreCase = true)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { viewModel.updateTtsProvider(code) }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = isSelected,
-                                    onClick = { viewModel.updateTtsProvider(code) },
-                                    colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
-                                )
-                                Text(
-                                    text = label,
-                                    fontSize = 12.sp,
-                                    color = if (isSelected) colorScheme.primary else colorScheme.onSurface
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ttsProviders.forEach { (code, title, subtitle) ->
+                                val isSelected = settings.ttsProvider.equals(code, ignoreCase = true)
+                                CyberSelectableOptionRow(
+                                    title = title,
+                                    description = subtitle,
+                                    isSelected = isSelected,
+                                    testTagName = "tts_provider_${code.lowercase()}",
+                                    onClick = { viewModel.updateTtsProvider(code) }
                                 )
                             }
                         }
 
                         if (settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true)) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Multilingual Model",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = colorScheme.onSurfaceVariant
+                            Spacer(modifier = Modifier.height(12.dp))
+                            CyberDropdownSelector(
+                                label = "Multilingual Voice Model",
+                                selectedValue = settings.elevenLabsModelId,
+                                options = listOf(
+                                    ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2 to "eleven_multilingual_v2 (English & Hindi/Hinglish)",
+                                    ElevenLabsTtsEngine.MODEL_FLASH_V2_5 to "eleven_flash_v2_5 (Ultra-Low Latency)"
+                                ),
+                                onOptionSelected = { viewModel.updateElevenLabsModelId(it) },
+                                anchorTestTag = "elevenlabs_model_dropdown"
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val elModels = listOf(
-                                ElevenLabsTtsEngine.MODEL_MULTILINGUAL_V2 to "eleven_multilingual_v2 (English & Hindi/Hinglish)",
-                                ElevenLabsTtsEngine.MODEL_FLASH_V2_5 to "eleven_flash_v2_5 (Ultra-Low Latency)"
-                            )
-                            elModels.forEach { (modelCode, modelLabel) ->
-                                val isSelected = settings.elevenLabsModelId == modelCode
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { viewModel.updateElevenLabsModelId(modelCode) }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    RadioButton(
-                                        selected = isSelected,
-                                        onClick = { viewModel.updateElevenLabsModelId(modelCode) },
-                                        colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
-                                    )
-                                    Text(
-                                        text = modelLabel,
-                                        fontSize = 11.sp,
-                                        color = if (isSelected) colorScheme.primary else colorScheme.onSurface
-                                    )
-                                }
-                            }
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = elevenLabsVoiceIdInput,
                                 onValueChange = { elevenLabsVoiceIdInput = it },
-                                label = { Text("ElevenLabs Voice ID", fontSize = 11.sp) },
-                                placeholder = { Text(ElevenLabsTtsEngine.LOCKED_VOICE_ID, fontSize = 11.sp) },
+                                label = { Text("ElevenLabs Voice ID") },
+                                placeholder = { Text(ElevenLabsTtsEngine.LOCKED_VOICE_ID) },
                                 singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colorScheme.primary,
-                                    unfocusedBorderColor = colorScheme.outline
-                                ),
+                                colors = textFieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("elevenlabs_voice_id_input")
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Note: Bengali text automatically falls back to Sarvam Bulbul / Android TTS when the selected ElevenLabs voice does not support Bengali.",
+                                text = "Bengali responses automatically fall back to Sarvam Bulbul / Android TTS when needed.",
                                 fontSize = 10.sp,
                                 color = colorScheme.onSurfaceVariant
                             )
 
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             OutlinedTextField(
                                 value = elevenLabsBackendUrlInput,
                                 onValueChange = { elevenLabsBackendUrlInput = it },
-                                label = { Text("Netlify / Proxy Function URL (HTTPS)", fontSize = 11.sp) },
-                                placeholder = { Text("https://your-site.netlify.app/.netlify/functions/elevenlabs", fontSize = 11.sp) },
+                                label = { Text("Netlify / Proxy Function URL (HTTPS)") },
+                                placeholder = { Text("https://your-site.netlify.app/.netlify/functions/elevenlabs") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Link,
+                                        contentDescription = null,
+                                        tint = colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
                                 singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colorScheme.primary,
-                                    unfocusedBorderColor = colorScheme.outline
-                                ),
+                                colors = textFieldColors,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("elevenlabs_backend_url_input")
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Security: ELEVENLABS_API_KEY stays exclusively in Netlify / backend environment variables — zero credentials in the APK.",
+                                text = "Security: ELEVENLABS_API_KEY remains strictly in server/Netlify environment variables.",
                                 fontSize = 10.sp,
                                 color = colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1470,9 +1548,10 @@ fun SettingsScreen(
                                         containerColor = colorScheme.primary,
                                         contentColor = colorScheme.onPrimary
                                     ),
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .heightIn(min = 48.dp)
                                         .testTag("save_elevenlabs_url_btn")
                                 ) {
                                     Text("Save Config", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -1489,16 +1568,16 @@ fun SettingsScreen(
                                         )
                                     },
                                     enabled = !isTestingElevenLabs,
-                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                                    shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .heightIn(min = 48.dp)
                                         .testTag("test_elevenlabs_voice_btn")
                                 ) {
                                     if (isTestingElevenLabs) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp
-                                        )
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text("Testing…", fontSize = 12.sp)
                                     } else {
@@ -1512,11 +1591,11 @@ fun SettingsScreen(
                             elevenLabsTestResult?.let { testRes ->
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Surface(
-                                    color = if (testRes.success) NexorNeonGreen.copy(alpha = 0.14f) else NexorCrimson.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = androidx.compose.foundation.BorderStroke(
+                                    color = (if (testRes.success) NexorNeonGreen else NexorCrimson).copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
                                         1.dp,
-                                        if (testRes.success) NexorNeonGreen.copy(alpha = 0.5f) else NexorCrimson.copy(alpha = 0.5f)
+                                        (if (testRes.success) NexorNeonGreen else NexorCrimson).copy(alpha = 0.55f)
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1536,134 +1615,92 @@ fun SettingsScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Speaking Speed Slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Speech Rate (Delivery Pace)",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${String.format(java.util.Locale.US, "%.2f", settings.speechRate)}x ${if (settings.speechRate in 0.90f..0.94f) "(Natural)" else ""}",
-                        fontSize = 12.sp,
-                        color = colorScheme.primary
-                    )
-                }
+                // Sliders
+                SliderSettingRow(
+                    label = "Speech Rate (Delivery Pace)",
+                    valueLabel = "${String.format(Locale.US, "%.2f", settings.speechRate)}x${if (settings.speechRate in 0.90f..0.94f) " (Natural)" else ""}"
+                )
                 Slider(
                     value = settings.speechRate,
                     onValueChange = { viewModel.updateSpeechRate(it) },
                     valueRange = 0.75f..1.4f,
-                    colors = SliderDefaults.colors(thumbColor = colorScheme.primary, activeTrackColor = colorScheme.primary),
+                    colors = SliderDefaults.colors(
+                        thumbColor = colorScheme.primary,
+                        activeTrackColor = colorScheme.primary,
+                        inactiveTrackColor = colorScheme.outline.copy(alpha = 0.5f)
+                    ),
                     modifier = Modifier.testTag("speech_rate_slider")
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Pitch Slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Voice Pitch (Tone Warmth)",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${String.format(java.util.Locale.US, "%.2f", settings.speechPitch)}x ${if (settings.speechPitch in 1.01f..1.03f) "(Warm)" else ""}",
-                        fontSize = 12.sp,
-                        color = colorScheme.primary
-                    )
-                }
+                SliderSettingRow(
+                    label = "Voice Pitch (Tone Warmth)",
+                    valueLabel = "${String.format(Locale.US, "%.2f", settings.speechPitch)}x${if (settings.speechPitch in 1.01f..1.03f) " (Warm)" else ""}"
+                )
                 Slider(
                     value = settings.speechPitch,
                     onValueChange = { viewModel.updateSpeechPitch(it) },
                     valueRange = 0.8f..1.3f,
-                    colors = SliderDefaults.colors(thumbColor = colorScheme.primary, activeTrackColor = colorScheme.primary),
+                    colors = SliderDefaults.colors(
+                        thumbColor = colorScheme.primary,
+                        activeTrackColor = colorScheme.primary,
+                        inactiveTrackColor = colorScheme.outline.copy(alpha = 0.5f)
+                    ),
                     modifier = Modifier.testTag("speech_pitch_slider")
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // Inter-sentence pause
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Sentence Pause Rhythm",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurface
-                    )
-                    Text(
-                        text = "${settings.sentencePauseMs} ms",
-                        fontSize = 12.sp,
-                        color = colorScheme.primary
-                    )
-                }
+                SliderSettingRow(
+                    label = "Sentence Pause Rhythm",
+                    valueLabel = "${settings.sentencePauseMs} ms"
+                )
                 Slider(
                     value = settings.sentencePauseMs.toFloat(),
                     onValueChange = { viewModel.updateSentencePauseMs(it.toLong()) },
                     valueRange = 100f..700f,
-                    colors = SliderDefaults.colors(thumbColor = colorScheme.primary, activeTrackColor = colorScheme.primary)
+                    colors = SliderDefaults.colors(
+                        thumbColor = colorScheme.primary,
+                        activeTrackColor = colorScheme.primary,
+                        inactiveTrackColor = colorScheme.outline.copy(alpha = 0.5f)
+                    )
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Preferred Response Language selector
-                Text(text = "Preferred Response Language", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(4.dp))
-                val languages = listOf(
-                    "AUTO" to "Auto-Detect (English / Hindi / Bengali)",
-                    "en-IN" to "Indian English",
-                    "hi-IN" to "Hindi (हिंदी)",
-                    "bn-IN" to "Bengali (বাংলা)",
-                    "en-US" to "English (US)"
+                // Full-Width Readable Preferred Language Dropdown
+                CyberDropdownSelector(
+                    label = "Preferred Response Language",
+                    selectedValue = settings.preferredResponseLanguage,
+                    options = listOf(
+                        "AUTO" to "Auto-Detect (English / Hindi / Bengali)",
+                        "en-IN" to "Indian English (en-IN)",
+                        "hi-IN" to "Hindi (हिंदी)",
+                        "bn-IN" to "Bengali (বাংলা)",
+                        "en-US" to "English (US)"
+                    ),
+                    onOptionSelected = { code ->
+                        viewModel.updatePreferredResponseLanguage(code)
+                        if (code != "AUTO") viewModel.updateTtsLanguage(code)
+                    },
+                    anchorTestTag = "preferred_language_dropdown"
                 )
-                languages.forEach { (code, label) ->
-                    val isSelected = settings.preferredResponseLanguage == code
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                viewModel.updatePreferredResponseLanguage(code)
-                                if (code != "AUTO") viewModel.updateTtsLanguage(code)
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = {
-                                viewModel.updatePreferredResponseLanguage(code)
-                                if (code != "AUTO") viewModel.updateTtsLanguage(code)
-                            },
-                            colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = label,
-                            fontSize = 12.sp,
-                            color = if (isSelected) colorScheme.primary else colorScheme.onSurface
-                        )
-                    }
-                }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Response Style Selector
-                Text(text = "Spoken Response Style", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                // Response Style Selector (Aligned Equal Height Buttons)
+                Text(
+                    text = "Spoken Response Style",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurfaceVariant
+                )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val styles = listOf(
@@ -1674,70 +1711,95 @@ fun SettingsScreen(
                     styles.forEach { (code, label) ->
                         val isSelected = settings.responseStyle.equals(code, ignoreCase = true)
                         Surface(
-                            color = if (isSelected) colorScheme.primary.copy(alpha = 0.18f) else colorScheme.surface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)
+                            color = if (isSelected) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                if (isSelected) 1.3.dp else 1.dp,
+                                if (isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.55f)
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { viewModel.updateResponseStyle(code) }
                                 .testTag("response_style_$code")
                         ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // Spoken response toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Speak Responses Aloud", fontSize = 13.sp, color = colorScheme.onSurface)
-                        Text(text = "Use natural Android TTS for voice answers", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Text(text = "Speak Responses Aloud", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(text = "Read assistant replies automatically", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.spokenResponseEnabled,
                         onCheckedChange = { viewModel.updateSpokenResponseEnabled(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
+                        )
                     )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Continuous Conversation toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Continuous Conversation Mode", fontSize = 13.sp, color = colorScheme.onSurface)
-                        Text(text = "Automatically listens for your follow-up reply 500ms after speaking finishes", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Text(text = "Continuous Conversation Mode", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(
+                            text = "Automatically listens for your follow-up reply 500ms after speaking finishes",
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 15.sp
+                        )
                     }
                     Switch(
                         checked = settings.continuousConversationEnabled,
                         onCheckedChange = { viewModel.updateContinuousConversationEnabled(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = NexorNeonGreen, checkedTrackColor = NexorNeonGreen.copy(alpha = 0.3f)),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = NexorNeonGreen
+                        ),
                         modifier = Modifier.testTag("continuous_conversation_toggle")
                     )
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Voice Preview & Playback Controls (Play / Pause / Resume / Stop)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1750,65 +1812,66 @@ fun SettingsScreen(
                                 viewModel.previewVoice()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).testTag("preview_voice_btn")
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("preview_voice_btn")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (assistantStatus.isTtsPaused) "Resume" else "Play",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1
                         )
                     }
 
                     OutlinedButton(
                         onClick = { viewModel.pauseSpeaking() },
                         enabled = assistantStatus.isTtsSpeaking && !assistantStatus.isTtsPaused,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).testTag("pause_voice_btn")
+                        border = BorderStroke(1.dp, colorScheme.outline),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pause_voice_btn")
                     ) {
                         Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Pause", fontSize = 12.sp)
+                        Text(text = "Pause", fontSize = 12.sp, maxLines = 1)
                     }
 
                     OutlinedButton(
                         onClick = { viewModel.stopSpeaking() },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).testTag("stop_voice_btn")
+                        border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("stop_voice_btn")
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = "Stop", fontSize = 12.sp)
+                        Text(text = "Stop", fontSize = 12.sp, maxLines = 1)
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // 4. WhatsApp Automation & Privacy Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "WHATSAPP & PRIVACY",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary,
-                        letterSpacing = 1.sp
-                    )
-                }
+            // 4. WhatsApp Automation & Privacy Card
+            CyberCommandCard {
+                CyberSectionHeader(
+                    title = "WHATSAPP & PRIVACY",
+                    icon = Icons.Default.Security
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -1817,14 +1880,21 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Read WhatsApp Notifications", fontSize = 13.sp, color = colorScheme.onSurface)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Text(text = "Read WhatsApp Notifications", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                         Text(text = "Allows voice readout of messages upon request", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.readWhatsAppNotifications,
                         onCheckedChange = { viewModel.updateReadWhatsApp(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
+                        )
                     )
                 }
 
@@ -1835,40 +1905,35 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Filter OTPs & Bank Codes", fontSize = 13.sp, color = colorScheme.onSurface)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Text(text = "Filter OTPs & Bank Codes", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                         Text(text = "Prevents speaking sensitive financial codes aloud", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = settings.filterOtpNotifications,
                         onCheckedChange = { viewModel.updateFilterOtp(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f))
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
+                        )
                     )
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // 5. Local Conversation Memory & Privacy Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "LOCAL CONVERSATION MEMORY",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary,
-                        letterSpacing = 1.sp
-                    )
-                }
+            // 5. Local Conversation Memory & Privacy Card
+            CyberCommandCard {
+                CyberSectionHeader(
+                    title = "LOCAL CONVERSATION MEMORY",
+                    icon = Icons.Default.Security,
+                    badgeText = if (settings.conversationMemoryEnabled) "ENABLED" else "OFF",
+                    badgeColor = if (settings.conversationMemoryEnabled) NexorNeonGreen else colorScheme.onSurfaceVariant
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -1877,14 +1942,26 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Retain Local Conversation History", fontSize = 13.sp, color = colorScheme.onSurface)
-                        Text(text = "Stores conversations locally in Room DB v2 for seamless session context. Zero cloud upload.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
+                        Text(text = "Retain Local Conversation History", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(
+                            text = "Stores conversations locally in encrypted Room DB for seamless session context.",
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 15.sp
+                        )
                     }
                     Switch(
                         checked = settings.conversationMemoryEnabled,
                         onCheckedChange = { viewModel.updateConversationMemoryEnabled(it) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.primary, checkedTrackColor = colorScheme.primary.copy(alpha = 0.3f)),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
+                        ),
                         modifier = Modifier.testTag("conversation_memory_switch")
                     )
                 }
@@ -1897,7 +1974,12 @@ fun SettingsScreen(
                         Toast.makeText(context, "Local conversation history cleared", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                    modifier = Modifier.fillMaxWidth().testTag("clear_conversation_history_button")
+                    border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("clear_conversation_history_button")
                 ) {
                     Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1905,45 +1987,95 @@ fun SettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
-
                 Text(
-                    text = "🔒 Privacy Guarantee: Offline AI modes (OFFLINE_GEMMA and OFFLINE_SMART) execute 100% locally. Passwords, auth tokens, and sensitive credentials are never stored in memory.",
+                    text = "Privacy Guarantee: Offline AI modes (OFFLINE_GEMMA and OFFLINE_SMART) execute 100% locally.",
                     fontSize = 10.sp,
-                    color = colorScheme.onSurfaceVariant
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 14.sp
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // 5. Product & Build Identity Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Info, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "SYSTEM IDENTITY",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary,
-                        letterSpacing = 1.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = "App Name: NEXOR (by NR Group)", fontSize = 12.sp, color = colorScheme.onSurface)
-                Text(text = "Target Device: OPPO CPH2667", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                Text(text = "Package ID: com.aistudio.nexor.nrgp", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                Text(text = "Database Version: 3 (Encrypted Room with MIGRATION_1_2 & MIGRATION_2_3)", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                Text(text = "Engine: Multi-Provider + Keyless Live HTTPS Web Search", fontSize = 12.sp, color = NexorNeonGreen)
+            // 6. Product & Build Identity Card
+            CyberCommandCard {
+                CyberSectionHeader(
+                    title = "SYSTEM IDENTITY",
+                    icon = Icons.Default.Info,
+                    badgeText = "v4 ROOM"
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                TelemetryRow("Application", "NEXOR (by NR Group)")
+                TelemetryRow("Target Device", "OPPO CPH2667")
+                TelemetryRow("Package ID", "com.aistudio.nexor.nrgp")
+                TelemetryRow("Encrypted DB", "Room v4 (1->2->3->4)")
+                TelemetryRow("Search & AI", "Multi-Provider + Keyless HTTPS", NexorNeonGreen)
             }
-        }
 
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun SliderSettingRow(
+    label: String,
+    valueLabel: String
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = colorScheme.onSurface,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
+        )
+        Text(
+            text = valueLabel,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            color = colorScheme.primary,
+            softWrap = false,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun TelemetryRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            color = colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

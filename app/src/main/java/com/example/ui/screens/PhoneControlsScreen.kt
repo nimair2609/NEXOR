@@ -7,16 +7,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,18 +66,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.ui.theme.NexorAmber
-import com.example.ui.theme.NexorElectricBlue
+import com.example.ui.theme.NexorEmerald
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorViolet
 import com.example.ui.viewmodel.NexorViewModel
 
 @Composable
@@ -177,93 +183,117 @@ fun PhoneControlsScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState())
+            .background(colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.PhoneAndroid,
-                contentDescription = null,
-                tint = colorScheme.primary,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = "DEVICE CONTROL CENTER",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground,
-                    letterSpacing = 1.sp
-                )
-                Text(
-                    text = "Native Android integrations, hardware & app navigation",
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Live Telemetry Cards (Battery & Network)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
         ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = NexorNeonGreen)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Battery Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = { viewModel.submitTextCommand("How much battery is left?") },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NexorNeonGreen.copy(alpha = 0.2f),
-                            contentColor = colorScheme.onSurface
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("check_battery_button")
-                    ) {
-                        Text("Query Battery", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+            // Header
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colorScheme.primary.copy(alpha = 0.14f))
+                        .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhoneAndroid,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "DEVICE CONTROL CENTER",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onBackground,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = "Native Android integrations, hardware & app navigation",
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.weight(1f)
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Live Telemetry Cards (Battery & Network)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, tint = colorScheme.primary)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text("Network Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = { viewModel.submitTextCommand("Check internet connection") },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colorScheme.primary.copy(alpha = 0.2f),
-                            contentColor = colorScheme.primary
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("check_network_button")
-                    ) {
-                        Text("Query Network", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = NexorNeonGreen)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Battery Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = { viewModel.submitTextCommand("How much battery is left?") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NexorNeonGreen.copy(alpha = 0.16f),
+                                contentColor = NexorNeonGreen
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("check_battery_button")
+                        ) {
+                            Text("Query Battery", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Icon(Icons.Default.Wifi, contentDescription = null, tint = colorScheme.primary)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Network Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = { viewModel.submitTextCommand("Check internet connection") },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colorScheme.primary.copy(alpha = 0.16f),
+                                contentColor = colorScheme.primary
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("check_network_button")
+                        ) {
+                            Text("Query Network", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
-        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -341,7 +371,7 @@ fun PhoneControlsScreen(
             AppLaunchButton("WhatsApp", Icons.AutoMirrored.Filled.Chat, NexorNeonGreen, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open WhatsApp")
             }
-            AppLaunchButton("YouTube", Icons.Default.PlayArrow, NexorElectricBlue, Modifier.weight(1f)) {
+            AppLaunchButton("YouTube", Icons.Default.PlayArrow, NexorEmerald, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open YouTube")
             }
         }
@@ -350,7 +380,7 @@ fun PhoneControlsScreen(
             AppLaunchButton("Camera", Icons.Default.CameraAlt, colorScheme.primary, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open Camera")
             }
-            AppLaunchButton("Settings", Icons.Default.Settings, NexorViolet, Modifier.weight(1f)) {
+            AppLaunchButton("Settings", Icons.Default.Settings, NexorEmerald, Modifier.weight(1f)) {
                 viewModel.submitTextCommand("Open Settings")
             }
         }
@@ -526,6 +556,7 @@ fun PhoneControlsScreen(
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+        }
     }
 }
 
@@ -539,19 +570,30 @@ private fun AppLaunchButton(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Card(
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
+        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
+        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
         shape = RoundedCornerShape(12.dp),
         onClick = onClick,
-        modifier = modifier.testTag("launch_app_${title.lowercase()}")
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .testTag("launch_app_${title.lowercase()}")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(10.dp))
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

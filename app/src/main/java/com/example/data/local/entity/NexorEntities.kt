@@ -73,3 +73,19 @@ data class PrivacyAuditEntity(
     val details: String,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "call_summaries")
+data class CallSummaryEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val callId: String,
+    val callerLabel: String, // Encrypted via NexorCryptoManager
+    val callerNumberMasked: String, // Encrypted via NexorCryptoManager
+    val callDirection: String, // INCOMING or OUTGOING
+    val durationSeconds: Long = 0L,
+    val aiAssisted: Boolean = false,
+    val summaryText: String, // Encrypted via NexorCryptoManager
+    val notesText: String = "", // Encrypted via NexorCryptoManager
+    val timestamp: Long = System.currentTimeMillis()
+)
+

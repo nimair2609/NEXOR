@@ -1,8 +1,9 @@
 package com.example.ui.theme
 
 import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -10,25 +11,29 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 private val NexorDarkColorScheme = darkColorScheme(
-    primary = NexorCyan,
-    onPrimary = NexorObsidian,
-    primaryContainer = NexorSurfaceCard,
-    onPrimaryContainer = NexorCyanGlow,
-    secondary = NexorElectricBlue,
-    onSecondary = Color.White,
+    primary = NexorNeonGreen,
+    onPrimary = NexorBlack,
+    primaryContainer = NexorNeonDeep,
+    onPrimaryContainer = NexorNeonGlow,
+    secondary = NexorEmerald,
+    onSecondary = NexorBlack,
     secondaryContainer = NexorSurfaceLightCard,
-    onSecondaryContainer = NexorCyan,
-    tertiary = NexorViolet,
-    onTertiary = Color.White,
-    background = NexorObsidian,
+    onSecondaryContainer = NexorNeonGreen,
+    tertiary = NexorEmerald,
+    onTertiary = NexorBlack,
+    tertiaryContainer = NexorSurfaceCardElevated,
+    onTertiaryContainer = NexorNeonGlow,
+    background = NexorBlack,
     onBackground = NexorTextPrimary,
     surface = NexorSurfaceDark,
     onSurface = NexorTextPrimary,
     surfaceVariant = NexorSurfaceCard,
     onSurfaceVariant = NexorTextSecondary,
     outline = NexorSurfaceCardBorder,
+    outlineVariant = Color(0xFF102A1B),
     error = NexorCrimson,
     onError = Color.White
 )
@@ -36,29 +41,38 @@ private val NexorDarkColorScheme = darkColorScheme(
 private val NexorLightColorScheme = lightColorScheme(
     primary = NexorLightPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDBEAFE),
-    onPrimaryContainer = Color(0xFF004B7A),
-    secondary = NexorCobalt,
+    primaryContainer = Color(0xFFD1F2DF),
+    onPrimaryContainer = Color(0xFF003D1A),
+    secondary = NexorLightSecondary,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE0F2FE),
-    onSecondaryContainer = NexorCobalt,
-    tertiary = NexorViolet,
+    secondaryContainer = Color(0xFFE0F7EA),
+    onSecondaryContainer = NexorLightSecondary,
+    tertiary = NexorEmerald,
     onTertiary = Color.White,
     background = NexorLightBackground,
     onBackground = NexorLightText,
     surface = NexorLightSurface,
     onSurface = NexorLightText,
-    surfaceVariant = Color(0xFFEAF2FF),
-    onSurfaceVariant = Color(0xFF334155),
-    outline = Color(0xFF94A3B8),
+    surfaceVariant = NexorLightSurfaceCard,
+    onSurfaceVariant = NexorLightTextSecondary,
+    outline = NexorLightOutline,
+    outlineVariant = Color(0xFFC5DFCF),
     error = NexorCrimson,
     onError = Color.White
 )
 
+val NexorShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(18.dp),
+    extraLarge = RoundedCornerShape(24.dp)
+)
+
 @Composable
 fun MyApplicationTheme(
-    darkTheme: Boolean = true, // Default to futuristic dark aesthetic
-    dynamicColor: Boolean = false, // Keep signature NEXOR cyan/electric brand aesthetic
+    darkTheme: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colorScheme = when {
@@ -73,6 +87,7 @@ fun MyApplicationTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = NexorShapes,
         content = content
     )
 }

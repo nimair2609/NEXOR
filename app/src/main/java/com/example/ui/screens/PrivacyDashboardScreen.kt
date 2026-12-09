@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,8 +39,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,8 +59,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.CyberBadge
+import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorNeonGreen
@@ -90,136 +95,122 @@ fun PrivacyDashboardScreen(
 
     val colorScheme = MaterialTheme.colorScheme
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState())
+            .background(colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header with Back Button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("privacy_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = colorScheme.primary
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-                imageVector = Icons.Default.Shield,
-                contentDescription = null,
-                tint = NexorNeonGreen,
-                modifier = Modifier.size(26.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "PRIVACY & SECURITY DASHBOARD",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground,
-                    letterSpacing = 0.8.sp
-                )
-                Text(
-                    text = "Encryption, permission transparency & data control",
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // 1. Encryption & Storage Posture Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.45f)),
-            shape = RoundedCornerShape(16.dp),
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .testTag("privacy_encryption_card")
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            // Header with Back Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("privacy_back_button")
+                ) {
                     Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = NexorNeonGreen,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "ON-DEVICE ENCRYPTION POSTURE",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = NexorNeonGreen,
-                        letterSpacing = 1.sp
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = colorScheme.primary
                     )
                 }
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = NexorNeonGreen,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "PRIVACY & SECURITY DASHBOARD",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onBackground,
+                        letterSpacing = 0.8.sp
+                    )
+                    Text(
+                        text = "Encryption, permission transparency & data control",
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 1. Encryption & Storage Posture Card
+            CyberCommandCard(
+                isHighlighted = true,
+                accentColor = NexorNeonGreen,
+                modifier = Modifier.testTag("privacy_encryption_card")
+            ) {
+                CyberSectionHeader(
+                    title = "ON-DEVICE ENCRYPTION POSTURE",
+                    icon = Icons.Default.Lock,
+                    badgeText = "AES-256-GCM"
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
                 PrivacyStatusRow(
                     label = "Master Encryption",
-                    value = if (viewModel.isHardwareKeystoreAvailable) "Android Keystore AES-256-GCM" else "AES-256-GCM (Software Fallback)",
+                    value = if (viewModel.isHardwareKeystoreAvailable) "Android Keystore AES-256-GCM" else "AES-256-GCM (Fallback)",
                     highlight = NexorNeonGreen
                 )
                 PrivacyStatusRow(
                     label = "API Keys & Credentials",
-                    value = "Encrypted in DataStore (No URL query keys)",
+                    value = "Encrypted in DataStore",
                     highlight = colorScheme.primary
                 )
                 PrivacyStatusRow(
                     label = "Database Security",
-                    value = "Room v3 Encrypted Fields + allowBackup=false",
+                    value = "Room v4 Encrypted + allowBackup=false",
                     highlight = colorScheme.primary
                 )
                 PrivacyStatusRow(
-                    label = "OTP & Banking SMS Shield",
-                    value = if (settings.filterOtpNotifications) "Active (Never stored or spoken)" else "Disabled",
+                    label = "OTP & Banking Shield",
+                    value = if (settings.filterOtpNotifications) "Active (Never stored/spoken)" else "Disabled",
                     highlight = if (settings.filterOtpNotifications) NexorNeonGreen else NexorAmber
                 )
                 PrivacyStatusRow(
                     label = "Live Web Search",
-                    value = "Keyless HTTPS only (No private key in APK)",
+                    value = "Keyless HTTPS only",
                     highlight = NexorNeonGreen
                 )
                 PrivacyStatusRow(
                     label = "Firebase AI & App Check",
-                    value = "${viewModel.appCheckProviderMode} • Zero Gemini key in APK",
+                    value = "${viewModel.appCheckProviderMode} • Zero key in APK",
                     highlight = if (viewModel.appCheckConfigured) NexorNeonGreen else NexorAmber
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // 2. Permissions Transparency Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("privacy_permissions_card")
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // 2. Permissions Transparency Card
+            CyberCommandCard(modifier = Modifier.testTag("privacy_permissions_card")) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
                         Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -227,7 +218,7 @@ fun PrivacyDashboardScreen(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = colorScheme.primary,
-                            letterSpacing = 1.sp
+                            letterSpacing = 0.8.sp
                         )
                     }
                     TextButton(onClick = {
@@ -237,7 +228,7 @@ fun PrivacyDashboardScreen(
                         }
                         context.startActivity(intent)
                     }) {
-                        Text("App Settings", fontSize = 12.sp)
+                        Text("App Settings", fontSize = 12.sp, softWrap = false)
                     }
                 }
 
@@ -274,18 +265,11 @@ fun PrivacyDashboardScreen(
                     granted = diagnostics.hasAccessibilityEnabled
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // 3. Stored Local Data Summary & JSON Export
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // 3. Stored Local Data Summary & JSON Export
+            CyberCommandCard {
                 Text(
                     text = "DATA FOOTPRINT & EXPORT",
                     fontSize = 12.sp,
@@ -312,14 +296,17 @@ fun PrivacyDashboardScreen(
                                 Toast.makeText(context, "Privacy JSON export copied", Toast.LENGTH_SHORT).show()
                             }
                         },
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("privacy_copy_export_button")
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copy JSON", fontSize = 12.sp)
+                        Text("Copy JSON", fontSize = 12.sp, softWrap = false)
                     }
 
                     Button(
@@ -334,29 +321,24 @@ fun PrivacyDashboardScreen(
                                 context.startActivity(Intent.createChooser(shareIntent, "Export NEXOR Data"))
                             }
                         },
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("privacy_share_export_button")
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share Export", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Share Export", fontSize = 12.sp, fontWeight = FontWeight.Bold, softWrap = false)
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // 4. Granular & Full Deletion Controls
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.45f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // 4. Granular & Full Deletion Controls
+            CyberCommandCard(accentColor = NexorCrimson) {
                 Text(
                     text = "GRANULAR DATA CONTROLS",
                     fontSize = 12.sp,
@@ -446,6 +428,7 @@ fun PrivacyDashboardScreen(
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("privacy_wipe_all_button")
                 ) {
                     Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -453,18 +436,11 @@ fun PrivacyDashboardScreen(
                     Text("Delete All Local Data", fontWeight = FontWeight.Bold)
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // 5. Recent Privacy Audit Log
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // 5. Recent Privacy Audit Log
+            CyberCommandCard {
                 Text(
                     text = "RECENT PRIVACY AUDIT LOG",
                     fontSize = 12.sp,
@@ -519,15 +495,15 @@ fun PrivacyDashboardScreen(
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(24.dp))
+        }
     }
 
     if (showFullWipeDialog) {
         AlertDialog(
             onDismissRequest = { showFullWipeDialog = false },
-            containerColor = colorScheme.surfaceVariant,
+            containerColor = colorScheme.surface,
             icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = NexorCrimson) },
             title = {
                 Text(
@@ -582,13 +558,16 @@ private fun PrivacyStatusRow(
             text = label,
             fontSize = 12.sp,
             color = colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.42f)
+            modifier = Modifier
+                .weight(0.42f)
+                .padding(end = 8.dp)
         )
         Text(
             text = value,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = highlight ?: colorScheme.onSurface,
+            textAlign = TextAlign.End,
             modifier = Modifier.weight(0.58f)
         )
     }
@@ -624,21 +603,24 @@ private fun PermissionExplainRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = name,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface
+                    color = colorScheme.onSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
-                Text(
-                    text = if (granted) "GRANTED" else "OPTIONAL / OFF",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
+                CyberBadge(
+                    text = if (granted) "GRANTED" else "OPTIONAL",
                     color = if (granted) NexorNeonGreen else NexorAmber
                 )
             }
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = purpose,
                 fontSize = 11.sp,

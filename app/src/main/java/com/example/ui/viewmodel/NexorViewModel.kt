@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.NexorApplication
+import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NotificationRecordEntity
@@ -25,6 +26,7 @@ import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
 import com.example.data.model.PermissionPromptRequest
 import com.example.data.repository.NexorSettings
+import com.example.engine.call.CallAiUiState
 import com.example.engine.voice.SpeakerVerifier
 import com.example.service.NexorAccessibilityService
 import com.example.service.NexorVoiceService
@@ -33,6 +35,8 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.voice.ElevenLabsTtsEngine
+import com.example.telecom.DialerRoleStatus
+import com.example.telecom.TelecomUiState
 import java.io.File
 import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +98,10 @@ data class DiagnosticsReport(
     val hasContactsPermission: Boolean = false,
     val hasCallPermission: Boolean = false,
     val hasCameraPermission: Boolean = false,
-    val hasAccessibilityEnabled: Boolean = false
+    val hasAccessibilityEnabled: Boolean = false,
+    val hasReadPhoneStatePermission: Boolean = false,
+    val hasAnswerPhoneCallsPermission: Boolean = false,
+    val isNexorDefaultDialer: Boolean = false
 )
 
 class NexorViewModel(application: Application) : AndroidViewModel(application) {
@@ -111,6 +118,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val noteRepo = app.noteRepository
     private val backupMgr = app.backupManager
     private val privacyAuditRepo = app.privacyAuditRepository
+    private val callSummaryRepo = app.callSummaryRepository
+    private val dialerRoleManager = app.dialerRoleManager
+    private val callManager = app.callManager
+    private val callAiController = app.callAiAssistantController
     val liteRtLmEngine = app.liteRtLmEngine
     private val multiProviderEngine = com.example.engine.ai.MultiProviderAiEngine(
         liteRtLmEngine = liteRtLmEngine,
@@ -127,6 +138,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     val assistantStatus: StateFlow<AssistantStatus> = orchestrator.assistantStatus
     val audioWaveRms: StateFlow<Float> = orchestrator.audioWaveRms
+    val telecomUiState: StateFlow<TelecomUiState> = callManager.uiState
+    val callAiUiState: StateFlow<CallAiUiState> = callAiController.uiState
 
     val recentMessages: StateFlow<List<ChatMessageEntity>> = chatRepo.recentMessages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -140,16 +153,22 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     val whatsAppNotifications: StateFlow<List<NotificationRecordEntity>> = notifRepo.whatsAppNotifications
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val voiceProfile: StateFlow<VoiceProfileEntity?> = voiceRepo.profileFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
     val settings: StateFlow<NexorSettings> = prefsRepo.settingsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), NexorSettings())
 
     val privacyAuditLogs: StateFlow<List<PrivacyAuditEntity>> = privacyAuditRepo.auditLogs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val callSummaries: StateFlow<List<CallSummaryEntity>> = callSummaryRepo.allSummaries
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val voiceProfile: StateFlow<VoiceProfileEntity?> = voiceRepo.profileFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val actionAuditLogs: StateFlow<List<com.example.engine.control.action.ActionAuditRecord>> = orchestrator.actionRegistry.auditLogs
+
+    private val _dialerRoleStatus = MutableStateFlow(dialerRoleManager.getStatus())
+    val dialerRoleStatus: StateFlow<DialerRoleStatus> = _dialerRoleStatus.asStateFlow()
 
     private val _enrollmentState = MutableStateFlow(EnrollmentState())
     val enrollmentState: StateFlow<EnrollmentState> = _enrollmentState.asStateFlow()
@@ -711,6 +730,11 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         val hasCall = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED
         val hasCamera = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
+        val hasReadPhoneState = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val hasAnswerCalls = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
+        } else true
+
         val enabledListeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: ""
         val hasNotifListener = enabledListeners.contains(context.packageName)
 
@@ -720,6 +744,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isIgnoringBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
 
+        val roleStatus = dialerRoleManager.getStatus()
+        _dialerRoleStatus.value = roleStatus
+        callAiController.refreshFeasibility()
+
         _diagnostics.value = DiagnosticsReport(
             hasMicPermission = hasMic,
             hasNotificationPermission = hasNotif,
@@ -728,7 +756,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             hasContactsPermission = hasContacts,
             hasCallPermission = hasCall,
             hasCameraPermission = hasCamera,
-            hasAccessibilityEnabled = hasAccessibility
+            hasAccessibilityEnabled = hasAccessibility,
+            hasReadPhoneStatePermission = hasReadPhoneState,
+            hasAnswerPhoneCallsPermission = hasAnswerCalls,
+            isNexorDefaultDialer = roleStatus.isNexorDefaultDialer
         )
     }
 
@@ -1319,20 +1350,105 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ==========================================
+    // Default Dialer & AI Call Assistant Controls
+    // ==========================================
+
+    fun refreshDialerRoleStatus() {
+        _dialerRoleStatus.value = dialerRoleManager.getStatus()
+        callAiController.refreshFeasibility()
+    }
+
+    fun createRequestDefaultDialerIntent(): Intent? = dialerRoleManager.createRequestDefaultDialerIntent()
+
+    fun createDefaultAppsSettingsIntent(): Intent = dialerRoleManager.createDefaultAppsSettingsIntent()
+
+    fun placeOutgoingCall(rawNumber: String): Pair<Boolean, String> = callManager.placeOutgoingCall(rawNumber)
+
+    fun updateAiCallAssistantEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateAiCallAssistantEnabled(enabled)
+            privacyAuditRepo.logEvent(
+                "CALL_ASSISTANT_TOGGLE",
+                "User set AI Call Assistant Master Switch to ${if (enabled) "ON" else "OFF"} (auto-answer permanently disabled)."
+            )
+        }
+    }
+
+    fun updateAiCallLanguage(lang: String) {
+        viewModelScope.launch { prefsRepo.updateAiCallLanguage(lang) }
+    }
+
+    fun updateAiCallCloudProcessingAllowed(allowed: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.updateAiCallCloudProcessingAllowed(allowed)
+            privacyAuditRepo.logEvent(
+                "CALL_CLOUD_CONSENT",
+                "AI Call Assistant cloud processing permission set to $allowed."
+            )
+        }
+    }
+
+    fun updateAiCallSaveSummariesEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateAiCallSaveSummariesEnabled(enabled) }
+    }
+
+    fun updateAiCallStoreTranscriptsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateAiCallStoreTranscriptsEnabled(enabled) }
+    }
+
+    fun saveManualCallNoteSummary(
+        callerLabel: String,
+        rawPhoneNumber: String,
+        direction: String,
+        durationSeconds: Long,
+        noteText: String
+    ) {
+        if (noteText.isBlank()) return
+        viewModelScope.launch {
+            callSummaryRepo.saveCallSummary(
+                callId = "manual_${System.currentTimeMillis()}",
+                callerLabel = callerLabel,
+                rawPhoneNumber = rawPhoneNumber,
+                callDirection = direction,
+                durationSeconds = durationSeconds,
+                aiAssisted = false,
+                summaryText = "Manual call note (No AI call audio recorded)",
+                notesText = noteText
+            )
+        }
+    }
+
+    fun deleteCallSummary(id: Long) {
+        viewModelScope.launch {
+            callSummaryRepo.deleteSummary(id)
+        }
+    }
+
+    fun clearAllCallSummaries() {
+        viewModelScope.launch {
+            callSummaryRepo.clearAll()
+            privacyAuditRepo.logEvent("CALL_SUMMARIES_CLEARED", "User deleted all local encrypted call summaries.")
+        }
+    }
+
     fun wipeAllLocalData() {
         viewModelScope.launch {
             chatRepo.clearHistory()
             notifRepo.clearAll()
             noteRepo.clearAll()
             memoryRepo.clearAll()
+            callSummaryRepo.clearAll()
             voiceRepo.resetProfile()
             prefsRepo.updateVoiceAuthEnabled(false)
+            prefsRepo.updateAiCallAssistantEnabled(false)
             prefsRepo.clearAllCredentials()
             enrollmentPitchSamples.clear()
             enrollmentCentroidSamples.clear()
             enrollmentEnergySamples.clear()
             _enrollmentState.value = EnrollmentState(statusMessage = "Profile reset. Tap to enroll voice.")
-            privacyAuditRepo.logEvent("FULL_DATA_WIPE", "User wiped all local chat, notifications, notes, memories, voice profile, and keys.")
+            privacyAuditRepo.logEvent("FULL_DATA_WIPE", "User wiped all local chat, notifications, notes, memories, call summaries, voice profile, and keys.")
         }
     }
 }
+

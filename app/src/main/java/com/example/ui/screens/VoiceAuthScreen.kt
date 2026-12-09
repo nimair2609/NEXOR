@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,24 +11,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -45,17 +45,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.NexorAmber
+import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorCyan
-import com.example.ui.theme.NexorCyanGlow
 import com.example.ui.theme.NexorNeonGreen
-import com.example.ui.theme.NexorObsidian
-import com.example.ui.theme.NexorSurfaceCard
-import com.example.ui.theme.NexorSurfaceCardBorder
-import com.example.ui.theme.NexorTextMuted
-import com.example.ui.theme.NexorTextPrimary
-import com.example.ui.theme.NexorTextSecondary
 import com.example.ui.viewmodel.NexorViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -73,87 +66,95 @@ fun VoiceAuthScreen(
     val isEnrolled = voiceProfile?.isEnrolled == true
     val colorScheme = MaterialTheme.colorScheme
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState())
+            .background(colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Header
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = Icons.Default.Security,
-                contentDescription = null,
-                tint = colorScheme.primary,
-                modifier = Modifier.size(28.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = "VOICE AUTHENTICATION",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground,
-                    letterSpacing = 1.sp
-                )
-                Text(
-                    text = "Speaker Biometric Verification & Protection",
-                    fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Toggle Switch Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            // Header
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colorScheme.primary.copy(alpha = 0.14f))
+                        .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Enforce Owner Voice Lock",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface
+                        text = "VOICE AUTHENTICATION",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onBackground,
+                        letterSpacing = 1.sp
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Reject voice commands from unauthorized individuals.",
+                        text = "Speaker Biometric Verification & Protection",
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
-                    checked = settings.voiceAuthEnabled && isEnrolled,
-                    onCheckedChange = { viewModel.updateVoiceAuthEnabled(it) },
-                    enabled = isEnrolled,
-                    modifier = Modifier.testTag("voice_auth_toggle")
-                )
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // Enrollment Step Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-            border = androidx.compose.foundation.BorderStroke(1.dp, if (isEnrolled) NexorNeonGreen.copy(alpha = 0.5f) else colorScheme.primary),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            // Toggle Switch Card
+            CyberCommandCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Enforce Owner Voice Lock",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Reject voice commands from unauthorized individuals.",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    Switch(
+                        checked = settings.voiceAuthEnabled && isEnrolled,
+                        onCheckedChange = { viewModel.updateVoiceAuthEnabled(it) },
+                        enabled = isEnrolled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = colorScheme.onPrimary,
+                            checkedTrackColor = colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("voice_auth_toggle")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Enrollment Step Card
+            CyberCommandCard(isHighlighted = isEnrolled) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         imageVector = if (isEnrolled) Icons.Default.CheckCircle else Icons.Default.Lock,
@@ -201,6 +202,7 @@ fun VoiceAuthScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("record_voice_sample_button")
                     ) {
                         Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -214,38 +216,31 @@ fun VoiceAuthScreen(
                 } else {
                     OutlinedButton(
                         onClick = { viewModel.resetVoiceEnrollment() },
+                        border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.6f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("reset_voice_profile_button")
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Re-Enroll / Reset Voice Profile")
+                        Text("Re-Enroll / Reset Voice Profile", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-        // Biometric Profile Telemetry Card
-        if (isEnrolled && voiceProfile != null) {
-            val profile = voiceProfile!!
-            Card(
-                colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "STORED ACOUSTIC PROFILE",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary,
-                        letterSpacing = 1.sp
+            // Biometric Profile Telemetry Card
+            if (isEnrolled && voiceProfile != null) {
+                val profile = voiceProfile!!
+                CyberCommandCard {
+                    CyberSectionHeader(
+                        title = "STORED ACOUSTIC PROFILE",
+                        icon = Icons.Default.Mic,
+                        badgeText = "ACTIVE"
                     )
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -256,24 +251,17 @@ fun VoiceAuthScreen(
                     val dateStr = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(profile.enrolledTimestamp))
                     ProfileMetricRow("Enrolled On", dateStr)
                 }
+                Spacer(modifier = Modifier.height(16.dp))
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Privacy Guarantee Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant.copy(alpha = 0.7f)),
-            border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            // Privacy Guarantee Card
+            CyberCommandCard {
                 Text(
                     text = "LOCAL SPEAKER PRIVACY GUARANTEE",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = NexorNeonGreen
+                    color = NexorNeonGreen,
+                    letterSpacing = 0.8.sp
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(

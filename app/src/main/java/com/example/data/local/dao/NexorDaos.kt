@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
@@ -142,3 +143,22 @@ interface PrivacyAuditDao {
     @Query("DELETE FROM privacy_audit_logs")
     suspend fun clearAuditLogs()
 }
+
+@Dao
+interface CallSummaryDao {
+    @Query("SELECT * FROM call_summaries ORDER BY timestamp DESC")
+    fun getAllSummariesFlow(): Flow<List<CallSummaryEntity>>
+
+    @Query("SELECT * FROM call_summaries ORDER BY timestamp DESC")
+    suspend fun getAllSummaries(): List<CallSummaryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSummary(summary: CallSummaryEntity): Long
+
+    @Query("DELETE FROM call_summaries WHERE id = :id")
+    suspend fun deleteSummaryById(id: Long)
+
+    @Query("DELETE FROM call_summaries")
+    suspend fun clearAllSummaries()
+}
+

@@ -2,33 +2,42 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// NEXOR Cyber Futuristic Palette
-val NexorCyan = Color(0xFF00E5FF)
-val NexorCyanGlow = Color(0xFF18FFFF)
-val NexorCyanDark = Color(0xFF0097A7)
+// NEXOR Black + Neon Green Cyber Command Centre Palette
+val NexorBlack = Color(0xFF030605)
+val NexorSurfaceDark = Color(0xFF080E0A)
+val NexorSurfaceCard = Color(0xFF0C1510)
+val NexorSurfaceCardElevated = Color(0xFF101D16)
+val NexorSurfaceCardBorder = Color(0xFF183D28)
+val NexorSurfaceLightCard = Color(0xFF13261C)
 
-val NexorElectricBlue = Color(0xFF2979FF)
-val NexorCobalt = Color(0xFF1565C0)
-val NexorViolet = Color(0xFF7C4DFF)
+// Core Neon Green Accents (Zero blue / zero purple)
+val NexorNeonGreen = Color(0xFF00FF66)
+val NexorEmerald = Color(0xFF00C853)
+val NexorNeonGlow = Color(0xFF80FFB3)
+val NexorNeonDeep = Color(0xFF0A2E1A)
 
-// Backgrounds & Surfaces (Cyber Dark)
-val NexorObsidian = Color(0xFF070B12)
-val NexorSurfaceDark = Color(0xFF0F172A)
-val NexorSurfaceCard = Color(0xFF141F36)
-val NexorSurfaceCardBorder = Color(0xFF1E2E4E)
-val NexorSurfaceLightCard = Color(0xFF202E4C)
+// Semantic Compatibility Aliases (mapped cleanly to Cyber Green Command palette)
+val NexorObsidian = NexorBlack
+val NexorCyan = NexorNeonGreen
+val NexorCyanGlow = NexorNeonGlow
+val NexorCyanDark = NexorEmerald
+val NexorElectricBlue = NexorEmerald
+val NexorCobalt = Color(0xFF009940)
+val NexorViolet = NexorNeonGreen
 
-// Accents & Indicators
-val NexorNeonGreen = Color(0xFF00E676)
-val NexorAmber = Color(0xFFFFB300)
-val NexorCrimson = Color(0xFFFF1744)
-val NexorTextPrimary = Color(0xFFF1F5F9)
-val NexorTextSecondary = Color(0xFF94A3B8)
-val NexorTextMuted = Color(0xFF64748B)
+// Status & Typography
+val NexorAmber = Color(0xFFFFC107)
+val NexorCrimson = Color(0xFFFF3B5C)
+val NexorTextPrimary = Color(0xFFF4FFF8)
+val NexorTextSecondary = Color(0xFF8BA896)
+val NexorTextMuted = Color(0xFF5D7868)
 
-// Light Theme Palette
-val NexorLightBackground = Color(0xFFF8FAFC)
+// Light Theme Palette (Clean High-Contrast Cyber Mint)
+val NexorLightBackground = Color(0xFFF3FAF6)
 val NexorLightSurface = Color(0xFFFFFFFF)
-val NexorLightSurfaceCard = Color(0xFFEFF6FF)
-val NexorLightPrimary = Color(0xFF0077B6)
-val NexorLightText = Color(0xFF0F172A)
+val NexorLightSurfaceCard = Color(0xFFE7F5ED)
+val NexorLightPrimary = Color(0xFF008A3C)
+val NexorLightSecondary = Color(0xFF006B2E)
+val NexorLightText = Color(0xFF06150D)
+val NexorLightTextSecondary = Color(0xFF395947)
+val NexorLightOutline = Color(0xFF8FB8A0)

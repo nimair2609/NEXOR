@@ -276,7 +276,11 @@ class NexorProductionUpgradeTest {
         legacyHelper.close()
 
         val migratedDb = Room.databaseBuilder(context, NexorDatabase::class.java, dbName)
-            .addMigrations(NexorDatabase.MIGRATION_1_2, NexorDatabase.MIGRATION_2_3)
+            .addMigrations(
+                NexorDatabase.MIGRATION_1_2,
+                NexorDatabase.MIGRATION_2_3,
+                NexorDatabase.MIGRATION_3_4
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -917,6 +921,10 @@ class NexorProductionUpgradeTest {
         )
 
         try {
+            prefsRepo.updateSpokenResponseEnabled(true)
+            prefsRepo.updateTtsProvider("ELEVENLABS")
+            prefsRepo.updateElevenLabsBackendUrl("")
+            prefsRepo.updateSarvamConfig("sarvam-105b-conversations", "", "")
             orchestrator.initialize()
             delay(80)
             Shadows.shadowOf(Looper.getMainLooper()).idle()

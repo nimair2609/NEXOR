@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
@@ -84,6 +85,8 @@ import androidx.core.content.ContextCompat
 import com.example.security.configureAppCheck
 import com.example.service.NexorVoiceService
 import com.example.ui.screens.AssistantScreen
+import com.example.ui.screens.CallAssistantSettingsScreen
+import com.example.ui.screens.CallSummaryScreen
 import com.example.ui.screens.DeviceDiagnosticsScreen
 import com.example.ui.screens.MemoryManagerScreen
 import com.example.ui.screens.PhoneControlsScreen
@@ -99,6 +102,7 @@ import com.example.ui.viewmodel.NexorViewModel
 enum class NexorTab(val label: String, val subtitle: String, val icon: ImageVector) {
     ASSISTANT("NEXOR", "Voice & AI Assistant", Icons.Default.RecordVoiceOver),
     SETTINGS("Settings", "AI Brain, ElevenLabs Voice, Theme", Icons.Default.Settings),
+    PHONE_CALLS("Phone & Calls", "Default Dialer & Call Assistant", Icons.Default.PhoneInTalk),
     CONTROLS("Phone Controls", "Apps, Flashlight, Volume, Alarms", Icons.Default.PhoneAndroid),
     WHATSAPP("WhatsApp & Alerts", "Messages & Notification Reader", Icons.AutoMirrored.Filled.Chat),
     MEMORY("Memory Vault", "Encrypted Personal Preferences", Icons.Default.Psychology),
@@ -171,6 +175,7 @@ fun MainAppContent(
 ) {
     var selectedTab by remember { mutableStateOf(NexorTab.ASSISTANT) }
     var showPrivacyDashboard by remember { mutableStateOf(false) }
+    var showCallSummaryVault by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
     val settings by viewModel.settings.collectAsState()
     val pendingPrompt by viewModel.pendingPermissionPrompt.collectAsState()
@@ -192,9 +197,13 @@ fun MainAppContent(
         viewModel.dismissPermissionPrompt()
     }
 
-    if (!showPrivacyDashboard && selectedTab != NexorTab.ASSISTANT) {
+    if (!showPrivacyDashboard && (showCallSummaryVault || selectedTab != NexorTab.ASSISTANT)) {
         BackHandler {
-            selectedTab = NexorTab.ASSISTANT
+            if (showCallSummaryVault) {
+                showCallSummaryVault = false
+            } else {
+                selectedTab = NexorTab.ASSISTANT
+            }
         }
     }
 
@@ -222,50 +231,59 @@ fun MainAppContent(
                 containerColor = colorScheme.background,
                 contentWindowInsets = WindowInsets.safeDrawing,
                 topBar = {
-                    TopAppBar(
-                        title = {
-                            Column {
-                                Text(
-                                    text = selectedTab.label,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurface
-                                )
-                                Text(
-                                    text = selectedTab.subtitle,
-                                    fontSize = 11.sp,
-                                    color = colorScheme.onSurfaceVariant
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            IconButton(
-                                onClick = { selectedTab = NexorTab.ASSISTANT },
-                                modifier = Modifier.testTag("menu_back_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to NEXOR",
-                                    tint = colorScheme.onSurface
-                                )
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { showMenuSheet = true },
-                                modifier = Modifier.testTag("secondary_menu_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "Open NEXOR Menu",
-                                    tint = colorScheme.onSurface
-                                )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = colorScheme.surface
+                    Column {
+                        TopAppBar(
+                            title = {
+                                Column {
+                                    Text(
+                                        text = if (showCallSummaryVault) "Call Vault" else selectedTab.label,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = colorScheme.primary
+                                    )
+                                    Text(
+                                        text = if (showCallSummaryVault) "Encrypted On-Device Call Notes" else selectedTab.subtitle,
+                                        fontSize = 11.sp,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            },
+                            navigationIcon = {
+                                IconButton(
+                                    onClick = {
+                                        if (showCallSummaryVault) {
+                                            showCallSummaryVault = false
+                                        } else {
+                                            selectedTab = NexorTab.ASSISTANT
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("menu_back_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = colorScheme.primary
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(
+                                    onClick = { showMenuSheet = true },
+                                    modifier = Modifier.testTag("secondary_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "Open NEXOR Menu",
+                                        tint = colorScheme.primary
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = colorScheme.surface
+                            )
                         )
-                    )
+                        HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.6f))
+                    }
                 }
             ) { innerPadding ->
                 Box(
@@ -274,20 +292,32 @@ fun MainAppContent(
                         .padding(innerPadding)
                         .background(colorScheme.background)
                 ) {
-                    when (selectedTab) {
-                        NexorTab.CONTROLS -> PhoneControlsScreen(viewModel = viewModel)
-                        NexorTab.WHATSAPP -> WhatsAppHubScreen(viewModel = viewModel)
-                        NexorTab.MEMORY -> MemoryManagerScreen(viewModel = viewModel)
-                        NexorTab.VOICE_AUTH -> VoiceAuthScreen(viewModel = viewModel)
-                        NexorTab.DIAGNOSTICS -> DeviceDiagnosticsScreen(
-                            viewModel = viewModel,
-                            onOpenPrivacyDashboard = { showPrivacyDashboard = true }
-                        )
-                        NexorTab.SETTINGS -> SettingsScreen(
-                            viewModel = viewModel,
-                            onOpenPrivacyDashboard = { showPrivacyDashboard = true }
-                        )
-                        NexorTab.ASSISTANT -> Unit
+                    if (showCallSummaryVault && selectedTab == NexorTab.PHONE_CALLS) {
+                        CallSummaryScreen(viewModel = viewModel)
+                    } else {
+                        when (selectedTab) {
+                            NexorTab.CONTROLS -> PhoneControlsScreen(viewModel = viewModel)
+                            NexorTab.WHATSAPP -> WhatsAppHubScreen(viewModel = viewModel)
+                            NexorTab.MEMORY -> MemoryManagerScreen(viewModel = viewModel)
+                            NexorTab.VOICE_AUTH -> VoiceAuthScreen(viewModel = viewModel)
+                            NexorTab.DIAGNOSTICS -> DeviceDiagnosticsScreen(
+                                viewModel = viewModel,
+                                onOpenPrivacyDashboard = { showPrivacyDashboard = true }
+                            )
+                            NexorTab.PHONE_CALLS -> CallAssistantSettingsScreen(
+                                viewModel = viewModel,
+                                onOpenCallSummaries = { showCallSummaryVault = true }
+                            )
+                            NexorTab.SETTINGS -> SettingsScreen(
+                                viewModel = viewModel,
+                                onOpenPrivacyDashboard = { showPrivacyDashboard = true },
+                                onOpenPhoneCalls = {
+                                    showCallSummaryVault = false
+                                    selectedTab = NexorTab.PHONE_CALLS
+                                }
+                            )
+                            NexorTab.ASSISTANT -> Unit
+                        }
                     }
                 }
             }
@@ -298,7 +328,7 @@ fun MainAppContent(
             ModalBottomSheet(
                 onDismissRequest = { showMenuSheet = false },
                 sheetState = sheetState,
-                containerColor = if (settings.darkTheme) Color(0xFF0A1224) else colorScheme.surface,
+                containerColor = colorScheme.surface,
                 contentColor = colorScheme.onSurface,
                 modifier = Modifier.testTag("nexor_menu_sheet")
             ) {
@@ -406,6 +436,7 @@ fun MainAppContent(
 
                     val menuTargets = listOf(
                         NexorTab.SETTINGS,
+                        NexorTab.PHONE_CALLS,
                         NexorTab.CONTROLS,
                         NexorTab.WHATSAPP,
                         NexorTab.MEMORY,
@@ -418,10 +449,11 @@ fun MainAppContent(
                             icon = tab.icon,
                             title = tab.label,
                             subtitle = tab.subtitle,
-                            isSelected = selectedTab == tab && !showPrivacyDashboard,
+                            isSelected = selectedTab == tab && !showPrivacyDashboard && !showCallSummaryVault,
                             testTagName = "menu_item_${tab.name.lowercase()}",
                             onClick = {
                                 showPrivacyDashboard = false
+                                showCallSummaryVault = false
                                 selectedTab = tab
                                 showMenuSheet = false
                             }

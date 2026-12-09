@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,10 +13,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,10 +34,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -44,7 +46,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -52,6 +53,7 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -62,20 +64,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.repository.MemoryRepository
+import com.example.ui.components.CyberBadge
+import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.cyberOutlinedTextFieldColors
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorElectricBlue
+import com.example.ui.theme.NexorEmerald
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
 import java.text.SimpleDateFormat
@@ -127,89 +132,107 @@ fun MemoryManagerScreen(
 
     var importJsonInput by remember { mutableStateOf("") }
 
-    Column(
+    val tfColors = cyberOutlinedTextFieldColors()
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
-            .padding(16.dp)
-            .imePadding()
+            .background(colorScheme.background),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Top Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxSize()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Psychology,
-                    contentDescription = null,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = "DATA & PLANNER",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = "Personal memories, smart notes & task planner",
-                        fontSize = 12.sp,
-                        color = colorScheme.onSurfaceVariant
-                    )
+            // Top Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colorScheme.primary.copy(alpha = 0.14f))
+                            .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Psychology,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "DATA & PLANNER",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onBackground,
+                            letterSpacing = 1.sp
+                        )
+                        Text(
+                            text = "Personal memories, smart notes & task planner",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-        // Navigation Tabs (Memories / Notes / Tasks & Planner / Backup & Restore)
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = colorScheme.surface,
-            contentColor = colorScheme.primary,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = colorScheme.primary
+            // Navigation Tabs (Memories / Notes / Tasks & Planner / Backup & Restore)
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = colorScheme.surface,
+                contentColor = colorScheme.primary,
+                indicator = { tabPositions ->
+                    TabRowDefaults.SecondaryIndicator(
+                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
+                        color = colorScheme.primary
+                    )
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text("Memories (${memories.size})", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
+                    icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(15.dp)) }
                 )
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-        ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { selectedTab = 0 },
-                text = { Text("Memories (${memories.size})", fontSize = 11.sp, fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.Psychology, contentDescription = null, modifier = Modifier.size(15.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { selectedTab = 1 },
-                text = { Text("Notes (${regularNotes.size})", fontSize = 11.sp, fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(15.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { selectedTab = 2 },
-                text = { Text("Tasks (${pendingTasks.size})", fontSize = 11.sp, fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp)) }
-            )
-            Tab(
-                selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
-                text = { Text("Backup", fontSize = 11.sp, fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal) },
-                icon = { Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(15.dp)) }
-            )
-        }
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text("Notes (${regularNotes.size})", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Normal) },
+                    icon = { Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Tasks (${pendingTasks.size})", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Normal) },
+                    icon = { Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text("Backup", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal) },
+                    icon = { Icon(Icons.Default.Backup, contentDescription = null, modifier = Modifier.size(15.dp)) }
+                )
+            }
 
-        Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
         // Tab Content
         when (selectedTab) {
@@ -220,7 +243,7 @@ fun MemoryManagerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "Assistant Memory Tiers",
                             fontSize = 14.sp,
@@ -240,11 +263,11 @@ fun MemoryManagerScreen(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("add_memory_button")
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("add_memory_button")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = "Add", modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Add Memory", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("Add Memory", fontSize = 12.sp, fontWeight = FontWeight.Bold, softWrap = false)
                     }
                 }
 
@@ -268,12 +291,12 @@ fun MemoryManagerScreen(
                             MemoryRepository.CATEGORY_PERMANENT -> colorScheme.primary
                             MemoryRepository.CATEGORY_WORKING -> NexorAmber
                             MemoryRepository.CATEGORY_KNOWLEDGE -> NexorNeonGreen
-                            else -> NexorElectricBlue
+                            else -> NexorEmerald
                         }
                         Surface(
-                            color = if (isSelected) chipColor.copy(alpha = 0.25f) else colorScheme.surfaceVariant,
+                            color = if (isSelected) chipColor.copy(alpha = 0.22f) else colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
-                            border = androidx.compose.foundation.BorderStroke(
+                            border = BorderStroke(
                                 1.dp,
                                 if (isSelected) chipColor else colorScheme.outline.copy(alpha = 0.5f)
                             ),
@@ -283,10 +306,11 @@ fun MemoryManagerScreen(
                         ) {
                             Text(
                                 text = tierLabel,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) chipColor else colorScheme.onSurfaceVariant
+                                color = if (isSelected) chipColor else colorScheme.onSurfaceVariant,
+                                softWrap = false
                             )
                         }
                     }
@@ -537,14 +561,7 @@ fun MemoryManagerScreen(
                                 placeholder = { Text("Paste {\"app\": \"NEXOR\", ...} JSON here", fontSize = 12.sp, color = colorScheme.onSurfaceVariant) },
                                 minLines = 4,
                                 maxLines = 8,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = colorScheme.primary,
-                                    unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.5f),
-                                    focusedTextColor = colorScheme.onSurface,
-                                    unfocusedTextColor = colorScheme.onSurface,
-                                    focusedContainerColor = colorScheme.surface,
-                                    unfocusedContainerColor = colorScheme.surface
-                                ),
+                                colors = tfColors,
                                 modifier = Modifier.fillMaxWidth().testTag("import_json_input")
                             )
                             Spacer(modifier = Modifier.height(10.dp))
@@ -560,7 +577,8 @@ fun MemoryManagerScreen(
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = colorScheme.onPrimary),
-                                modifier = Modifier.fillMaxWidth().testTag("restore_backup_button")
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("restore_backup_button")
                             ) {
                                 Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -579,13 +597,14 @@ fun MemoryManagerScreen(
                 }
             }
         }
+        }
     }
 
     // Add Memory Dialog
     if (showAddMemoryDialog) {
         AlertDialog(
             onDismissRequest = { showAddMemoryDialog = false },
-            containerColor = colorScheme.surfaceVariant,
+            containerColor = colorScheme.surface,
             title = { Text("Add Personal Memory", color = colorScheme.primary, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -594,6 +613,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newMemoryTitle = it },
                         label = { Text("Title") },
                         singleLine = true,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -762,12 +782,12 @@ fun MemoryManagerScreen(
                             val isSelected = newTaskPriority == priority
                             val chipColor = when (priority) {
                                 "HIGH" -> NexorCrimson
-                                "MEDIUM" -> Color(0xFFFFB300)
+                                "MEDIUM" -> NexorAmber
                                 else -> NexorNeonGreen
                             }
                             Surface(
                                 color = if (isSelected) chipColor.copy(alpha = 0.25f) else colorScheme.surfaceVariant,
-                                border = androidx.compose.foundation.BorderStroke(
+                                border = BorderStroke(
                                     1.dp,
                                     if (isSelected) chipColor else colorScheme.outline.copy(alpha = 0.5f)
                                 ),
@@ -820,16 +840,9 @@ fun MemoryItemCard(
     onDelete: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    CyberCommandCard {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -838,21 +851,12 @@ fun MemoryItemCard(
                     memory.category.equals(MemoryRepository.CATEGORY_PERMANENT, ignoreCase = true) -> colorScheme.primary
                     memory.category.equals(MemoryRepository.CATEGORY_WORKING, ignoreCase = true) -> NexorAmber
                     memory.category.equals(MemoryRepository.CATEGORY_KNOWLEDGE, ignoreCase = true) -> NexorNeonGreen
-                    else -> NexorElectricBlue
+                    else -> NexorEmerald
                 }
-                Surface(
-                    color = tierBadgeColor.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(6.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, tierBadgeColor.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        text = memory.category.uppercase(),
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = tierBadgeColor
-                    )
-                }
+                CyberBadge(
+                    text = memory.category.uppercase(),
+                    color = tierBadgeColor
+                )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = memory.title,
@@ -868,7 +872,7 @@ fun MemoryItemCard(
                     lineHeight = 18.sp
                 )
             }
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Delete",
@@ -987,7 +991,7 @@ fun TaskItemCard(
     }
     val priorityColor = when (priority) {
         "HIGH" -> NexorCrimson
-        "MEDIUM" -> Color(0xFFFFB300)
+        "MEDIUM" -> NexorAmber
         else -> NexorNeonGreen
     }
 
@@ -995,9 +999,9 @@ fun TaskItemCard(
         colors = CardDefaults.cardColors(
             containerColor = if (isDone) colorScheme.surface else colorScheme.surfaceVariant
         ),
-        border = androidx.compose.foundation.BorderStroke(
+        border = BorderStroke(
             1.dp,
-            if (isDone) colorScheme.outline.copy(alpha = 0.5f).copy(alpha = 0.4f) else colorScheme.outline.copy(alpha = 0.5f)
+            if (isDone) colorScheme.outline.copy(alpha = 0.4f) else colorScheme.outline.copy(alpha = 0.65f)
         ),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier

@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import com.example.data.local.NexorDatabase
 import com.example.data.repository.BackupManager
+import com.example.data.repository.CallSummaryRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NexorPreferencesRepository
@@ -12,11 +13,16 @@ import com.example.data.repository.PrivacyAuditRepository
 import com.example.data.repository.VoiceAuthRepository
 import com.example.engine.NexorOrchestrator
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.call.CallAiAssistantController
+import com.example.engine.call.CellularAudioFeasibilityEvaluator
 import com.example.engine.search.InternetSearchEngine
 import com.example.security.NexorCryptoManager
+import com.example.telecom.CallManager
+import com.example.telecom.DialerRoleManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class NexorApplication : Application() {
 
@@ -32,8 +38,21 @@ class NexorApplication : Application() {
     val notificationRepository by lazy { NotificationRepository(database.notificationDao(), cryptoManager) }
     val voiceAuthRepository by lazy { VoiceAuthRepository(database.voiceProfileDao()) }
     val privacyAuditRepository by lazy { PrivacyAuditRepository(database.privacyAuditDao()) }
+    val callSummaryRepository by lazy { CallSummaryRepository(database.callSummaryDao(), cryptoManager) }
     val liteRtLmEngine by lazy { LiteRtLmEngine(this) }
     val internetSearchEngine by lazy { InternetSearchEngine() }
+
+    val dialerRoleManager by lazy { DialerRoleManager(this) }
+    val cellularAudioFeasibilityEvaluator by lazy { CellularAudioFeasibilityEvaluator(this) }
+    val callAiAssistantController by lazy {
+        CallAiAssistantController(cellularAudioFeasibilityEvaluator)
+    }
+    val callManager by lazy {
+        CallManager(
+            context = this,
+            scope = applicationScope
+        )
+    }
 
     val orchestrator by lazy {
         NexorOrchestrator(
@@ -54,5 +73,11 @@ class NexorApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         orchestrator.initialize()
+        applicationScope.launch {
+            preferencesRepository.settingsFlow.collect { settings ->
+                callAiAssistantController.syncSettings(settings)
+            }
+        }
     }
 }
+

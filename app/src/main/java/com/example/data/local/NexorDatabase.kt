@@ -6,12 +6,14 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.data.local.dao.CallSummaryDao
 import com.example.data.local.dao.ChatDao
 import com.example.data.local.dao.MemoryDao
 import com.example.data.local.dao.NoteDao
 import com.example.data.local.dao.NotificationDao
 import com.example.data.local.dao.PrivacyAuditDao
 import com.example.data.local.dao.VoiceProfileDao
+import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
@@ -30,9 +32,10 @@ import kotlinx.coroutines.launch
         ChatMessageEntity::class,
         NotificationRecordEntity::class,
         VoiceProfileEntity::class,
-        PrivacyAuditEntity::class
+        PrivacyAuditEntity::class,
+        CallSummaryEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class NexorDatabase : RoomDatabase() {
@@ -42,6 +45,7 @@ abstract class NexorDatabase : RoomDatabase() {
     abstract fun notificationDao(): NotificationDao
     abstract fun voiceProfileDao(): VoiceProfileDao
     abstract fun privacyAuditDao(): PrivacyAuditDao
+    abstract fun callSummaryDao(): CallSummaryDao
 
     companion object {
         @Volatile
@@ -80,6 +84,27 @@ abstract class NexorDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `call_summaries` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `callId` TEXT NOT NULL,
+                        `callerLabel` TEXT NOT NULL,
+                        `callerNumberMasked` TEXT NOT NULL,
+                        `callDirection` TEXT NOT NULL,
+                        `durationSeconds` INTEGER NOT NULL DEFAULT 0,
+                        `aiAssisted` INTEGER NOT NULL DEFAULT 0,
+                        `summaryText` TEXT NOT NULL,
+                        `notesText` TEXT NOT NULL DEFAULT '',
+                        `timestamp` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getDatabase(context: Context): NexorDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -87,7 +112,7 @@ abstract class NexorDatabase : RoomDatabase() {
                     NexorDatabase::class.java,
                     "nexor_secure_local.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

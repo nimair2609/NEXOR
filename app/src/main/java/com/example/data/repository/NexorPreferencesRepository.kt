@@ -53,7 +53,13 @@ data class NexorSettings(
     val fallbackPin: String = "1234",
     val conversationMemoryEnabled: Boolean = true,
     val continuousConversationEnabled: Boolean = true,
-    val responseStyle: String = "CONCISE" // CONCISE (JARVIS), BALANCED, or DETAILED
+    val responseStyle: String = "CONCISE", // CONCISE (JARVIS), BALANCED, or DETAILED
+    val aiCallAssistantEnabled: Boolean = false, // Master AI Call Assistant switch (default OFF)
+    val aiCallAutoAnswerEnabled: Boolean = false, // Permanently false invariant (no auto-answer)
+    val aiCallLanguage: String = "AUTO", // AUTO, en-IN, hi-IN, HINGLISH
+    val aiCallCloudProcessingAllowed: Boolean = false, // Requires explicit user opt-in
+    val aiCallSaveSummariesEnabled: Boolean = false, // Opt-in encrypted local vault
+    val aiCallStoreTranscriptsEnabled: Boolean = false // Disabled by default
 )
 
 class NexorPreferencesRepository(
@@ -102,6 +108,12 @@ class NexorPreferencesRepository(
         val CONVERSATION_MEMORY_ENABLED = booleanPreferencesKey("conversation_memory_enabled")
         val CONTINUOUS_CONVERSATION_ENABLED = booleanPreferencesKey("continuous_conversation_enabled")
         val RESPONSE_STYLE = stringPreferencesKey("response_style")
+        val AI_CALL_ASSISTANT_ENABLED = booleanPreferencesKey("ai_call_assistant_enabled")
+        val AI_CALL_AUTO_ANSWER_ENABLED = booleanPreferencesKey("ai_call_auto_answer_enabled")
+        val AI_CALL_LANGUAGE = stringPreferencesKey("ai_call_language")
+        val AI_CALL_CLOUD_PROCESSING_ALLOWED = booleanPreferencesKey("ai_call_cloud_processing_allowed")
+        val AI_CALL_SAVE_SUMMARIES_ENABLED = booleanPreferencesKey("ai_call_save_summaries_enabled")
+        val AI_CALL_STORE_TRANSCRIPTS_ENABLED = booleanPreferencesKey("ai_call_store_transcripts_enabled")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -161,7 +173,18 @@ class NexorPreferencesRepository(
             continuousConversationEnabled = prefs[Keys.CONTINUOUS_CONVERSATION_ENABLED] ?: true,
             responseStyle = (prefs[Keys.RESPONSE_STYLE] ?: "CONCISE").uppercase().let {
                 if (it in setOf("CONCISE", "BALANCED", "DETAILED")) it else "CONCISE"
-            }
+            },
+            aiCallAssistantEnabled = prefs[Keys.AI_CALL_ASSISTANT_ENABLED] ?: false,
+            aiCallAutoAnswerEnabled = false, // Permanently disabled invariant
+            aiCallLanguage = (prefs[Keys.AI_CALL_LANGUAGE] ?: "AUTO").uppercase().let {
+                when (it) {
+                    "EN-IN", "HI-IN", "HINGLISH", "AUTO" -> it
+                    else -> "AUTO"
+                }
+            },
+            aiCallCloudProcessingAllowed = prefs[Keys.AI_CALL_CLOUD_PROCESSING_ALLOWED] ?: false,
+            aiCallSaveSummariesEnabled = prefs[Keys.AI_CALL_SAVE_SUMMARIES_ENABLED] ?: false,
+            aiCallStoreTranscriptsEnabled = prefs[Keys.AI_CALL_STORE_TRANSCRIPTS_ENABLED] ?: false
         )
     }
 
@@ -338,6 +361,32 @@ class NexorPreferencesRepository(
         context.dataStore.edit { it[Keys.RESPONSE_STYLE] = clean }
     }
 
+    suspend fun updateAiCallAssistantEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AI_CALL_ASSISTANT_ENABLED] = enabled }
+    }
+
+    suspend fun updateAiCallLanguage(lang: String) {
+        val clean = when (lang.uppercase().trim()) {
+            "EN-IN", "ENGLISH" -> "EN-IN"
+            "HI-IN", "HINDI" -> "HI-IN"
+            "HINGLISH" -> "HINGLISH"
+            else -> "AUTO"
+        }
+        context.dataStore.edit { it[Keys.AI_CALL_LANGUAGE] = clean }
+    }
+
+    suspend fun updateAiCallCloudProcessingAllowed(allowed: Boolean) {
+        context.dataStore.edit { it[Keys.AI_CALL_CLOUD_PROCESSING_ALLOWED] = allowed }
+    }
+
+    suspend fun updateAiCallSaveSummariesEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AI_CALL_SAVE_SUMMARIES_ENABLED] = enabled }
+    }
+
+    suspend fun updateAiCallStoreTranscriptsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AI_CALL_STORE_TRANSCRIPTS_ENABLED] = enabled }
+    }
+
     suspend fun clearAllCredentials() {
         context.dataStore.edit {
             it.remove(Keys.CUSTOM_API_KEY)
@@ -346,3 +395,4 @@ class NexorPreferencesRepository(
         }
     }
 }
+

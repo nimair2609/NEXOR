@@ -4,11 +4,16 @@
 -renamesourcefileattribute SourceFile
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# NEXOR Data Models, Entities, and Security
+# NEXOR Data Models, Entities, Telecom, Services, and Security
 -keep class com.example.data.local.entity.** { *; }
 -keep class com.example.data.local.NexorDatabase* { *; }
 -keep class com.example.data.model.** { *; }
 -keep class com.example.engine.search.** { *; }
+-keep class com.example.engine.call.** { *; }
+-keep class com.example.telecom.** { *; }
+-keep class com.example.service.** { *; }
+-keep class com.example.receiver.** { *; }
+-keep class com.example.ui.call.** { *; }
 -keep class com.example.security.** { *; }
 
 # Room Database & KSP generated classes
