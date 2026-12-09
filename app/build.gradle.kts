@@ -61,6 +61,7 @@ android {
   }
   tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
+      jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
       freeCompilerArgs.add("-Xskip-metadata-version-check")
     }
   }
@@ -72,8 +73,16 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
-        it.systemProperty("robolectric.dependency.repo.url", "file:///home/appuser/.m2/repository")
-        it.systemProperty("robolectric.dependency.repo.id", "local")
+        val localM2Repo = file("/home/appuser/.m2/repository")
+        if (localM2Repo.exists()) {
+          it.systemProperty("robolectric.dependency.repo.url", "file:///home/appuser/.m2/repository")
+          it.systemProperty("robolectric.dependency.repo.id", "local")
+        }
+        it.javaLauncher.set(
+          javaToolchains.launcherFor {
+            languageVersion.set(JavaLanguageVersion.of(21))
+          }
+        )
       }
     }
   }

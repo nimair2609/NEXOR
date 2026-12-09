@@ -31,12 +31,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: 2. Set up Java JDK 17
+      - name: 2. Set up Java JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
           cache: "gradle"
+
+      - name: 2b. Cache Robolectric Instrumented SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdk36-v1-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-sdk36-v1-
 
       - name: 3. Verify Android SDK & Accept Licenses
         run: |
@@ -45,6 +52,9 @@ jobs:
 
       - name: 4. Configure Environment & Keys
         id: prep
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           echo "=== Configuring NEXOR Build Environment ==="
 
@@ -61,13 +71,24 @@ jobs:
             fi
           fi
 
-          # Setup .env file for Secrets Gradle Plugin
-          if [ -n "${{ secrets.GEMINI_API_KEY }}" ]; then
-            echo "GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}" > .env
-          elif [ -f ".env.example" ]; then
+          # Setup .env file for Secrets Gradle Plugin (GEMINI_API_KEY is excluded from BuildConfig)
+          if [ -f ".env.example" ]; then
             cp .env.example .env
           else
-            echo "GEMINI_API_KEY=MY_GEMINI_API_KEY" > .env
+            : > .env
+          fi
+
+          # Restore google-services.json securely from GitHub Secrets if not present
+          if [ ! -f "app/google-services.json" ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "Decoding app/google-services.json from GOOGLE_SERVICES_JSON_BASE64..."
+              printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              echo "Writing app/google-services.json from GOOGLE_SERVICES_JSON..."
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              echo "::warning::app/google-services.json not found and GOOGLE_SERVICES_JSON(_BASE64) secret is unset; continuing via googleServices.missing.passthrough=true."
+            fi
           fi
 
           # Check for Release Signing Credentials
@@ -176,6 +197,6 @@ jobs:
         run: |
           echo "::error::NEXOR build failed. Inspect the Gradle output above for details."
           echo "### Build Failure Diagnostics" >> $GITHUB_STEP_SUMMARY
-          echo "- Check JDK 17 compatibility." >> $GITHUB_STEP_SUMMARY
+          echo "- Check JDK 21 compatibility (required by Robolectric SDK 36 & litertlm-android)." >> $GITHUB_STEP_SUMMARY
           echo "- Check if all required Gradle dependencies downloaded successfully." >> $GITHUB_STEP_SUMMARY
-          echo "- If release signing failed, verify KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets." >> $GITHUB_STEP_SUMMARY
+          echo "- Verify GOOGLE_SERVICES_JSON_BASE64 (if Firebase is enabled) and release signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD)." >> $GITHUB_STEP_SUMMARY
