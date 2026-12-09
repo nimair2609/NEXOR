@@ -42,8 +42,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -75,6 +73,7 @@ import com.example.telecom.ManagedCallUiModel
 import com.example.telecom.NexorCallState
 import com.example.telecom.TelecomUiState
 import com.example.ui.components.CyberBadge
+import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorNeonGreen
@@ -229,42 +228,38 @@ fun InCallScreen(
 
                 if (secondaryCall != null) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.4f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    CyberHorizontalDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Second Call: ${secondaryCall.displayLabel}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface
+                            )
+                            Text(
+                                text = secondaryCall.state.name,
+                                fontSize = 10.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onSwapCalls,
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                            modifier = Modifier.testTag("incall_swap_button")
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Second Call: ${secondaryCall.displayLabel}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = colorScheme.onSurface
-                                )
-                                Text(
-                                    text = secondaryCall.state.name,
-                                    fontSize = 10.sp,
-                                    color = colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onSwapCalls,
-                                modifier = Modifier.testTag("incall_swap_button")
-                            ) {
-                                Icon(Icons.Default.SwapCalls, contentDescription = "Swap calls", modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Swap", fontSize = 12.sp)
-                            }
+                            Icon(Icons.Default.SwapCalls, contentDescription = "Swap calls", modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Swap", fontSize = 12.sp)
                         }
                     }
+                    CyberHorizontalDivider()
                 }
 
                 Spacer(modifier = Modifier.height(22.dp))
@@ -336,115 +331,101 @@ fun InCallScreen(
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            // AI Call Assistant Status & Controls Card (Honest Gating)
+            // AI Call Assistant Status & Controls Section (Borderless, Honest Gating)
             if (!primaryCall.isEmergency) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                    border = BorderStroke(
-                        1.dp,
-                        if (aiState.isSupportedOnDevice && aiState.isMasterEnabled) {
-                            colorScheme.primary.copy(alpha = 0.6f)
-                        } else {
-                            colorScheme.outline.copy(alpha = 0.4f)
-                        }
-                    ),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (aiState.isSupportedOnDevice) Icons.Default.Psychology else Icons.Default.Info,
-                                    contentDescription = "AI Call Assistant",
-                                    tint = if (aiState.isSupportedOnDevice) colorScheme.primary else NexorAmber,
-                                    modifier = Modifier.size(20.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CyberHorizontalDivider()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = if (aiState.isSupportedOnDevice) Icons.Default.Psychology else Icons.Default.Info,
+                                contentDescription = "AI Call Assistant",
+                                tint = if (aiState.isSupportedOnDevice) colorScheme.primary else NexorAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "NEXOR AI Call Assistant",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onSurface
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = "NEXOR AI Call Assistant",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = aiState.statusMessage,
-                                        fontSize = 11.sp,
-                                        color = colorScheme.onSurfaceVariant,
-                                        lineHeight = 15.sp
-                                    )
-                                }
-                            }
-
-                            if (!aiState.isSupportedOnDevice) {
-                                TextButton(
-                                    onClick = { showAiBlockedDialog = true },
-                                    modifier = Modifier.testTag("incall_ai_details_button")
-                                ) {
-                                    Text("Why?", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
+                                Text(
+                                    text = aiState.statusMessage,
+                                    fontSize = 11.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    lineHeight = 15.sp
+                                )
                             }
                         }
 
-                        if (aiState.isMasterEnabled && aiState.isSupportedOnDevice) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        if (!aiState.isSupportedOnDevice) {
+                            TextButton(
+                                onClick = { showAiBlockedDialog = true },
+                                modifier = Modifier.testTag("incall_ai_details_button")
                             ) {
-                                val isAiRunning = aiState.state == CallAiState.LISTENING ||
-                                    aiState.state == CallAiState.PROCESSING ||
-                                    aiState.state == CallAiState.SPEAKING
-
-                                Button(
-                                    onClick = { onActivateAi(primaryCall) },
-                                    enabled = !isAiRunning,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("incall_start_ai_button")
-                                ) {
-                                    Text("Activate AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                OutlinedButton(
-                                    onClick = onStopAi,
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("incall_stop_ai_button")
-                                ) {
-                                    Icon(Icons.Default.Stop, contentDescription = "Stop AI", modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Stop AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        } else if (aiState.state == CallAiState.ERROR) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedButton(
-                                onClick = onStopAi,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("incall_return_normal_button")
-                            ) {
-                                Text("Return to Normal Call Controls", fontSize = 12.sp)
+                                Text("Why?", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
+
+                    if (aiState.isMasterEnabled && aiState.isSupportedOnDevice) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val isAiRunning = aiState.state == CallAiState.LISTENING ||
+                                aiState.state == CallAiState.PROCESSING ||
+                                aiState.state == CallAiState.SPEAKING
+
+                            Button(
+                                onClick = { onActivateAi(primaryCall) },
+                                enabled = !isAiRunning,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("incall_start_ai_button")
+                            ) {
+                                Text("Activate AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = onStopAi,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("incall_stop_ai_button")
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = "Stop AI", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Stop AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else if (aiState.state == CallAiState.ERROR) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onStopAi,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("incall_return_normal_button")
+                        ) {
+                            Text("Return to Normal Call Controls", fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    CyberHorizontalDivider()
                 }
             } else {
-                Surface(
-                    color = NexorCrimson.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    CyberHorizontalDivider(color = NexorCrimson.copy(alpha = 0.55f))
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.Warning, contentDescription = null, tint = NexorCrimson)
@@ -455,6 +436,7 @@ fun InCallScreen(
                             color = colorScheme.onSurface
                         )
                     }
+                    CyberHorizontalDivider(color = NexorCrimson.copy(alpha = 0.55f))
                 }
             }
 

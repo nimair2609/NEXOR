@@ -25,14 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -48,73 +47,82 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.NexorDivider
 
 /**
- * Shared Cyber Command Centre card with subtle neon border illumination on active/highlighted states.
+ * Borderless Cyber Command section block on transparent black canvas with subtle divider separation.
+ * Removes decorative card boxes, shadows, and nested rectangles while preserving full layout structure.
  */
 @Composable
 fun CyberCommandCard(
     modifier: Modifier = Modifier,
     isHighlighted: Boolean = false,
     accentColor: Color = MaterialTheme.colorScheme.primary,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    @Suppress("UNUSED_PARAMETER") containerColor: Color = Color.Transparent,
+    showBottomDivider: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val borderColor by animateColorAsState(
-        targetValue = if (isHighlighted) accentColor.copy(alpha = 0.78f) else colorScheme.outline.copy(alpha = 0.65f),
-        animationSpec = tween(durationMillis = 220),
-        label = "cyberCardBorder"
+    val dividerColor by animateColorAsState(
+        targetValue = if (isHighlighted) accentColor.copy(alpha = 0.45f) else colorScheme.outline.copy(alpha = 0.85f),
+        animationSpec = tween(durationMillis = 200),
+        label = "cyberSectionDivider"
     )
-    val glowAlpha = if (isHighlighted) 0.14f else 0.04f
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
-        border = BorderStroke(if (isHighlighted) 1.25.dp else 1.dp, borderColor),
-        shape = RoundedCornerShape(16.dp),
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .drawBehind {
-                drawRoundRect(
-                    color = accentColor.copy(alpha = glowAlpha),
-                    cornerRadius = CornerRadius(18.dp.toPx(), 18.dp.toPx()),
-                    style = Stroke(width = 4.dp.toPx())
-                )
-            }
+            .background(Color.Transparent)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(vertical = 6.dp),
             content = content
         )
+        if (showBottomDivider) {
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = dividerColor, thickness = 1.dp)
+        }
     }
 }
 
 /**
- * Non-wrapping cyber status/engine badge that resists vertical character squeezing.
+ * Clean unboxed horizontal divider matching the Cyber Command #123D24 rule.
+ */
+@Composable
+fun CyberHorizontalDivider(
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.outline
+) {
+    HorizontalDivider(
+        color = color,
+        thickness = 1.dp,
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+/**
+ * Minimal non-wrapping cyber status tag with subtle translucent tint (no heavy box clutter).
  */
 @Composable
 fun CyberBadge(
     text: String,
     color: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier,
-    outlined: Boolean = true
+    outlined: Boolean = false
 ) {
     Surface(
-        color = color.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(8.dp),
-        border = if (outlined) BorderStroke(1.dp, color.copy(alpha = 0.5f)) else null,
+        color = color.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(6.dp),
+        border = if (outlined) BorderStroke(1.dp, color.copy(alpha = 0.4f)) else null,
         modifier = modifier
     ) {
         Text(
@@ -125,13 +133,14 @@ fun CyberBadge(
             softWrap = false,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
 
 /**
- * Standardized section header where title takes remaining width and optional badge never wraps vertically.
+ * Minimalist borderless section header with unboxed neon-green icon, crisp heading,
+ * horizontal hairline separator, and optional non-wrapping badge.
  */
 @Composable
 fun CyberSectionHeader(
@@ -143,61 +152,54 @@ fun CyberSectionHeader(
     badgeColor: Color = MaterialTheme.colorScheme.primary
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = if (badgeText != null) 8.dp else 0.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colorScheme.primary.copy(alpha = 0.12f))
-                    .border(1.dp, colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = colorScheme.primary,
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.primary,
-                    letterSpacing = 0.9.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        fontSize = 11.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        lineHeight = 15.sp
-                    )
-                }
+            HorizontalDivider(
+                color = colorScheme.outline.copy(alpha = 0.85f),
+                thickness = 1.dp,
+                modifier = Modifier.weight(1f)
+            )
+            if (!badgeText.isNullOrBlank()) {
+                Spacer(modifier = Modifier.width(8.dp))
+                CyberBadge(text = badgeText, color = badgeColor)
             }
         }
-        if (!badgeText.isNullOrBlank()) {
-            CyberBadge(text = badgeText, color = badgeColor)
+        if (!subtitle.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = colorScheme.onSurfaceVariant,
+                lineHeight = 15.sp,
+                modifier = Modifier.padding(start = 26.dp)
+            )
         }
     }
 }
 
 /**
- * Clean selectable option row with smooth border & background transitions and 48dp+ touch targets.
+ * Borderless selectable option row on transparent background.
+ * Keeps circular radio indicator & smooth neon-green active typography without rectangular card clutter.
  */
 @Composable
 fun CyberSelectableOptionRow(
@@ -210,40 +212,46 @@ fun CyberSelectableOptionRow(
     testTagName: String? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) colorScheme.primaryContainer.copy(alpha = 0.55f) else colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        animationSpec = tween(durationMillis = 180),
-        label = "optionBg"
+    val titleColor by animateColorAsState(
+        targetValue = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+        animationSpec = tween(durationMillis = 160),
+        label = "optionTitle"
     )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.45f),
-        animationSpec = tween(durationMillis = 180),
-        label = "optionBorder"
+    val indicatorColor by animateColorAsState(
+        targetValue = if (isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.9f),
+        animationSpec = tween(durationMillis = 160),
+        label = "optionIndicator"
     )
 
-    Surface(
-        color = containerColor,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(if (isSelected) 1.3.dp else 1.dp, borderColor),
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) colorScheme.primary.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(onClick = onClick)
             .let { if (testTagName != null) it.testTag(testTagName) else it }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isSelected) colorScheme.primary else Color.Transparent)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
             RadioButton(
                 selected = isSelected,
                 onClick = onClick,
                 colors = RadioButtonDefaults.colors(
                     selectedColor = colorScheme.primary,
-                    unselectedColor = colorScheme.onSurfaceVariant
+                    unselectedColor = indicatorColor
                 ),
                 modifier = Modifier.minimumInteractiveComponentSize()
             )
@@ -256,9 +264,9 @@ fun CyberSelectableOptionRow(
                 ) {
                     Text(
                         text = title,
-                        fontSize = 13.sp,
+                        fontSize = 14.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (isSelected) colorScheme.primary else colorScheme.onSurface,
+                        color = titleColor,
                         modifier = Modifier
                             .weight(1f)
                             .padding(end = if (badgeText != null) 8.dp else 0.dp)
@@ -281,11 +289,16 @@ fun CyberSelectableOptionRow(
                 }
             }
         }
+        HorizontalDivider(
+            color = colorScheme.outline.copy(alpha = 0.35f),
+            thickness = 0.5.dp,
+            modifier = Modifier.padding(start = 54.dp)
+        )
     }
 }
 
 /**
- * Full-width readable dropdown selector using ExposedDropdownMenuBox so menus never render narrow or clipped.
+ * Full-width readable dropdown selector using ExposedDropdownMenuBox with functional outline only.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -319,11 +332,11 @@ fun <T> CyberDropdownSelector(
             modifier = Modifier.fillMaxWidth()
         ) {
             Surface(
-                color = colorScheme.surfaceVariant,
+                color = colorScheme.surface,
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (expanded) colorScheme.primary else colorScheme.outline.copy(alpha = 0.7f)
+                    if (expanded) colorScheme.primary else colorScheme.outline
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -366,7 +379,7 @@ fun <T> CyberDropdownSelector(
                 modifier = Modifier
                     .exposedDropdownSize(matchTextFieldWidth = true)
                     .widthIn(min = 240.dp)
-                    .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .border(1.dp, colorScheme.primary.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
             ) {
                 options.forEach { (optionValue, optionLabel) ->
                     val isCurrent = optionValue == selectedValue
@@ -433,15 +446,15 @@ fun cyberOutlinedTextFieldColors(): TextFieldColors {
     val colorScheme = MaterialTheme.colorScheme
     return OutlinedTextFieldDefaults.colors(
         focusedBorderColor = colorScheme.primary,
-        unfocusedBorderColor = colorScheme.outline.copy(alpha = 0.7f),
+        unfocusedBorderColor = NexorDivider,
         focusedLabelColor = colorScheme.primary,
         unfocusedLabelColor = colorScheme.onSurfaceVariant,
         focusedTextColor = colorScheme.onSurface,
         unfocusedTextColor = colorScheme.onSurface,
-        focusedContainerColor = colorScheme.background,
-        unfocusedContainerColor = colorScheme.background,
+        focusedContainerColor = colorScheme.surface,
+        unfocusedContainerColor = colorScheme.surface,
         cursorColor = colorScheme.primary,
-        focusedPlaceholderColor = colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-        unfocusedPlaceholderColor = colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+        focusedPlaceholderColor = colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+        unfocusedPlaceholderColor = colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
     )
 }

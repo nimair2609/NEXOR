@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorNeonGreen
@@ -80,23 +80,14 @@ fun VoiceAuthScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            // Header
+            // Header (Borderless)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colorScheme.primary.copy(alpha = 0.14f))
-                        .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Security,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.Security,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -114,7 +105,9 @@ fun VoiceAuthScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Toggle Switch Card
             CyberCommandCard {
@@ -254,16 +247,13 @@ fun VoiceAuthScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // Privacy Guarantee Card
-            CyberCommandCard {
-                Text(
-                    text = "LOCAL SPEAKER PRIVACY GUARANTEE",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = NexorNeonGreen,
-                    letterSpacing = 0.8.sp
+            // Privacy Guarantee Section
+            CyberCommandCard(showBottomDivider = false) {
+                CyberSectionHeader(
+                    title = "LOCAL SPEAKER PRIVACY",
+                    icon = Icons.Default.Security
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Your voice biometric signatures (pitch, spectral frequency, energy template) are extracted locally on this device and stored exclusively in private local storage. No voice recordings or acoustic profiles are uploaded to external cloud servers.",
                     fontSize = 12.sp,

@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,7 +45,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +53,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.CallSummaryEntity
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
+import com.example.ui.components.CyberSectionHeader
 import com.example.ui.components.cyberOutlinedTextFieldColors
 import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorNeonGreen
@@ -169,16 +169,7 @@ fun CallSummaryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colorScheme.primary.copy(alpha = 0.14f))
-                            .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.History, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(22.dp))
-                    }
+                    Icon(Icons.Default.History, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -210,20 +201,27 @@ fun CallSummaryScreen(
             }
 
             Spacer(modifier = Modifier.height(12.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (summaries.isEmpty()) {
-                CyberCommandCard(modifier = Modifier.testTag("call_summary_empty_state")) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "No Call Summaries Saved",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.onSurface
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
+                CyberCommandCard(
+                    showBottomDivider = false,
+                    modifier = Modifier.testTag("call_summary_empty_state")
+                ) {
+                    CyberSectionHeader(
+                        title = "VAULT STATUS",
+                        icon = Icons.Default.Security,
+                        badgeText = "EMPTY"
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "No Call Summaries Saved",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "NEXOR never fabricates AI call summaries when cellular voice capture is restricted on Android. You can optionally save manual encrypted post-call notes using the Note button above.",
                         fontSize = 12.sp,

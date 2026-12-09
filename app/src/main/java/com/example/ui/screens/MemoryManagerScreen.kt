@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,8 +38,6 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -77,6 +75,8 @@ import com.example.data.local.entity.NoteEntity
 import com.example.data.repository.MemoryRepository
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
+import com.example.ui.components.CyberSectionHeader
 import com.example.ui.components.cyberOutlinedTextFieldColors
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
@@ -148,28 +148,19 @@ fun MemoryManagerScreen(
                 .navigationBarsPadding()
                 .padding(16.dp)
         ) {
-            // Top Header
+            // Top Header (Borderless)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colorScheme.primary.copy(alpha = 0.14f))
-                            .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Psychology,
-                            contentDescription = null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Psychology,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -188,23 +179,21 @@ fun MemoryManagerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Navigation Tabs (Memories / Notes / Tasks & Planner / Backup & Restore)
+            // Borderless Navigation Tabs (Memories / Notes / Tasks & Planner / Backup & Restore)
             TabRow(
                 selectedTabIndex = selectedTab,
-                containerColor = colorScheme.surface,
+                containerColor = Color.Transparent,
                 contentColor = colorScheme.primary,
+                divider = { CyberHorizontalDivider() },
                 indicator = { tabPositions ->
                     TabRowDefaults.SecondaryIndicator(
                         modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
                         color = colorScheme.primary
                     )
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .border(1.dp, colorScheme.outline.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Tab(
                     selected = selectedTab == 0,
@@ -477,121 +466,94 @@ fun MemoryManagerScreen(
             }
 
             3 -> {
-                // TAB 3: BACKUP & RESTORE
+                // TAB 3: BACKUP & RESTORE (Borderless)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Backup, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "SECURE JSON EXPORT",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.primary,
-                                    letterSpacing = 1.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Export all personal memories, notes, and assistant records into a portable, schema-validated JSON format for offline safe keeping or phone migration.",
-                                fontSize = 12.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                lineHeight = 18.sp
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Button(
-                                onClick = {
-                                    viewModel.exportBackupJson { jsonString ->
-                                        clipboardManager.setText(AnnotatedString(jsonString))
-                                        Toast.makeText(context, "Full Backup copied to clipboard!", Toast.LENGTH_LONG).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
-                                modifier = Modifier.fillMaxWidth().testTag("export_backup_button")
-                            ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Export & Copy Backup JSON", fontWeight = FontWeight.Bold)
-                            }
+                    CyberCommandCard {
+                        CyberSectionHeader(
+                            title = "SECURE JSON EXPORT",
+                            icon = Icons.Default.Backup
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Export all personal memories, notes, and assistant records into a portable, schema-validated JSON format for offline safe keeping or phone migration.",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = {
+                                viewModel.exportBackupJson { jsonString ->
+                                    clipboardManager.setText(AnnotatedString(jsonString))
+                                    Toast.makeText(context, "Full Backup copied to clipboard!", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("export_backup_button")
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Export & Copy Backup JSON", fontWeight = FontWeight.Bold)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Restore, contentDescription = null, tint = NexorNeonGreen, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "RESTORE FROM JSON BACKUP",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = NexorNeonGreen,
-                                    letterSpacing = 1.sp
-                                )
-                            }
+                    CyberCommandCard(showBottomDivider = false) {
+                        CyberSectionHeader(
+                            title = "RESTORE FROM JSON BACKUP",
+                            icon = Icons.Default.Restore
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Paste a previously exported NEXOR backup JSON to restore memories and notes onto this device without erasing other existing records.",
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = importJsonInput,
+                            onValueChange = { importJsonInput = it },
+                            placeholder = { Text("Paste {\"app\": \"NEXOR\", ...} JSON here", fontSize = 12.sp, color = colorScheme.onSurfaceVariant) },
+                            minLines = 4,
+                            maxLines = 8,
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth().testTag("import_json_input")
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                if (importJsonInput.isNotBlank()) {
+                                    viewModel.importBackupJson(importJsonInput) { success, msg ->
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                        if (success) importJsonInput = ""
+                                    }
+                                } else {
+                                    Toast.makeText(context, "Please paste JSON backup first", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = colorScheme.onPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("restore_backup_button")
+                        ) {
+                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Verify & Restore Data", fontWeight = FontWeight.Bold)
+                        }
+                        if (backupRestoreStatus != null) {
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "Paste a previously exported NEXOR backup JSON to restore memories and notes onto this device without erasing other existing records.",
+                                text = backupRestoreStatus ?: "",
                                 fontSize = 12.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                lineHeight = 18.sp
+                                color = colorScheme.primary
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedTextField(
-                                value = importJsonInput,
-                                onValueChange = { importJsonInput = it },
-                                placeholder = { Text("Paste {\"app\": \"NEXOR\", ...} JSON here", fontSize = 12.sp, color = colorScheme.onSurfaceVariant) },
-                                minLines = 4,
-                                maxLines = 8,
-                                colors = tfColors,
-                                modifier = Modifier.fillMaxWidth().testTag("import_json_input")
-                            )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = {
-                                    if (importJsonInput.isNotBlank()) {
-                                        viewModel.importBackupJson(importJsonInput) { success, msg ->
-                                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                            if (success) importJsonInput = ""
-                                        }
-                                    } else {
-                                        Toast.makeText(context, "Please paste JSON backup first", Toast.LENGTH_SHORT).show()
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = colorScheme.onPrimary),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("restore_backup_button")
-                            ) {
-                                Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Verify & Restore Data", fontWeight = FontWeight.Bold)
-                            }
-                            if (backupRestoreStatus != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = backupRestoreStatus ?: "",
-                                    fontSize = 12.sp,
-                                    color = colorScheme.primary
-                                )
-                            }
                         }
                     }
                 }
@@ -658,6 +620,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newMemoryCategory = it },
                         label = { Text("Category Tag") },
                         singleLine = true,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -666,6 +629,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newMemoryContent = it },
                         label = { Text("Content / Knowledge") },
                         minLines = 3,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -697,7 +661,7 @@ fun MemoryManagerScreen(
     if (showAddNoteDialog) {
         AlertDialog(
             onDismissRequest = { showAddNoteDialog = false },
-            containerColor = colorScheme.surfaceVariant,
+            containerColor = colorScheme.surface,
             title = { Text("Create Note or Reminder", color = colorScheme.primary, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
@@ -706,6 +670,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newNoteTitle = it },
                         label = { Text("Title") },
                         singleLine = true,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -714,6 +679,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newNoteTag = it },
                         label = { Text("Tag (e.g. GENERAL, WORK, REMINDER)") },
                         singleLine = true,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -722,6 +688,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newNoteContent = it },
                         label = { Text("Note Content") },
                         minLines = 3,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -754,7 +721,8 @@ fun MemoryManagerScreen(
     if (showAddTaskDialog) {
         AlertDialog(
             onDismissRequest = { showAddTaskDialog = false },
-            title = { Text("Create New Task & Plan", color = colorScheme.onSurface) },
+            containerColor = colorScheme.surface,
+            title = { Text("Create New Task & Plan", color = colorScheme.primary, fontWeight = FontWeight.Bold) },
             text = {
                 Column {
                     OutlinedTextField(
@@ -762,6 +730,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newTaskTitle = it },
                         label = { Text("Task Title / Objective") },
                         singleLine = true,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -770,6 +739,7 @@ fun MemoryManagerScreen(
                         onValueChange = { newTaskDeadline = it },
                         label = { Text("Deadline (e.g. Today 5 PM, Friday)") },
                         singleLine = true,
+                        colors = tfColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -895,82 +865,61 @@ fun NoteItemCard(
         SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(note.timestamp))
     }
 
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surfaceVariant),
-        border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp)
+    CyberCommandCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            color = NexorNeonGreen.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = note.tag.uppercase(),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = NexorNeonGreen
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = dateStr,
-                            fontSize = 11.sp,
-                            color = colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CyberBadge(text = note.tag.uppercase(), color = NexorNeonGreen)
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = note.title,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = note.content,
-                        fontSize = 13.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        lineHeight = 18.sp
+                        text = dateStr,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete Note",
-                        tint = NexorCrimson.copy(alpha = 0.8f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = note.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = note.content,
+                    fontSize = 13.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
             }
+            IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete Note",
+                    tint = NexorCrimson.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
 
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            OutlinedButton(
+                onClick = onConvertToTask,
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
             ) {
-                OutlinedButton(
-                    onClick = onConvertToTask,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary)
-                ) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Convert to Task", fontSize = 11.sp)
-                }
+                Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Convert to Task", fontSize = 11.sp)
             }
         }
     }
@@ -995,54 +944,38 @@ fun TaskItemCard(
         else -> NexorNeonGreen
     }
 
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = if (isDone) colorScheme.surface else colorScheme.surfaceVariant
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (isDone) colorScheme.outline.copy(alpha = 0.4f) else colorScheme.outline.copy(alpha = 0.65f)
-        ),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onToggleCompletion() }
+    CyberCommandCard(
+        isHighlighted = !isDone && priority == "HIGH",
+        accentColor = priorityColor
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .clickable { onToggleCompletion() }
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(
                 onClick = onToggleCompletion,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(
                     imageVector = if (isDone) Icons.Default.CheckCircle else Icons.Default.Check,
                     contentDescription = if (isDone) "Completed" else "Mark Complete",
                     tint = if (isDone) NexorNeonGreen else colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            Spacer(modifier = Modifier.width(8.dp))
+            Spacer(modifier = Modifier.width(4.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = priorityColor.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = if (isDone) "COMPLETED" else "$priority PRIORITY",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isDone) colorScheme.onSurfaceVariant else priorityColor
-                        )
-                    }
+                    CyberBadge(
+                        text = if (isDone) "COMPLETED" else "$priority PRIORITY",
+                        color = if (isDone) colorScheme.onSurfaceVariant else priorityColor
+                    )
                     if (task.content.isNotBlank()) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
@@ -1064,7 +997,7 @@ fun TaskItemCard(
                 )
             }
 
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Delete Task",

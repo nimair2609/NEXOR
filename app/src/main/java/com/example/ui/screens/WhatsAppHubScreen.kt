@@ -4,7 +4,6 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -45,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
 import com.example.ui.components.cyberOutlinedTextFieldColors
 import com.example.ui.theme.NexorNeonGreen
@@ -91,21 +89,12 @@ fun WhatsAppHubScreen(
                 .padding(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colorScheme.primary.copy(alpha = 0.14f))
-                        .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Chat,
-                        contentDescription = null,
-                        tint = NexorNeonGreen,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = null,
+                    tint = NexorNeonGreen,
+                    modifier = Modifier.size(22.dp)
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -124,7 +113,9 @@ fun WhatsAppHubScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (!diagnostics.hasNotificationListenerAccess) {
                 CyberCommandCard(isHighlighted = true) {
@@ -214,50 +205,40 @@ fun WhatsAppHubScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "CACHED NOTIFICATIONS (${whatsAppNotifications.size})",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.onSurfaceVariant,
-                    letterSpacing = 1.sp,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                )
+            CyberSectionHeader(
+                title = "CACHED NOTIFICATIONS",
+                icon = Icons.Default.Notifications,
+                badgeText = "${whatsAppNotifications.size}"
+            )
+            Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedButton(
-                    onClick = { viewModel.submitTextCommand("Check my WhatsApp notifications") },
-                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("read_notifications_aloud_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Read Aloud", fontSize = 12.sp, softWrap = false)
-                }
+            OutlinedButton(
+                onClick = { viewModel.submitTextCommand("Check my WhatsApp notifications") },
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("read_notifications_aloud_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Read Notifications Aloud", fontSize = 12.sp, fontWeight = FontWeight.Bold, softWrap = false)
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
             if (whatsAppNotifications.isEmpty()) {
-                Surface(
-                    color = colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(Icons.Default.Notifications, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(34.dp))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("No WhatsApp notifications received yet.", fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
-                    }
+                    Icon(Icons.Default.Notifications, contentDescription = null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("No WhatsApp notifications received yet.", fontSize = 13.sp, color = colorScheme.onSurfaceVariant)
                 }
             } else {
                 LazyColumn(

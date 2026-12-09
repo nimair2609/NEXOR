@@ -6,13 +6,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +29,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -31,7 +37,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -58,15 +63,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.security.configureAppCheck
 import com.example.service.NexorVoiceService
+import com.example.ui.components.CyberBadge
 import com.example.ui.screens.AssistantScreen
 import com.example.ui.screens.CallAssistantSettingsScreen
 import com.example.ui.screens.CallSummaryScreen
@@ -96,6 +103,7 @@ import com.example.ui.screens.VoiceAuthScreen
 import com.example.ui.screens.WhatsAppHubScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.NexorCrimson
+import com.example.ui.theme.NexorDivider
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
 
@@ -117,10 +125,33 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
 
         setContent {
             val settings by viewModel.settings.collectAsState()
+
+            LaunchedEffect(settings.darkTheme) {
+                if (settings.darkTheme) {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                        navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    )
+                } else {
+                    enableEdgeToEdge(
+                        statusBarStyle = SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        ),
+                        navigationBarStyle = SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    )
+                }
+            }
 
             MyApplicationTheme(darkTheme = settings.darkTheme) {
                 MainAppContent(
@@ -208,115 +239,136 @@ fun MainAppContent(
     }
 
     val colorScheme = MaterialTheme.colorScheme
+    val routeKey = when {
+        showPrivacyDashboard -> "PRIVACY"
+        showCallSummaryVault && selectedTab == NexorTab.PHONE_CALLS -> "CALL_VAULT"
+        else -> selectedTab.name
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(colorScheme.background)
     ) {
-        if (showPrivacyDashboard) {
-            PrivacyDashboardScreen(
-                viewModel = viewModel,
-                onBack = { showPrivacyDashboard = false },
-                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
-            )
-        } else if (selectedTab == NexorTab.ASSISTANT) {
-            AssistantScreen(
-                viewModel = viewModel,
-                onOpenPrivacyDashboard = { showPrivacyDashboard = true },
-                onOpenMenu = { showMenuSheet = true }
-            )
-        } else {
-            Scaffold(
-                containerColor = colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                topBar = {
-                    Column {
-                        TopAppBar(
-                            title = {
-                                Column {
-                                    Text(
-                                        text = if (showCallSummaryVault) "Call Vault" else selectedTab.label,
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colorScheme.primary
-                                    )
-                                    Text(
-                                        text = if (showCallSummaryVault) "Encrypted On-Device Call Notes" else selectedTab.subtitle,
-                                        fontSize = 11.sp,
-                                        color = colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            },
-                            navigationIcon = {
-                                IconButton(
-                                    onClick = {
-                                        if (showCallSummaryVault) {
-                                            showCallSummaryVault = false
-                                        } else {
-                                            selectedTab = NexorTab.ASSISTANT
+        AnimatedContent(
+            targetState = routeKey,
+            transitionSpec = {
+                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+            },
+            label = "nexorRouteTransition"
+        ) { targetRoute ->
+            when {
+                targetRoute == "PRIVACY" -> {
+                    PrivacyDashboardScreen(
+                        viewModel = viewModel,
+                        onBack = { showPrivacyDashboard = false },
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    )
+                }
+                targetRoute == NexorTab.ASSISTANT.name -> {
+                    AssistantScreen(
+                        viewModel = viewModel,
+                        onOpenPrivacyDashboard = { showPrivacyDashboard = true },
+                        onOpenMenu = { showMenuSheet = true }
+                    )
+                }
+                else -> {
+                    Scaffold(
+                        containerColor = colorScheme.background,
+                        contentWindowInsets = WindowInsets.safeDrawing,
+                        topBar = {
+                            Column(modifier = Modifier.background(colorScheme.background)) {
+                                TopAppBar(
+                                    title = {
+                                        Column {
+                                            Text(
+                                                text = if (showCallSummaryVault) "Call Vault" else selectedTab.label,
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = colorScheme.onBackground
+                                            )
+                                            Text(
+                                                text = if (showCallSummaryVault) "Encrypted On-Device Call Notes" else selectedTab.subtitle,
+                                                fontSize = 11.sp,
+                                                color = colorScheme.primary
+                                            )
                                         }
                                     },
-                                    modifier = Modifier.testTag("menu_back_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "Back",
-                                        tint = colorScheme.primary
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = {
+                                                if (showCallSummaryVault) {
+                                                    showCallSummaryVault = false
+                                                } else {
+                                                    selectedTab = NexorTab.ASSISTANT
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("menu_back_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Back",
+                                                tint = colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    actions = {
+                                        IconButton(
+                                            onClick = { showMenuSheet = true },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("secondary_menu_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = "Open NEXOR Menu",
+                                                tint = colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = Color.Transparent
                                     )
-                                }
-                            },
-                            actions = {
-                                IconButton(
-                                    onClick = { showMenuSheet = true },
-                                    modifier = Modifier.testTag("secondary_menu_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.MoreVert,
-                                        contentDescription = "Open NEXOR Menu",
-                                        tint = colorScheme.primary
+                                )
+                                HorizontalDivider(color = NexorDivider.copy(alpha = 0.85f), thickness = 1.dp)
+                            }
+                        }
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(innerPadding)
+                                .background(colorScheme.background)
+                        ) {
+                            if (showCallSummaryVault && selectedTab == NexorTab.PHONE_CALLS) {
+                                CallSummaryScreen(viewModel = viewModel)
+                            } else {
+                                when (selectedTab) {
+                                    NexorTab.CONTROLS -> PhoneControlsScreen(viewModel = viewModel)
+                                    NexorTab.WHATSAPP -> WhatsAppHubScreen(viewModel = viewModel)
+                                    NexorTab.MEMORY -> MemoryManagerScreen(viewModel = viewModel)
+                                    NexorTab.VOICE_AUTH -> VoiceAuthScreen(viewModel = viewModel)
+                                    NexorTab.DIAGNOSTICS -> DeviceDiagnosticsScreen(
+                                        viewModel = viewModel,
+                                        onOpenPrivacyDashboard = { showPrivacyDashboard = true }
                                     )
+                                    NexorTab.PHONE_CALLS -> CallAssistantSettingsScreen(
+                                        viewModel = viewModel,
+                                        onOpenCallSummaries = { showCallSummaryVault = true }
+                                    )
+                                    NexorTab.SETTINGS -> SettingsScreen(
+                                        viewModel = viewModel,
+                                        onOpenPrivacyDashboard = { showPrivacyDashboard = true },
+                                        onOpenPhoneCalls = {
+                                            showCallSummaryVault = false
+                                            selectedTab = NexorTab.PHONE_CALLS
+                                        }
+                                    )
+                                    NexorTab.ASSISTANT -> Unit
                                 }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = colorScheme.surface
-                            )
-                        )
-                        HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.6f))
-                    }
-                }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                        .background(colorScheme.background)
-                ) {
-                    if (showCallSummaryVault && selectedTab == NexorTab.PHONE_CALLS) {
-                        CallSummaryScreen(viewModel = viewModel)
-                    } else {
-                        when (selectedTab) {
-                            NexorTab.CONTROLS -> PhoneControlsScreen(viewModel = viewModel)
-                            NexorTab.WHATSAPP -> WhatsAppHubScreen(viewModel = viewModel)
-                            NexorTab.MEMORY -> MemoryManagerScreen(viewModel = viewModel)
-                            NexorTab.VOICE_AUTH -> VoiceAuthScreen(viewModel = viewModel)
-                            NexorTab.DIAGNOSTICS -> DeviceDiagnosticsScreen(
-                                viewModel = viewModel,
-                                onOpenPrivacyDashboard = { showPrivacyDashboard = true }
-                            )
-                            NexorTab.PHONE_CALLS -> CallAssistantSettingsScreen(
-                                viewModel = viewModel,
-                                onOpenCallSummaries = { showCallSummaryVault = true }
-                            )
-                            NexorTab.SETTINGS -> SettingsScreen(
-                                viewModel = viewModel,
-                                onOpenPrivacyDashboard = { showPrivacyDashboard = true },
-                                onOpenPhoneCalls = {
-                                    showCallSummaryVault = false
-                                    selectedTab = NexorTab.PHONE_CALLS
-                                }
-                            )
-                            NexorTab.ASSISTANT -> Unit
+                            }
                         }
                     }
                 }
@@ -337,7 +389,7 @@ fun MainAppContent(
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 8.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -346,93 +398,75 @@ fun MainAppContent(
                     ) {
                         Column {
                             Text(
-                                text = "NEXOR MENU",
+                                text = "NEXOR COMMAND",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colorScheme.primary,
                                 letterSpacing = 1.2.sp
                             )
                             Text(
-                                text = "NR Group • Settings & Tools",
+                                text = "NR Group • Borderless Modules",
                                 fontSize = 11.sp,
                                 color = colorScheme.onSurfaceVariant
                             )
                         }
-                        Surface(
-                            color = colorScheme.primary.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true) ->
-                                        "Voice: ${settings.elevenLabsVoiceId.take(6)}…"
-                                    settings.ttsProvider.equals("SARVAM_TTS", ignoreCase = true) ->
-                                        "Sarvam TTS"
-                                    else -> "Android TTS"
-                                },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Quick Emergency Mic Switch inside Menu
-                    Surface(
-                        color = if (settings.emergencyMicMute) NexorCrimson.copy(alpha = 0.12f) else colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (settings.emergencyMicMute) NexorCrimson.copy(alpha = 0.5f) else colorScheme.outline.copy(alpha = 0.4f)
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Icon(
-                                    imageVector = if (settings.emergencyMicMute) Icons.Default.MicOff else Icons.Default.Mic,
-                                    contentDescription = null,
-                                    tint = if (settings.emergencyMicMute) NexorCrimson else NexorNeonGreen,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column {
-                                    Text(
-                                        text = if (settings.emergencyMicMute) "Microphone Muted" else "Microphone Active",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Emergency audio shutdown switch",
-                                        fontSize = 11.sp,
-                                        color = colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = !settings.emergencyMicMute,
-                                onCheckedChange = { viewModel.onEmergencyMuteTapped() },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = NexorNeonGreen,
-                                    checkedTrackColor = NexorNeonGreen.copy(alpha = 0.3f)
-                                )
-                            )
-                        }
+                        CyberBadge(
+                            text = when {
+                                settings.ttsProvider.equals("ELEVENLABS", ignoreCase = true) ->
+                                    "Voice: ${settings.elevenLabsVoiceId.take(6)}…"
+                                settings.ttsProvider.equals("SARVAM_TTS", ignoreCase = true) ->
+                                    "Sarvam TTS"
+                                else -> "Android TTS"
+                            },
+                            color = colorScheme.primary
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.25f))
-                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.8f))
+
+                    // Borderless Quick Emergency Mic Switch inside Menu
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = if (settings.emergencyMicMute) Icons.Default.MicOff else Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = if (settings.emergencyMicMute) NexorCrimson else NexorNeonGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = if (settings.emergencyMicMute) "Microphone Muted" else "Microphone Active",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (settings.emergencyMicMute) NexorCrimson else colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Emergency audio shutdown switch",
+                                    fontSize = 11.sp,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = !settings.emergencyMicMute,
+                            onCheckedChange = { viewModel.onEmergencyMuteTapped() },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colorScheme.onPrimary,
+                                checkedTrackColor = NexorNeonGreen
+                            )
+                        )
+                    }
+
+                    HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.8f))
+                    Spacer(modifier = Modifier.height(6.dp))
 
                     val menuTargets = listOf(
                         NexorTab.SETTINGS,
@@ -458,7 +492,6 @@ fun MainAppContent(
                                 showMenuSheet = false
                             }
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
                     }
 
                     MenuSheetItem(
@@ -481,8 +514,9 @@ fun MainAppContent(
         pendingPrompt?.let { req ->
             AlertDialog(
                 onDismissRequest = { viewModel.dismissPermissionPrompt() },
-                title = { Text(req.title, fontWeight = FontWeight.Bold) },
-                text = { Text(req.rationale, fontSize = 13.sp, lineHeight = 19.sp) },
+                containerColor = colorScheme.surface,
+                title = { Text(req.title, fontWeight = FontWeight.Bold, color = colorScheme.primary) },
+                text = { Text(req.rationale, fontSize = 13.sp, lineHeight = 19.sp, color = colorScheme.onSurfaceVariant) },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -516,45 +550,41 @@ private fun MenuSheetItem(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Surface(
-        color = if (isSelected) colorScheme.primary.copy(alpha = 0.14f) else colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            1.dp,
-            if (isSelected) colorScheme.primary.copy(alpha = 0.55f) else colorScheme.outline.copy(alpha = 0.25f)
-        ),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isSelected) colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent)
             .clickable(onClick = onClick)
             .testTag(testTagName)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .heightIn(min = 54.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(colorScheme.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
+                    .width(2.5.dp)
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isSelected) colorScheme.primary else Color.Transparent)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                     color = if (isSelected) colorScheme.primary else colorScheme.onSurface
                 )
                 Text(
@@ -566,9 +596,14 @@ private fun MenuSheetItem(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
+                tint = if (isSelected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
             )
         }
+        HorizontalDivider(
+            color = colorScheme.outline.copy(alpha = 0.35f),
+            thickness = 0.5.dp,
+            modifier = Modifier.padding(start = 42.dp)
+        )
     }
 }

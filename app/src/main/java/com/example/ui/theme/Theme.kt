@@ -30,10 +30,10 @@ private val NexorDarkColorScheme = darkColorScheme(
     onBackground = NexorTextPrimary,
     surface = NexorSurfaceDark,
     onSurface = NexorTextPrimary,
-    surfaceVariant = NexorSurfaceCard,
+    surfaceVariant = NexorSurfaceDark,
     onSurfaceVariant = NexorTextSecondary,
-    outline = NexorSurfaceCardBorder,
-    outlineVariant = Color(0xFF102A1B),
+    outline = NexorDivider,
+    outlineVariant = NexorDivider,
     error = NexorCrimson,
     onError = Color.White
 )
@@ -64,9 +64,9 @@ private val NexorLightColorScheme = lightColorScheme(
 val NexorShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 @Composable

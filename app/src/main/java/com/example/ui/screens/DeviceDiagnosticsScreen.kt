@@ -7,7 +7,6 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +48,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -59,7 +57,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
@@ -108,7 +106,7 @@ fun DeviceDiagnosticsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            // Header
+            // Header (Borderless)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -118,21 +116,12 @@ fun DeviceDiagnosticsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f).padding(end = 8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colorScheme.primary.copy(alpha = 0.14f))
-                            .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Security,
-                            contentDescription = null,
-                            tint = colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Security,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -164,7 +153,9 @@ fun DeviceDiagnosticsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Device Target Card
             CyberCommandCard(isHighlighted = diagnostics.isTargetOppo) {
@@ -195,16 +186,12 @@ fun DeviceDiagnosticsScreen(
             val isImeVisible = WindowInsets.isImeVisible
 
             // 1. PHONE CONTROL & ACTION EXECUTION DIAGNOSTICS
-            Text(
-                text = "PHONE CONTROL & ACTION EXECUTION ENGINE",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = colorScheme.primary,
-                letterSpacing = 1.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
             CyberCommandCard(modifier = Modifier.testTag("phone_control_diagnostics_card")) {
+                CyberSectionHeader(
+                    title = "PHONE CONTROL ENGINE",
+                    icon = Icons.Default.PlayArrow
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 DiagnosticRow(label = "Action Registry", value = "Centralized ActionRegistry (Active)")
                 DiagnosticRow(label = "Last Recognized Action", value = assistantStatus.lastActionId)
                 DiagnosticRow(label = "Execution State", value = assistantStatus.lastActionStatus, highlightColor = if (assistantStatus.lastActionStatus == "SUCCESS" || assistantStatus.lastActionStatus == "VERIFIED_SUCCESS") NexorNeonGreen else colorScheme.primary)
@@ -219,13 +206,19 @@ fun DeviceDiagnosticsScreen(
                     Text(text = "No action executions logged yet.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                 } else {
                     actionAuditLogs.take(3).forEach { record ->
-                        Surface(
-                            color = colorScheme.background,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 5.dp)
                         ) {
-                            Column(modifier = Modifier.padding(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(28.dp)
+                                    .background(if (record.state == com.example.engine.control.action.ActionState.SUCCESS) NexorNeonGreen else NexorAmber)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -256,19 +249,15 @@ fun DeviceDiagnosticsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 2. VOICE RECOGNITION & TTS ECHO PREVENTION DIAGNOSTICS
-            Text(
-                text = "VOICE ENGINE & TTS ECHO PREVENTION",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = colorScheme.primary,
-                letterSpacing = 1.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
             CyberCommandCard(modifier = Modifier.testTag("voice_diagnostics_card")) {
+                CyberSectionHeader(
+                    title = "VOICE & ECHO PREVENTION",
+                    icon = Icons.Default.Mic
+                )
+                Spacer(modifier = Modifier.height(10.dp))
                 DiagnosticRow(label = "Current Voice State", value = assistantStatus.visualState.name, highlightColor = when (assistantStatus.visualState) {
                     com.example.data.model.AssistantVisualState.IDLE -> NexorNeonGreen
                     com.example.data.model.AssistantVisualState.LISTENING -> colorScheme.primary
@@ -286,19 +275,15 @@ fun DeviceDiagnosticsScreen(
                 DiagnosticRow(label = "Last Recog. Error", value = assistantStatus.lastRecognitionError ?: "None")
             }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 3. CHAT UI & WINDOW INSETS DIAGNOSTICS
-        Text(
-            text = "CHAT UI & WINDOW INSETS INTEGRITY",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.primary,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-
         CyberCommandCard(modifier = Modifier.testTag("chat_ui_diagnostics_card")) {
+            CyberSectionHeader(
+                title = "UI & WINDOW INSETS",
+                icon = Icons.Default.Shield
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             DiagnosticRow(label = "Soft Keyboard (IME)", value = if (isImeVisible) "OPEN / VISIBLE" else "CLOSED / HIDDEN", highlightColor = if (isImeVisible) NexorAmber else NexorNeonGreen)
             DiagnosticRow(label = "Double-Inset Protection", value = "ACTIVE (Scaffold Isolated)", highlightColor = NexorNeonGreen)
             DiagnosticRow(label = "Dynamic Viewport Sizing", value = if (isImeVisible) "Collapsed Orb Mode" else "Expanded Orb Mode")
@@ -306,19 +291,7 @@ fun DeviceDiagnosticsScreen(
             DiagnosticRow(label = "Composer Touch Target", value = "48dp Compliant / Multiline")
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
-
-        // ==========================================================
-        // PART 2.E: GEMMA 3 1B & LITERT-LM RUNTIME DIAGNOSTIC PANEL
-        // ==========================================================
-        Text(
-            text = "GEMMA 3 1B • LITERT-LM RUNTIME DIAGNOSTICS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.primary,
-            letterSpacing = 1.sp
-        )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         val statusColor = when (modelState.modelVerificationStatus) {
             LiteRtLmEngine.ModelVerificationStatus.READY -> NexorNeonGreen
@@ -335,37 +308,13 @@ fun DeviceDiagnosticsScreen(
             accentColor = statusColor,
             modifier = Modifier.testTag("gemma_diagnostics_card")
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Memory,
-                        contentDescription = null,
-                        tint = statusColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "MODEL STATUS:",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                }
-
-                CyberBadge(
-                    text = modelState.modelVerificationStatus.name,
-                    color = statusColor
-                )
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
+            CyberSectionHeader(
+                title = "GEMMA 3 1B • LITERT-LM",
+                icon = Icons.Default.Memory,
+                badgeText = modelState.modelVerificationStatus.name,
+                badgeColor = statusColor
+            )
+            Spacer(modifier = Modifier.height(10.dp))
 
             DiagnosticRow(label = "Model Filename", value = modelState.modelFileName ?: "gemma3-1b-it-int4.litertlm")
             DiagnosticRow(label = "Model Path", value = modelState.modelFilePath ?: "/files/models/...")
@@ -400,18 +349,12 @@ fun DeviceDiagnosticsScreen(
                         lineHeight = 13.sp
                     )
                     if (!isHashOfficial && actualSha.length > 20) {
-                        Surface(
-                            color = NexorAmber.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Notice: Hash mismatch explains 'FlatBuffer verification failed'. Re-import official model from litert-community/Gemma3-1B-IT.",
-                                fontSize = 10.sp,
-                                color = NexorAmber,
-                                modifier = Modifier.padding(6.dp)
-                            )
-                        }
+                        Text(
+                            text = "Notice: Hash mismatch explains 'FlatBuffer verification failed'. Re-import official model from litert-community/Gemma3-1B-IT.",
+                            fontSize = 10.sp,
+                            color = NexorAmber,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
                     }
                 }
 
@@ -421,13 +364,15 @@ fun DeviceDiagnosticsScreen(
 
                 if (!modelState.errorMessage.isNullOrBlank() || !modelState.technicalDetails.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        color = NexorCrimson.copy(alpha = 0.15f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.4f)),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(36.dp)
+                                .background(NexorCrimson)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "NATIVE ENGINE DIAGNOSTIC ERROR:",
                                 fontSize = 11.sp,
@@ -523,32 +468,30 @@ fun DeviceDiagnosticsScreen(
 
                     if (!modelState.testResponse.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        Surface(
-                            color = NexorNeonGreen.copy(alpha = 0.15f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.5.dp)
+                                    .height(28.dp)
+                                    .background(NexorNeonGreen)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = modelState.testResponse ?: "",
                                 fontSize = 11.sp,
-                                color = colorScheme.onSurface,
-                                modifier = Modifier.padding(10.dp)
+                                color = colorScheme.onSurface
                             )
                         }
                     }
                 }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Diagnostic Checks List for Android System
-        Text(
-            text = "SYSTEM PERMISSIONS & BACKGROUND RESTRICTIONS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onSurfaceVariant,
-            letterSpacing = 1.sp
+        CyberSectionHeader(
+            title = "SYSTEM PERMISSIONS & RESTRICTIONS",
+            icon = Icons.Default.Security
         )
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -737,20 +680,12 @@ private fun DiagnosticCheckItem(
                     .padding(end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = if (isGranted) NexorNeonGreen.copy(alpha = 0.15f) else NexorCrimson.copy(alpha = 0.15f),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = if (isGranted) NexorNeonGreen else NexorCrimson,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isGranted) NexorNeonGreen else NexorCrimson,
+                    modifier = Modifier.size(20.dp)
+                )
 
                 Spacer(modifier = Modifier.width(12.dp))
 

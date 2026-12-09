@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,7 +44,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
@@ -150,7 +151,9 @@ fun PrivacyDashboardScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 1. Encryption & Storage Posture Card
             CyberCommandCard(
@@ -200,27 +203,16 @@ fun PrivacyDashboardScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 2. Permissions Transparency Card
+            // 2. Permissions Transparency Section
             CyberCommandCard(modifier = Modifier.testTag("privacy_permissions_card")) {
+                CyberSectionHeader(
+                    title = "PERMISSION TRANSPARENCY",
+                    icon = Icons.Default.Security
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    ) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(20.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "PERMISSION TRANSPARENCY",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.primary,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
                     TextButton(onClick = {
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.fromParts("package", context.packageName, null)
@@ -228,11 +220,11 @@ fun PrivacyDashboardScreen(
                         }
                         context.startActivity(intent)
                     }) {
-                        Text("App Settings", fontSize = 12.sp, softWrap = false)
+                        Text("Open App Settings", fontSize = 12.sp, softWrap = false)
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(2.dp))
 
                 PermissionExplainRow(
                     name = "Microphone (RECORD_AUDIO)",
@@ -270,14 +262,11 @@ fun PrivacyDashboardScreen(
 
             // 3. Stored Local Data Summary & JSON Export
             CyberCommandCard {
-                Text(
-                    text = "DATA FOOTPRINT & EXPORT",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.primary,
-                    letterSpacing = 1.sp
+                CyberSectionHeader(
+                    title = "DATA FOOTPRINT & EXPORT",
+                    icon = Icons.Default.Storage
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 PrivacyStatusRow("Chat Messages", "${messages.size} stored locally")
                 PrivacyStatusRow("Personal Memories", "${memories.size} encrypted items")
                 PrivacyStatusRow("Notes & Tasks", "${notes.size} encrypted items")
@@ -339,12 +328,11 @@ fun PrivacyDashboardScreen(
 
             // 4. Granular & Full Deletion Controls
             CyberCommandCard(accentColor = NexorCrimson) {
-                Text(
-                    text = "GRANULAR DATA CONTROLS",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = NexorCrimson,
-                    letterSpacing = 1.sp
+                CyberSectionHeader(
+                    title = "GRANULAR DATA CONTROLS",
+                    icon = Icons.Default.DeleteForever,
+                    badgeText = "DANGER",
+                    badgeColor = NexorCrimson
                 )
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -440,15 +428,12 @@ fun PrivacyDashboardScreen(
             Spacer(modifier = Modifier.height(14.dp))
 
             // 5. Recent Privacy Audit Log
-            CyberCommandCard {
-                Text(
-                    text = "RECENT PRIVACY AUDIT LOG",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.primary,
-                    letterSpacing = 1.sp
+            CyberCommandCard(showBottomDivider = false) {
+                CyberSectionHeader(
+                    title = "RECENT PRIVACY AUDIT LOG",
+                    icon = Icons.Default.Security
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 if (auditLogs.isEmpty()) {
                     Text(
                         text = "No privacy audit events recorded yet.",
@@ -460,15 +445,19 @@ fun PrivacyDashboardScreen(
                         val dateStr = remember(log.timestamp) {
                             SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(log.timestamp))
                         }
-                        Surface(
-                            color = colorScheme.surface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.35f)),
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 3.dp)
+                                .padding(vertical = 6.dp)
                         ) {
-                            Column(modifier = Modifier.padding(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(2.dp)
+                                    .height(28.dp)
+                                    .background(colorScheme.primary)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween

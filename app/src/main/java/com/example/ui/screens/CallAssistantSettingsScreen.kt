@@ -7,13 +7,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,6 +65,7 @@ import com.example.engine.call.CellularAudioSupportStatus
 import com.example.ui.call.DialerActivity
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
+import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorCrimson
@@ -118,21 +120,12 @@ fun CallAssistantSettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colorScheme.primary.copy(alpha = 0.14f))
-                        .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PhoneInTalk,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.PhoneInTalk,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -151,7 +144,9 @@ fun CallAssistantSettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(12.dp))
 
             // ============================================================
             // SECTION A: DEFAULT PHONE APPLICATION (ROLE_DIALER)
@@ -302,81 +297,76 @@ fun CallAssistantSettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
+                CyberHorizontalDivider()
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Auto-Answer Permanently Disabled Lock Row
-                Surface(
-                    color = colorScheme.surface,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.3f)),
-                    modifier = Modifier.fillMaxWidth()
+                // Auto-Answer Permanently Disabled Lock Row (Borderless)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = NexorAmber, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = "Automatic Answering: Permanently Disabled",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Incoming SIM calls always require manual user answer.",
-                                fontSize = 10.sp,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                        }
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = NexorAmber, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Automatic Answering: Permanently Disabled",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Incoming SIM calls always require manual user answer.",
+                            fontSize = 10.sp,
+                            color = colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                CyberHorizontalDivider()
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Honest Cellular Audio Feasibility Card
+                // Honest Cellular Audio Feasibility Section (Borderless)
                 val report = aiState.feasibilityReport
-                Surface(
-                    color = NexorAmber.copy(alpha = 0.10f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth().testTag("cellular_audio_feasibility_card")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cellular_audio_feasibility_card")
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "CELLULAR AUDIO FEASIBILITY",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = NexorAmber,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 8.dp)
-                            )
-                            CyberBadge(
-                                text = report.overallTwoWayAiStatus.name,
-                                color = if (report.canRunTwoWayAiCall()) NexorNeonGreen else NexorCrimson
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = report.summaryMessage,
+                            text = "CELLULAR AUDIO FEASIBILITY",
                             fontSize = 11.sp,
-                            color = colorScheme.onSurface,
-                            lineHeight = 16.sp
+                            fontWeight = FontWeight.Bold,
+                            color = NexorAmber,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        ProbeRow(report.speakerAndBluetoothProbe)
-                        ProbeRow(report.receiveCallerProbe)
-                        ProbeRow(report.sendAiSpeechProbe)
-                        ProbeRow(report.simultaneousTwoWayProbe)
+                        CyberBadge(
+                            text = report.overallTwoWayAiStatus.name,
+                            color = if (report.canRunTwoWayAiCall()) NexorNeonGreen else NexorCrimson
+                        )
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = report.summaryMessage,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurface,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    ProbeRow(report.speakerAndBluetoothProbe)
+                    ProbeRow(report.receiveCallerProbe)
+                    ProbeRow(report.sendAiSpeechProbe)
+                    ProbeRow(report.simultaneousTwoWayProbe)
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -531,25 +521,21 @@ fun CallAssistantSettingsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Privacy Notice
-            Surface(
-                color = colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier.fillMaxWidth()
+            // Privacy Notice (Borderless)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Privacy Guarantee: Zero background call recording, zero raw audio persistence, and unencrypted backups remain disabled (allowBackup=false).",
-                        fontSize = 11.sp,
-                        color = colorScheme.onSurfaceVariant,
-                        lineHeight = 15.sp
-                    )
-                }
+                Icon(Icons.Default.Security, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "Privacy Guarantee: Zero background call recording, zero raw audio persistence, and unencrypted backups remain disabled (allowBackup=false).",
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 15.sp
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))

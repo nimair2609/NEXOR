@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,8 +51,6 @@ import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,7 +63,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +72,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.ui.components.CyberHorizontalDivider
+import com.example.ui.components.CyberSectionHeader
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorEmerald
 import com.example.ui.theme.NexorNeonGreen
@@ -197,23 +195,14 @@ fun PhoneControlsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            // Header
+            // Header (Borderless)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colorScheme.primary.copy(alpha = 0.14f))
-                        .border(1.dp, colorScheme.primary.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PhoneAndroid,
-                        contentDescription = null,
-                        tint = colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.PhoneAndroid,
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -231,81 +220,68 @@ fun PhoneControlsScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+            CyberHorizontalDivider()
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Live Telemetry Cards (Battery & Network)
+            // Live Telemetry Queries (Borderless)
+            CyberSectionHeader(
+                title = "LIVE TELEMETRY",
+                icon = Icons.Default.BatteryChargingFull
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
-                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f)
+                OutlinedButton(
+                    onClick = { viewModel.submitTextCommand("How much battery is left?") },
+                    border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colorScheme.surface,
+                        contentColor = NexorNeonGreen
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("check_battery_button")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Icon(Icons.Default.BatteryChargingFull, contentDescription = null, tint = NexorNeonGreen)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Battery Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Button(
-                            onClick = { viewModel.submitTextCommand("How much battery is left?") },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = NexorNeonGreen.copy(alpha = 0.16f),
-                                contentColor = NexorNeonGreen
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("check_battery_button")
-                        ) {
-                            Text("Query Battery", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
+                    Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Query Battery", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
 
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
-                    border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.weight(1f)
+                OutlinedButton(
+                    onClick = { viewModel.submitTextCommand("Check internet connection") },
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = colorScheme.surface,
+                        contentColor = colorScheme.primary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("check_network_button")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Icon(Icons.Default.Wifi, contentDescription = null, tint = colorScheme.primary)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Network Status", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Button(
-                            onClick = { viewModel.submitTextCommand("Check internet connection") },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.primary.copy(alpha = 0.16f),
-                                contentColor = colorScheme.primary
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("check_network_button")
-                        ) {
-                            Text("Query Network", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        }
-                    }
+                    Icon(Icons.Default.Wifi, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Query Network", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
 
         Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Hardware Flashlight & Notifications
-        Text(
-            text = "FLASHLIGHT & NOTIFICATIONS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onSurfaceVariant,
-            letterSpacing = 1.sp
+        CyberSectionHeader(
+            title = "FLASHLIGHT & NOTIFICATIONS",
+            icon = Icons.Default.FlashlightOn
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -356,16 +332,15 @@ fun PhoneControlsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Application Launchers
-        Text(
-            text = "APPLICATION LAUNCHERS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onSurfaceVariant,
-            letterSpacing = 1.sp
+        CyberSectionHeader(
+            title = "APPLICATION LAUNCHERS",
+            icon = Icons.Default.Apps
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AppLaunchButton("WhatsApp", Icons.AutoMirrored.Filled.Chat, NexorNeonGreen, Modifier.weight(1f)) {
@@ -395,16 +370,15 @@ fun PhoneControlsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Settings & Accessibility Navigation
-        Text(
-            text = "SYSTEM NAVIGATION & SETTINGS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onSurfaceVariant,
-            letterSpacing = 1.sp
+        CyberSectionHeader(
+            title = "SYSTEM NAVIGATION",
+            icon = Icons.Default.Home
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
@@ -449,16 +423,15 @@ fun PhoneControlsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Volume & Media Controls
-        Text(
-            text = "AUDIO & HARDWARE VOLUME",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onSurfaceVariant,
-            letterSpacing = 1.sp
+        CyberSectionHeader(
+            title = "AUDIO & HARDWARE VOLUME",
+            icon = Icons.AutoMirrored.Filled.VolumeUp
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -520,16 +493,15 @@ fun PhoneControlsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
 
         // Alarms & Timers
-        Text(
-            text = "ALARMS & TIMERS",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = colorScheme.onSurfaceVariant,
-            letterSpacing = 1.sp
+        CyberSectionHeader(
+            title = "ALARMS & TIMERS",
+            icon = Icons.Default.Alarm
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -569,31 +541,27 @@ private fun AppLaunchButton(
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
-        border = BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.65f)),
-        shape = RoundedCornerShape(12.dp),
+    OutlinedButton(
         onClick = onClick,
+        border = BorderStroke(1.dp, colorScheme.outline),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = colorScheme.surface,
+            contentColor = colorScheme.onSurface
+        ),
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier
             .heightIn(min = 50.dp)
             .testTag("launch_app_${title.lowercase()}")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = title,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
