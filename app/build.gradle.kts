@@ -99,6 +99,10 @@ secrets {
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
   ignoreList.add("GEMINI_API_KEY")
+  ignoreList.add("ELEVENLABS_API_KEY")
+  ignoreList.add("SARVAM_API_KEY")
+  ignoreList.add("FIREBASE_PROJECT_ID")
+  ignoreList.add("REQUIRE_APP_CHECK")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
