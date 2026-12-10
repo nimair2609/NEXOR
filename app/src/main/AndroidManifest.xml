@@ -84,6 +84,7 @@
         <!-- Notification Listener Service for WhatsApp and Alert management -->
         <service
             android:name=".service.NexorNotificationListenerService"
+            android:label="@string/notification_listener_label"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -94,6 +95,7 @@
         <!-- Accessibility Service for optional voice-triggered global navigation (Home/Back/Recents) -->
         <service
             android:name=".service.NexorAccessibilityService"
+            android:label="@string/accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
             android:exported="true">
             <intent-filter>
@@ -126,6 +128,10 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="tel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.CALL_BUTTON" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

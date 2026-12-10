@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -57,6 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.NexorApplication
 import com.example.data.repository.NexorSettings
 import com.example.ui.components.CyberBadge
@@ -82,7 +86,18 @@ class DialerActivity : ComponentActivity() {
         val app = application as NexorApplication
         setContent {
             val settings by app.preferencesRepository.settingsFlow.collectAsState(initial = NexorSettings())
-            val roleStatus = remember { app.dialerRoleManager.getStatus() }
+            var roleStatus by remember { mutableStateOf(app.dialerRoleManager.getStatus()) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        roleStatus = app.dialerRoleManager.getStatus()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             LaunchedEffect(settings.darkTheme) {
                 if (settings.darkTheme) {

@@ -26,12 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -47,6 +49,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +65,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.security.NexorPermissionEngine
+import com.example.security.PermissionAuditItem
+import com.example.security.PermissionState
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
 import com.example.ui.components.CyberHorizontalDivider
@@ -85,12 +94,23 @@ fun PrivacyDashboardScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val settings by viewModel.settings.collectAsState()
-    val diagnostics by viewModel.diagnostics.collectAsState()
+    val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val messages by viewModel.recentMessages.collectAsState()
     val memories by viewModel.personalMemories.collectAsState()
     val notes by viewModel.allNotes.collectAsState()
     val notifications by viewModel.whatsAppNotifications.collectAsState()
     val auditLogs by viewModel.privacyAuditLogs.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshDiagnostics()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var showFullWipeDialog by remember { mutableStateOf(false) }
 
@@ -203,59 +223,132 @@ fun PrivacyDashboardScreen(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // 2. Permissions Transparency Section
+            // 2. Permissions Transparency Section (Live OS Verified 3-State Engine)
             CyberCommandCard(modifier = Modifier.testTag("privacy_permissions_card")) {
+                val grantedCount = permissionSnapshot.items.count { it.state == PermissionState.GRANTED }
+                val totalCount = permissionSnapshot.items.size
                 CyberSectionHeader(
                     title = "PERMISSION TRANSPARENCY",
-                    icon = Icons.Default.Security
+                    icon = Icons.Default.Security,
+                    badgeText = "$grantedCount/$totalCount ACTIVE"
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.fromParts("package", context.packageName, null)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(intent)
-                    }) {
-                        Text("Open App Settings", fontSize = 12.sp, softWrap = false)
+                Spacer(modifier = Modifier.height(6.dp))
+
+                val verifiedLabel = remember(permissionSnapshot.lastVerifiedAtMs) {
+                    if (permissionSnapshot.lastVerifiedAtMs <= 0L) {
+                        "Last verified: Pending"
+                    } else {
+                        val fmt = SimpleDateFormat("dd MMM, hh:mm:ss a", Locale.getDefault())
+                        "Last verified: ${fmt.format(Date(permissionSnapshot.lastVerifiedAtMs))}"
                     }
                 }
 
-                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = verifiedLabel,
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                            .testTag("privacy_last_verified_text")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.verifyPermissionsNow("Privacy Dashboard")
+                                Toast.makeText(context, "Live OS permission check updated", Toast.LENGTH_SHORT).show()
+                            },
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("verify_permissions_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Verify Again", fontSize = 11.sp, softWrap = false)
+                        }
+                        TextButton(
+                            onClick = {
+                                context.startActivity(viewModel.createAppInfoSettingsIntent())
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("privacy_app_settings_button")
+                        ) {
+                            Text("App Info", fontSize = 11.sp, softWrap = false)
+                        }
+                    }
+                }
 
-                PermissionExplainRow(
-                    name = "Microphone (RECORD_AUDIO)",
-                    purpose = "Voice commands, 'Hey NR' wake phrase & local voice enrollment.",
-                    granted = diagnostics.hasMicPermission
-                )
-                PermissionExplainRow(
-                    name = "Contacts (READ_CONTACTS)",
-                    purpose = "Resolves names locally when you ask to call or message a contact.",
-                    granted = diagnostics.hasContactsPermission
-                )
-                PermissionExplainRow(
-                    name = "Phone (CALL_PHONE)",
-                    purpose = "Prepares dialer/call actions strictly after explicit confirmation.",
-                    granted = diagnostics.hasCallPermission
-                )
-                PermissionExplainRow(
-                    name = "Camera (CAMERA)",
-                    purpose = "Controls flashlight hardware on supported devices.",
-                    granted = diagnostics.hasCameraPermission
-                )
-                PermissionExplainRow(
-                    name = "Notification Listener",
-                    purpose = "Reads recent messages aloud when requested; OTPs are filtered out.",
-                    granted = diagnostics.hasNotificationListenerAccess
-                )
-                PermissionExplainRow(
-                    name = "Accessibility Navigation",
-                    purpose = "Optional Home / Back / Recents gesture navigation on your command.",
-                    granted = diagnostics.hasAccessibilityEnabled
-                )
+                if (permissionSnapshot.hasRestrictedSettingsGuideNeeded) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .testTag("privacy_restricted_settings_notice"),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .height(46.dp)
+                                .background(NexorAmber)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Android 13-16 / ColorOS Restricted Settings",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NexorAmber
+                            )
+                            Text(
+                                text = "For sideloaded APKs, Android blocks Notification Listener & Accessibility until you open App Info -> top-right menu (⋮) -> Allow restricted settings.",
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 15.sp
+                            )
+                            TextButton(
+                                onClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("restricted_settings_app_info_button")
+                            ) {
+                                Text("Open App Info to Allow Restricted Settings", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                permissionSnapshot.items.forEach { item ->
+                    PermissionAuditRow(
+                        item = item,
+                        onOpenSettings = {
+                            if (item.id == NexorPermissionEngine.PERM_DEFAULT_DIALER &&
+                                item.state == PermissionState.NOT_GRANTED
+                            ) {
+                                val reqIntent = viewModel.createRequestDefaultDialerIntent()
+                                if (reqIntent != null) {
+                                    context.startActivity(reqIntent)
+                                } else {
+                                    context.startActivity(viewModel.createPermissionSettingsIntent(item.id))
+                                }
+                            } else {
+                                context.startActivity(viewModel.createPermissionSettingsIntent(item.id))
+                            }
+                        }
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -563,59 +656,104 @@ private fun PrivacyStatusRow(
 }
 
 @Composable
-private fun PermissionExplainRow(
-    name: String,
-    purpose: String,
-    granted: Boolean
+private fun PermissionAuditRow(
+    item: PermissionAuditItem,
+    onOpenSettings: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    Row(
+    val (statusIcon, statusColor) = when (item.state) {
+        PermissionState.GRANTED -> Icons.Default.CheckCircle to NexorNeonGreen
+        PermissionState.NOT_GRANTED -> Icons.Default.Warning to NexorAmber
+        PermissionState.RESTRICTED_OR_UNAVAILABLE -> Icons.Default.Block to NexorCrimson
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.Top
+            .padding(vertical = 6.dp)
+            .testTag("permission_row_${item.id}")
     ) {
-        Box(
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(22.dp),
-            contentAlignment = Alignment.Center
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
         ) {
-            Icon(
-                imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.Warning,
-                contentDescription = if (granted) "Granted" else "Not granted",
-                tint = if (granted) NexorNeonGreen else NexorAmber,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .padding(top = 2.dp)
+                    .size(22.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = name,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colorScheme.onSurface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 8.dp)
-                )
-                CyberBadge(
-                    text = if (granted) "GRANTED" else "OPTIONAL",
-                    color = if (granted) NexorNeonGreen else NexorAmber
+                Icon(
+                    imageVector = statusIcon,
+                    contentDescription = item.state.name,
+                    tint = statusColor,
+                    modifier = Modifier.size(18.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = purpose,
-                fontSize = 11.sp,
-                color = colorScheme.onSurfaceVariant,
-                lineHeight = 15.sp
-            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = item.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    CyberBadge(
+                        text = item.state.name,
+                        color = statusColor,
+                        modifier = Modifier.testTag("permission_badge_${item.id}")
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = item.purpose,
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 15.sp
+                )
+                if (item.diagnosticDetail.isNotBlank()) {
+                    Text(
+                        text = item.diagnosticDetail,
+                        fontSize = 10.sp,
+                        color = statusColor,
+                        lineHeight = 14.sp,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                if (!item.restrictedReason.isNullOrBlank()) {
+                    Text(
+                        text = item.restrictedReason,
+                        fontSize = 10.sp,
+                        color = NexorAmber,
+                        lineHeight = 14.sp,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
+                if (item.state != PermissionState.GRANTED || item.isServiceBound == false) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = onOpenSettings,
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("open_settings_${item.id}")
+                    ) {
+                        Text("Open Settings", fontSize = 11.sp, softWrap = false)
+                    }
+                }
+            }
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        CyberHorizontalDivider(color = colorScheme.outline.copy(alpha = 0.35f))
     }
 }

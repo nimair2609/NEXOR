@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BatteryAlert
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,7 +70,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.security.NexorPermissionEngine
+import com.example.security.PermissionState
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
 import com.example.ui.components.CyberHorizontalDivider
@@ -77,6 +85,9 @@ import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorEmerald
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -88,8 +99,20 @@ fun DeviceDiagnosticsScreen(
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
     val diagnostics by viewModel.diagnostics.collectAsState()
+    val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val modelState by viewModel.modelImportState.collectAsState()
     var showFullTrace by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshDiagnostics()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Box(
         modifier = modifier
@@ -491,117 +514,182 @@ fun DeviceDiagnosticsScreen(
         // Diagnostic Checks List for Android System
         CyberSectionHeader(
             title = "SYSTEM PERMISSIONS & RESTRICTIONS",
-            icon = Icons.Default.Security
+            icon = Icons.Default.Security,
+            badgeText = "${permissionSnapshot.items.count { it.state == PermissionState.GRANTED }}/${permissionSnapshot.items.size}"
         )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        val verifiedAtText = remember(permissionSnapshot.lastVerifiedAtMs) {
+            if (permissionSnapshot.lastVerifiedAtMs <= 0L) {
+                "Last verified: Pending"
+            } else {
+                val fmt = SimpleDateFormat("hh:mm:ss a", Locale.getDefault())
+                "Last verified: ${fmt.format(Date(permissionSnapshot.lastVerifiedAtMs))}"
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = verifiedAtText,
+                fontSize = 11.sp,
+                color = colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f).padding(end = 8.dp)
+            )
+            OutlinedButton(
+                onClick = { viewModel.verifyPermissionsNow("Device Diagnostics") },
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("diagnostics_verify_again_button")
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Verify Again", fontSize = 11.sp, softWrap = false)
+            }
+        }
+
+        if (permissionSnapshot.hasRestrictedSettingsGuideNeeded) {
+            Spacer(modifier = Modifier.height(8.dp))
+            CyberCommandCard(
+                accentColor = NexorAmber,
+                modifier = Modifier.testTag("restricted_settings_guide_banner")
+            ) {
+                Text(
+                    text = "Restricted Settings Detected (Android 13-16 / ColorOS)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NexorAmber
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "If Accessibility or Notification Listener toggles appear blocked/greyed out on sideloaded builds, open App Info -> ⋮ -> Allow restricted settings, then return and toggle them on.",
+                    fontSize = 11.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    lineHeight = 15.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) },
+                    border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Open App Info", fontSize = 12.sp, softWrap = false)
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(8.dp))
 
+        val micItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_MICROPHONE)
         DiagnosticCheckItem(
             title = "Microphone Access",
-            description = "Required for offline \"Hey NR\" wake-word and voice recognition.",
-            isGranted = diagnostics.hasMicPermission,
+            description = micItem?.restrictedReason ?: "Required for offline \"Hey NR\" wake-word and voice recognition.",
+            state = micItem?.state ?: if (diagnostics.hasMicPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
             icon = Icons.Default.Mic,
-            onFixClick = {
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            onFixClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val contactsState = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_CONTACTS)?.state
+            ?: if (diagnostics.hasContactsPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED
+        val callState = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_CALL_PHONE)?.state
+            ?: if (diagnostics.hasCallPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED
+        val contactsAndCallState = when {
+            contactsState == PermissionState.GRANTED && callState == PermissionState.GRANTED -> PermissionState.GRANTED
+            contactsState == PermissionState.RESTRICTED_OR_UNAVAILABLE || callState == PermissionState.RESTRICTED_OR_UNAVAILABLE -> PermissionState.RESTRICTED_OR_UNAVAILABLE
+            else -> PermissionState.NOT_GRANTED
+        }
         DiagnosticCheckItem(
             title = "Contacts & Call Access",
             description = "Resolves contact names locally and prepares confirmed phone calls.",
-            isGranted = diagnostics.hasContactsPermission && diagnostics.hasCallPermission,
+            state = contactsAndCallState,
             icon = Icons.Default.Call,
-            onFixClick = {
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            onFixClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val notifItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_NOTIFICATION_LISTENER)
         DiagnosticCheckItem(
             title = "Notification Listener Access",
-            description = "Required for reading unread notifications and WhatsApp messages aloud.",
-            isGranted = diagnostics.hasNotificationListenerAccess,
+            description = notifItem?.let {
+                "${it.serviceBindingDetail ?: ""} • ${it.restrictedReason ?: "Reads unread notifications and WhatsApp messages aloud."}"
+            } ?: "Required for reading unread notifications and WhatsApp messages aloud.",
+            state = notifItem?.state ?: diagnostics.notificationListenerPermissionState,
             icon = Icons.Default.Notifications,
-            onFixClick = {
-                val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            onFixClick = { context.startActivity(viewModel.createNotificationListenerSettingsIntent()) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val accItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_ACCESSIBILITY)
         DiagnosticCheckItem(
             title = "Accessibility Navigation Service",
-            description = "Optional permission enabling Home / Back / Recents navigation by voice.",
-            isGranted = diagnostics.hasAccessibilityEnabled,
+            description = accItem?.let {
+                "${it.serviceBindingDetail ?: ""} • ${it.restrictedReason ?: "Optional permission enabling Home / Back / Recents navigation by voice."}"
+            } ?: "Optional permission enabling Home / Back / Recents navigation by voice.",
+            state = accItem?.state ?: diagnostics.accessibilityPermissionState,
             icon = Icons.Default.AccessibilityNew,
-            onFixClick = {
-                val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            onFixClick = { context.startActivity(viewModel.createAccessibilitySettingsIntent()) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val batteryItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_BATTERY_EXEMPTION)
         DiagnosticCheckItem(
             title = "ColorOS Battery Optimization Exception",
             description = "Recommended on OPPO CPH2667: Settings > Battery > App battery management > Allow background activity & auto-launch.",
-            isGranted = diagnostics.isBatteryOptimizedIgnored,
+            state = batteryItem?.state ?: if (diagnostics.isBatteryOptimizedIgnored) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
             icon = Icons.Default.BatteryAlert,
-            onFixClick = {
-                val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            onFixClick = { context.startActivity(viewModel.createPermissionSettingsIntent(NexorPermissionEngine.PERM_BATTERY_EXEMPTION)) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val phoneStatePerm = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_READ_PHONE_STATE)?.state
+            ?: if (diagnostics.hasReadPhoneStatePermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED
+        val answerCallsPerm = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_ANSWER_PHONE_CALLS)?.state
+            ?: if (diagnostics.hasAnswerPhoneCallsPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED
+        val telecomPermState = when {
+            phoneStatePerm == PermissionState.GRANTED && answerCallsPerm == PermissionState.GRANTED -> PermissionState.GRANTED
+            phoneStatePerm == PermissionState.RESTRICTED_OR_UNAVAILABLE || answerCallsPerm == PermissionState.RESTRICTED_OR_UNAVAILABLE -> PermissionState.RESTRICTED_OR_UNAVAILABLE
+            else -> PermissionState.NOT_GRANTED
+        }
         DiagnosticCheckItem(
             title = "Telecom Phone State & Answer Permissions",
             description = "READ_PHONE_STATE & ANSWER_PHONE_CALLS for Telecom call controls when Phone & Calls features are used.",
-            isGranted = diagnostics.hasReadPhoneStatePermission && diagnostics.hasAnswerPhoneCallsPermission,
+            state = telecomPermState,
             icon = Icons.Default.Call,
-            onFixClick = {
-                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
+            onFixClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
+        val dialerItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_DEFAULT_DIALER)
         DiagnosticCheckItem(
             title = "Default Phone App Role (Optional)",
-            description = if (diagnostics.isNexorDefaultDialer) {
+            description = dialerItem?.diagnosticDetail ?: if (diagnostics.isNexorDefaultDialer) {
                 "NEXOR holds Android ROLE_DIALER for Telecom InCallService UI."
             } else {
                 "System Phone app remains default (recommended unless testing NEXOR dialer UI)."
             },
-            isGranted = diagnostics.isNexorDefaultDialer,
+            state = dialerItem?.state ?: diagnostics.dialerPermissionState,
             icon = Icons.Default.Shield,
             onFixClick = {
-                val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val reqIntent = viewModel.createRequestDefaultDialerIntent()
+                if (reqIntent != null) {
+                    context.startActivity(reqIntent)
+                } else {
+                    context.startActivity(viewModel.createDefaultAppsSettingsIntent())
                 }
-                context.startActivity(intent)
             }
         )
 
@@ -663,12 +751,18 @@ private fun DiagnosticRow(
 private fun DiagnosticCheckItem(
     title: String,
     description: String,
-    isGranted: Boolean,
+    state: PermissionState,
     icon: ImageVector,
     onFixClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    CyberCommandCard(isHighlighted = isGranted) {
+    val isGranted = state == PermissionState.GRANTED
+    val statusColor = when (state) {
+        PermissionState.GRANTED -> NexorNeonGreen
+        PermissionState.NOT_GRANTED -> NexorAmber
+        PermissionState.RESTRICTED_OR_UNAVAILABLE -> NexorCrimson
+    }
+    CyberCommandCard(isHighlighted = isGranted, accentColor = statusColor) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -683,19 +777,28 @@ private fun DiagnosticCheckItem(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (isGranted) NexorNeonGreen else NexorCrimson,
+                    tint = statusColor,
                     modifier = Modifier.size(20.dp)
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.onSurface,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                        )
+                        CyberBadge(text = state.name, color = statusColor)
+                    }
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = description,
                         fontSize = 11.sp,
@@ -715,12 +818,12 @@ private fun DiagnosticCheckItem(
             } else {
                 OutlinedButton(
                     onClick = onFixClick,
-                    border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.65f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = statusColor),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(text = "Grant", fontSize = 12.sp, softWrap = false, maxLines = 1)
+                    Text(text = "Open Settings", fontSize = 11.sp, softWrap = false, maxLines = 1)
                 }
             }
         }

@@ -28,7 +28,10 @@
     <string name="emergency_mic_kill">Mic Shutdown</string>
 
     <!-- Accessibility / Actions -->
+    <string name="accessibility_service_label">NEXOR Voice Navigation</string>
+    <string name="accessibility_service_summary">Hands-free Home, Back, Recents &amp; Notifications navigation</string>
     <string name="accessibility_service_description">Optional voice-triggered global navigation (Home, Back, Recents, Notification Shade) for NEXOR. NEXOR does not read passwords or scrape screen text.</string>
+    <string name="notification_listener_label">NEXOR Notification Reader</string>
     <string name="action_open_app">Open Application</string>
     <string name="action_call_contact">Make Call</string>
     <string name="action_set_alarm">Set Alarm</string>

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,10 +51,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.security.NexorPermissionEngine
+import com.example.security.PermissionState
+import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
 import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
 import com.example.ui.components.cyberOutlinedTextFieldColors
+import com.example.ui.theme.NexorAmber
+import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
 import java.text.SimpleDateFormat
@@ -67,7 +77,19 @@ fun WhatsAppHubScreen(
     val context = LocalContext.current
     val whatsAppNotifications by viewModel.whatsAppNotifications.collectAsState()
     val diagnostics by viewModel.diagnostics.collectAsState()
+    val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val colorScheme = MaterialTheme.colorScheme
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshDiagnostics()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var testRecipient by remember { mutableStateOf("JCS Group") }
     var testMessage by remember { mutableStateOf("Today I am busy, I will be late.") }
@@ -117,17 +139,38 @@ fun WhatsAppHubScreen(
             CyberHorizontalDivider()
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (!diagnostics.hasNotificationListenerAccess) {
-                CyberCommandCard(isHighlighted = true) {
-                    Text(
-                        text = "Notification Access Required",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary
-                    )
+            val notifAudit = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_NOTIFICATION_LISTENER)
+            val notifState = notifAudit?.state ?: diagnostics.notificationListenerPermissionState
+            if (!diagnostics.hasNotificationListenerAccess || !diagnostics.isNotificationListenerBound) {
+                val badgeColor = when (notifState) {
+                    PermissionState.GRANTED -> NexorNeonGreen
+                    PermissionState.NOT_GRANTED -> NexorAmber
+                    PermissionState.RESTRICTED_OR_UNAVAILABLE -> NexorCrimson
+                }
+                CyberCommandCard(isHighlighted = true, accentColor = badgeColor) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (diagnostics.hasNotificationListenerAccess) {
+                                "Notification Listener Rebinding"
+                            } else {
+                                "Notification Access Required"
+                            },
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colorScheme.primary,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        CyberBadge(text = notifState.name, color = badgeColor)
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "To allow NEXOR to read WhatsApp and other notifications aloud when you ask, grant Notification Listener permission.",
+                        text = notifAudit?.restrictedReason
+                            ?: notifAudit?.diagnosticDetail
+                            ?: "To allow NEXOR to read WhatsApp and other notifications aloud when you ask, grant Notification Listener permission.",
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariant,
                         lineHeight = 16.sp
@@ -135,10 +178,7 @@ fun WhatsAppHubScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            context.startActivity(intent)
+                            context.startActivity(viewModel.createNotificationListenerSettingsIntent())
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
                         shape = RoundedCornerShape(12.dp),
@@ -147,7 +187,41 @@ fun WhatsAppHubScreen(
                             .heightIn(min = 48.dp)
                             .testTag("enable_notification_access_button")
                     ) {
-                        Text("Enable Notification Access", fontWeight = FontWeight.Bold)
+                        Text("Open Notification Settings", fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { viewModel.verifyPermissionsNow("WhatsApp Hub") },
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("whatsapp_verify_access_button")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Verify Again", fontSize = 12.sp, softWrap = false)
+                        }
+                        if (notifAudit?.supportsRestrictedSettingsUnlock == true) {
+                            OutlinedButton(
+                                onClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) },
+                                border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.65f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("whatsapp_app_info_button")
+                            ) {
+                                Text("App Info (⋮)", fontSize = 12.sp, softWrap = false)
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))

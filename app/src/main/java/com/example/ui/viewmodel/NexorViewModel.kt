@@ -35,6 +35,10 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.voice.ElevenLabsTtsEngine
+import com.example.security.NexorPermissionEngine
+import com.example.security.PermissionSnapshot
+import com.example.security.PermissionState
+import com.example.service.NexorNotificationListenerService
 import com.example.telecom.DialerRoleStatus
 import com.example.telecom.TelecomUiState
 import java.io.File
@@ -101,7 +105,14 @@ data class DiagnosticsReport(
     val hasAccessibilityEnabled: Boolean = false,
     val hasReadPhoneStatePermission: Boolean = false,
     val hasAnswerPhoneCallsPermission: Boolean = false,
-    val isNexorDefaultDialer: Boolean = false
+    val isNexorDefaultDialer: Boolean = false,
+    val lastVerifiedAtMs: Long = 0L,
+    val isNotificationListenerBound: Boolean = false,
+    val isAccessibilityServiceBound: Boolean = false,
+    val dialerPermissionState: PermissionState = PermissionState.NOT_GRANTED,
+    val notificationListenerPermissionState: PermissionState = PermissionState.NOT_GRANTED,
+    val accessibilityPermissionState: PermissionState = PermissionState.NOT_GRANTED,
+    val hasRestrictedSettingsGuideNeeded: Boolean = false
 )
 
 class NexorViewModel(application: Application) : AndroidViewModel(application) {
@@ -176,6 +187,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val _diagnostics = MutableStateFlow(DiagnosticsReport())
     val diagnostics: StateFlow<DiagnosticsReport> = _diagnostics.asStateFlow()
 
+    private val _permissionSnapshot = MutableStateFlow(PermissionSnapshot())
+    val permissionSnapshot: StateFlow<PermissionSnapshot> = _permissionSnapshot.asStateFlow()
+
     private val _modelImportState = MutableStateFlow(ModelImportUiState())
     val modelImportState: StateFlow<ModelImportUiState> = _modelImportState.asStateFlow()
 
@@ -194,10 +208,21 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val enrollmentPitchSamples = mutableListOf<Float>()
     private val enrollmentCentroidSamples = mutableListOf<Float>()
     private val enrollmentEnergySamples = mutableListOf<Float>()
+    private var lastObservedDialerLost = false
 
     init {
         refreshDiagnostics()
         refreshModelStatus()
+        viewModelScope.launch {
+            NexorNotificationListenerService.isListenerConnected.collect {
+                refreshDiagnostics()
+            }
+        }
+        viewModelScope.launch {
+            NexorAccessibilityService.isServiceConnected.collect {
+                refreshDiagnostics()
+            }
+        }
     }
 
     fun onOrbTapped() {
@@ -719,49 +744,76 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Diagnostics
+    // Diagnostics & Live Permission Verification
+    fun verifyPermissionsNow(source: String = "Manual") {
+        refreshDiagnostics()
+        val snapshot = _permissionSnapshot.value
+        val grantedCount = snapshot.items.count { it.state == PermissionState.GRANTED }
+        viewModelScope.launch {
+            privacyAuditRepo.logEvent(
+                "PERMISSIONS_VERIFIED",
+                "Verified OS permission state ($source): $grantedCount/${snapshot.items.size} granted."
+            )
+        }
+    }
+
     fun refreshDiagnostics() {
         val context = app.applicationContext
-        val hasMic = ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        val hasNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        } else true
-        val hasContacts = ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        val hasCall = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CALL_PHONE) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        val hasCamera = ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val snapshot = NexorPermissionEngine.evaluate(
+            context = context,
+            dialerRoleManager = dialerRoleManager
+        )
+        _permissionSnapshot.value = snapshot
 
-        val hasReadPhoneState = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
-        val hasAnswerCalls = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
-        } else true
-
-        val enabledListeners = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: ""
-        val hasNotifListener = enabledListeners.contains(context.packageName)
-
-        val enabledAccessibility = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-        val hasAccessibility = NexorAccessibilityService.isServiceEnabled() || enabledAccessibility.contains(context.packageName)
-
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isIgnoringBattery = powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-
-        val roleStatus = dialerRoleManager.getStatus()
+        val roleStatus = snapshot.dialerRoleStatus
         _dialerRoleStatus.value = roleStatus
+        if (roleStatus.roleLostToOtherDialer && !lastObservedDialerLost) {
+            lastObservedDialerLost = true
+            viewModelScope.launch {
+                privacyAuditRepo.logEvent(
+                    "DIALER_ROLE_CHANGED",
+                    "Default phone role changed to ${roleStatus.currentDefaultDialerPackage ?: "another dialer"}."
+                )
+            }
+        } else if (!roleStatus.roleLostToOtherDialer) {
+            lastObservedDialerLost = false
+        }
+
         callAiController.refreshFeasibility()
 
         _diagnostics.value = DiagnosticsReport(
-            hasMicPermission = hasMic,
-            hasNotificationPermission = hasNotif,
-            hasNotificationListenerAccess = hasNotifListener,
-            isBatteryOptimizedIgnored = isIgnoringBattery,
-            hasContactsPermission = hasContacts,
-            hasCallPermission = hasCall,
-            hasCameraPermission = hasCamera,
-            hasAccessibilityEnabled = hasAccessibility,
-            hasReadPhoneStatePermission = hasReadPhoneState,
-            hasAnswerPhoneCallsPermission = hasAnswerCalls,
-            isNexorDefaultDialer = roleStatus.isNexorDefaultDialer
+            hasMicPermission = snapshot.isMicGranted,
+            hasNotificationPermission = snapshot.isPostNotificationsGranted,
+            hasNotificationListenerAccess = snapshot.isNotificationListenerGranted,
+            isBatteryOptimizedIgnored = snapshot.isBatteryOptimizedIgnored,
+            hasContactsPermission = snapshot.isContactsGranted,
+            hasCallPermission = snapshot.isCallPhoneGranted,
+            hasCameraPermission = snapshot.isCameraGranted,
+            hasAccessibilityEnabled = snapshot.isAccessibilityEnabledInSettings || snapshot.isAccessibilityBound,
+            hasReadPhoneStatePermission = snapshot.isReadPhoneStateGranted,
+            hasAnswerPhoneCallsPermission = snapshot.isAnswerPhoneCallsGranted,
+            isNexorDefaultDialer = roleStatus.isNexorDefaultDialer,
+            lastVerifiedAtMs = snapshot.lastVerifiedAtMs,
+            isNotificationListenerBound = snapshot.isNotificationListenerBound,
+            isAccessibilityServiceBound = snapshot.isAccessibilityBound,
+            dialerPermissionState = snapshot.itemFor(NexorPermissionEngine.PERM_DEFAULT_DIALER)?.state ?: PermissionState.NOT_GRANTED,
+            notificationListenerPermissionState = snapshot.itemFor(NexorPermissionEngine.PERM_NOTIFICATION_LISTENER)?.state ?: PermissionState.NOT_GRANTED,
+            accessibilityPermissionState = snapshot.itemFor(NexorPermissionEngine.PERM_ACCESSIBILITY)?.state ?: PermissionState.NOT_GRANTED,
+            hasRestrictedSettingsGuideNeeded = snapshot.hasRestrictedSettingsGuideNeeded
         )
     }
+
+    fun createPermissionSettingsIntent(itemId: String): Intent =
+        NexorPermissionEngine.createSettingsIntentForItem(app.applicationContext, itemId, dialerRoleManager)
+
+    fun createAppInfoSettingsIntent(): Intent =
+        NexorPermissionEngine.createAppInfoSettingsIntent(app.applicationContext)
+
+    fun createNotificationListenerSettingsIntent(): Intent =
+        NexorPermissionEngine.createNotificationListenerSettingsIntent(app.applicationContext)
+
+    fun createAccessibilitySettingsIntent(): Intent =
+        NexorPermissionEngine.createAccessibilitySettingsIntent(app.applicationContext)
 
     // ==========================================
     // Gemma 3 1B LiteRT-LM Model Operations
@@ -1355,8 +1407,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     // ==========================================
 
     fun refreshDialerRoleStatus() {
-        _dialerRoleStatus.value = dialerRoleManager.getStatus()
-        callAiController.refreshFeasibility()
+        refreshDiagnostics()
     }
 
     fun createRequestDefaultDialerIntent(): Intent? = dialerRoleManager.createRequestDefaultDialerIntent()

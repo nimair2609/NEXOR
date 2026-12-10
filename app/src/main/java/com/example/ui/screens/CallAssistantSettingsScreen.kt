@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,6 +50,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -60,8 +62,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.engine.call.CapabilityProbeResult
 import com.example.engine.call.CellularAudioSupportStatus
+import com.example.security.NexorPermissionEngine
+import com.example.security.PermissionState
 import com.example.ui.call.DialerActivity
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
@@ -86,17 +93,31 @@ fun CallAssistantSettingsScreen(
     val context = LocalContext.current
     val settings by viewModel.settings.collectAsState()
     val roleStatus by viewModel.dialerRoleStatus.collectAsState()
+    val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val aiState by viewModel.callAiUiState.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshDialerRoleStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val roleRequestLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        viewModel.refreshDialerRoleStatus()
-        viewModel.refreshDiagnostics()
-        val msg = if (result.resultCode == Activity.RESULT_OK) {
-            "NEXOR is now your Default Phone app."
-        } else {
-            "Existing Phone app kept as default."
+    ) { _ ->
+        viewModel.verifyPermissionsNow("Default Dialer Prompt")
+        val latest = viewModel.dialerRoleStatus.value
+        val msg = when {
+            latest.isNexorDefaultDialer -> "Verified: NEXOR is your Default Phone app."
+            latest.isRestrictedOrUnavailable ->
+                latest.unavailableReason ?: "Default dialer role is unavailable on this profile."
+            else ->
+                "Existing Phone app kept as default (${latest.currentDefaultDialerPackage ?: "System Dialer"})."
         }
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
@@ -151,6 +172,18 @@ fun CallAssistantSettingsScreen(
             // ============================================================
             // SECTION A: DEFAULT PHONE APPLICATION (ROLE_DIALER)
             // ============================================================
+            val dialerAudit = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_DEFAULT_DIALER)
+            val dialerState = dialerAudit?.state ?: when {
+                roleStatus.isNexorDefaultDialer -> PermissionState.GRANTED
+                roleStatus.isRestrictedOrUnavailable -> PermissionState.RESTRICTED_OR_UNAVAILABLE
+                else -> PermissionState.NOT_GRANTED
+            }
+            val dialerBadgeColor = when (dialerState) {
+                PermissionState.GRANTED -> NexorNeonGreen
+                PermissionState.NOT_GRANTED -> NexorAmber
+                PermissionState.RESTRICTED_OR_UNAVAILABLE -> NexorCrimson
+            }
+
             CyberCommandCard(
                 isHighlighted = roleStatus.isNexorDefaultDialer,
                 modifier = Modifier.testTag("default_dialer_card")
@@ -158,19 +191,24 @@ fun CallAssistantSettingsScreen(
                 CyberSectionHeader(
                     title = "DEFAULT PHONE APPLICATION",
                     icon = Icons.Default.Call,
-                    badgeText = if (roleStatus.isNexorDefaultDialer) "NEXOR Active" else "System Phone",
-                    badgeColor = if (roleStatus.isNexorDefaultDialer) NexorNeonGreen else colorScheme.onSurfaceVariant
+                    badgeText = dialerState.name,
+                    badgeColor = dialerBadgeColor
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = if (roleStatus.isNexorDefaultDialer) {
-                        "NEXOR holds Android ROLE_DIALER and provides incoming/active call controls via InCallService. Emergency calls always remain protected by Android."
-                    } else {
-                        "Your existing Android Phone app remains default (${roleStatus.currentDefaultDialerPackage ?: "System Dialer"}). You can switch anytime using Android's official prompt."
+                    text = when {
+                        roleStatus.isNexorDefaultDialer ->
+                            "Verified via RoleManager: NEXOR holds ROLE_DIALER and provides incoming/active call controls via InCallService."
+                        roleStatus.isRestrictedOrUnavailable ->
+                            roleStatus.unavailableReason ?: "ROLE_DIALER is restricted or unavailable on this profile."
+                        roleStatus.roleLostToOtherDialer ->
+                            "Another dialer (${roleStatus.currentDefaultDialerPackage ?: "System Phone"}) replaced NEXOR as default. Tap Retry below to switch back."
+                        else ->
+                            "Your existing Android Phone app remains default (${roleStatus.currentDefaultDialerPackage ?: "System Dialer"}). You can switch anytime using Android's official prompt."
                     },
                     fontSize = 12.sp,
-                    color = colorScheme.onSurfaceVariant,
+                    color = if (roleStatus.roleLostToOtherDialer || roleStatus.isRestrictedOrUnavailable) NexorAmber else colorScheme.onSurfaceVariant,
                     lineHeight = 17.sp
                 )
 
@@ -184,7 +222,7 @@ fun CallAssistantSettingsScreen(
                         } else {
                             Toast.makeText(
                                 context,
-                                "Default dialer prompt unavailable on this build; opening Default Apps.",
+                                "Role dialog unavailable or already resolved; opening Default Apps Settings.",
                                 Toast.LENGTH_SHORT
                             ).show()
                             context.startActivity(viewModel.createDefaultAppsSettingsIntent())
@@ -200,7 +238,11 @@ fun CallAssistantSettingsScreen(
                     Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (roleStatus.isNexorDefaultDialer) "Re-check Default Dialer Role" else "Set NEXOR as Default Phone App",
+                        text = when {
+                            roleStatus.isNexorDefaultDialer -> "Re-check Default Dialer Role"
+                            roleStatus.roleLostToOtherDialer -> "Retry Default Dialer Role"
+                            else -> "Set NEXOR as Default Phone App"
+                        },
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -228,7 +270,22 @@ fun CallAssistantSettingsScreen(
                             .heightIn(min = 48.dp)
                             .testTag("switch_back_dialer_button")
                     ) {
-                        Text("Switch Back", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text("Open Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    }
+
+                    OutlinedButton(
+                        onClick = { viewModel.verifyPermissionsNow("Dialer Settings") },
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("verify_dialer_role_button")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Verify Again", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
 
                     OutlinedButton(
@@ -245,7 +302,7 @@ fun CallAssistantSettingsScreen(
                     ) {
                         Icon(Icons.Default.Dialpad, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Dialer Pad", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text("Dialer", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }
