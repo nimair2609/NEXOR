@@ -11,7 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
-import com.example.ui.call.DialerPadScreen
+import com.example.ui.call.BlackOpsDialerScreen
 import com.example.ui.screens.AssistantScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.MyApplicationTheme
@@ -127,12 +127,12 @@ class NexorCyberUiTest {
     }
 
     @Test
-    fun dialerPadScreen_entersDigits_deletesDigit_andTriggersCall() {
+    fun blackOpsDialerScreen_entersDigits_deletesDigit_andTriggersCall() {
         var dialedNumber: String? = null
 
         composeTestRule.setContent {
             MyApplicationTheme(darkTheme = true) {
-                DialerPadScreen(
+                BlackOpsDialerScreen(
                     initialNumber = "",
                     isNexorDefaultDialer = false,
                     onPlaceCall = { dialedNumber = it },
@@ -142,11 +142,11 @@ class NexorCyberUiTest {
         }
         composeTestRule.waitForIdle()
 
-        composeTestRule.onNodeWithTag("dialer_key_1").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("dialer_key_2").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("dialer_key_3").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("dialer_backspace_button").performScrollTo().performClick()
-        composeTestRule.onNodeWithTag("dialer_call_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("keypad_1").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("keypad_2").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("keypad_3").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("terminal_backspace").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("initiate_call_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("12", dialedNumber)
