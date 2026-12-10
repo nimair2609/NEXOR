@@ -8,6 +8,9 @@ import com.example.data.repository.NoteRepository
 import com.example.data.repository.NotificationRepository
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
+import com.example.engine.control.WhatsAppNotificationCache
+import com.example.engine.control.WhatsAppReplyAssistant
+import com.example.engine.control.WhatsAppReplyTone
 import com.example.engine.control.action.ActionRegistry
 import com.example.engine.search.InternetSearchEngine
 import java.util.Locale
@@ -23,7 +26,9 @@ class LocalIntentFallbackEngine(
 
     suspend fun processIntent(
         rawPrompt: String,
-        personalMemories: List<MemoryEntity>
+        personalMemories: List<MemoryEntity>,
+        defaultReplyTone: WhatsAppReplyTone = WhatsAppReplyTone.FRIENDLY,
+        activeWhatsAppSender: String? = null
     ): CommandResult {
         val cleanPrompt = rawPrompt.trim()
         val lower = cleanPrompt.lowercase(Locale.ROOT)
@@ -38,7 +43,7 @@ class LocalIntentFallbackEngine(
             val delimiterRegex = Regex("\\s+(?:and|aur|then|phir)\\s+", RegexOption.IGNORE_CASE)
             val parts = cleanPrompt.split(delimiterRegex).map { it.trim() }.filter { it.isNotBlank() }
             if (parts.size >= 2) {
-                val subResults = parts.map { processSingleIntent(it, personalMemories) }
+                val subResults = parts.map { processSingleIntent(it, personalMemories, defaultReplyTone, activeWhatsAppSender) }
                 val handledSubResults = subResults.filter { it.handled }
                 if (handledSubResults.isNotEmpty()) {
                     val combinedSpeech = handledSubResults.joinToString(" ") { it.speechResponse.trim() }
@@ -57,12 +62,14 @@ class LocalIntentFallbackEngine(
             }
         }
 
-        return processSingleIntent(rawPrompt, personalMemories)
+        return processSingleIntent(rawPrompt, personalMemories, defaultReplyTone, activeWhatsAppSender)
     }
 
     private suspend fun processSingleIntent(
         rawPrompt: String,
-        personalMemories: List<MemoryEntity>
+        personalMemories: List<MemoryEntity>,
+        defaultReplyTone: WhatsAppReplyTone = WhatsAppReplyTone.FRIENDLY,
+        activeWhatsAppSender: String? = null
     ): CommandResult {
         val prompt = rawPrompt.lowercase(Locale.ROOT).trim()
 
@@ -514,14 +521,92 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 14. WhatsApp & General Notifications Reading
-        if (prompt.contains("whatsapp") && (prompt.contains("check") || prompt.contains("unread") || prompt.contains("notification") || prompt.contains("message") || prompt.contains("padho") || prompt.contains("dekh"))) {
-            val summary = whatsAppController.getWhatsAppSummary()
+        // 14. WhatsApp Intelligence: Grouped Unread Reading, Sender Readouts, Summaries & Photo Checks
+        val senderReadPattern = Pattern.compile(
+            "(?:read|check|what\\s+did|show)\\s+([a-zA-Z][a-zA-Z0-9\\s]{0,24}?)(?:'s|s)?\\s+(?:whatsapp\\s+)?(?:messages?|msgs?|texts?|say|sent|photo)",
+            Pattern.CASE_INSENSITIVE
+        )
+        val senderReadMatcher = senderReadPattern.matcher(rawPrompt)
+        if (senderReadMatcher.find()) {
+            val candidateSender = senderReadMatcher.group(1)?.trim().orEmpty()
+                .replace(Regex("^(?:my|unread|new|all)\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (candidateSender.isNotBlank() &&
+                !candidateSender.equals("my", ignoreCase = true) &&
+                !candidateSender.equals("unread", ignoreCase = true) &&
+                !candidateSender.equals("whatsapp", ignoreCase = true) &&
+                !candidateSender.equals("notification", ignoreCase = true) &&
+                !candidateSender.equals("notifications", ignoreCase = true)
+            ) {
+                val (group, speech) = whatsAppController.readMessagesFromSender(candidateSender)
+                val clarification = if (group != null && group.hasMedia && group.mediaType == "PHOTO") {
+                    PendingClarification.WhatsAppPhotoCheck(
+                        senderName = group.sender,
+                        notificationKey = group.notificationKey,
+                        mediaUriString = group.accessibleMediaUri
+                    )
+                } else null
+                return CommandResult(
+                    handled = true,
+                    speechResponse = speech,
+                    actionType = "WHATSAPP_CHECK",
+                    actionId = ActionRegistry.ACTION_READ_NOTIFICATIONS,
+                    parameters = mapOf("sender" to (group?.sender ?: candidateSender)),
+                    clarification = clarification
+                )
+            }
+        }
+
+        if (prompt.contains("summarize") && (prompt.contains("whatsapp") || prompt.contains("messages") || prompt.contains("notifications"))) {
+            val summary = whatsAppController.summarizeAllUnread()
             return CommandResult(
                 handled = true,
                 speechResponse = summary,
-                actionType = "WHATSAPP_CHECK",
+                actionType = "WHATSAPP_SUMMARY",
                 actionId = ActionRegistry.ACTION_READ_NOTIFICATIONS
+            )
+        }
+
+        val isWhatsAppReadQuery = (prompt.contains("whatsapp") && (prompt.contains("check") || prompt.contains("unread") || prompt.contains("notification") || prompt.contains("message") || prompt.contains("any new") || prompt.contains("padho") || prompt.contains("dekh") || prompt.contains("summary"))) ||
+            prompt.contains("read my unread messages") ||
+            prompt.contains("any unread messages") ||
+            prompt.contains("who messaged me") ||
+            prompt.contains("kiska message aaya")
+
+        if (isWhatsAppReadQuery) {
+            val groups = whatsAppController.getGroupedUnreadThreads()
+            val overview = whatsAppController.getConversationalOverview()
+            val clarification = when {
+                groups.size == 1 && groups.first().hasMedia && groups.first().mediaType == "PHOTO" -> {
+                    val g = groups.first()
+                    PendingClarification.WhatsAppPhotoCheck(
+                        senderName = g.sender,
+                        notificationKey = g.notificationKey,
+                        mediaUriString = g.accessibleMediaUri
+                    )
+                }
+                groups.isNotEmpty() -> PendingClarification.WhatsAppReadSelection(groups.map { it.sender })
+                else -> null
+            }
+            return CommandResult(
+                handled = true,
+                speechResponse = overview,
+                actionType = "WHATSAPP_CHECK",
+                actionId = ActionRegistry.ACTION_READ_NOTIFICATIONS,
+                parameters = mapOf("senders" to groups.joinToString(",") { it.sender }),
+                clarification = clarification
+            )
+        }
+
+        if (prompt.contains("open") && (prompt.contains("whatsapp photo") || prompt.contains("that photo") || prompt.contains("the photo"))) {
+            val target = activeWhatsAppSender ?: whatsAppController.getGroupedUnreadThreads().firstOrNull { it.hasMedia }?.sender ?: "WhatsApp"
+            val (ok, msg) = whatsAppController.openChat(target)
+            return CommandResult(
+                handled = true,
+                speechResponse = msg,
+                actionType = "OPEN_WHATSAPP_MEDIA",
+                actionId = ActionRegistry.ACTION_OPEN_APP,
+                success = ok
             )
         }
 
@@ -531,13 +616,13 @@ class LocalIntentFallbackEngine(
             val speech = if (repo != null) {
                 val recent = repo.getRecentNotifications(5)
                 if (recent.isEmpty()) {
-                    "You have no recent notifications right now. Make sure Notification Access is granted in the Privacy Dashboard."
+                    "Boss, you have no recent notifications right now. Make sure Notification Access is granted in Diagnostics if you're expecting alerts."
                 } else {
                     val details = recent.joinToString(". ") { "${it.appName} from ${it.senderOrTitle}: ${it.messageContent.take(60)}" }
-                    "Here are your latest notifications: $details"
+                    "Boss, here are your latest notifications: $details"
                 }
             } else {
-                whatsAppController.getWhatsAppSummary()
+                whatsAppController.getConversationalOverview()
             }
             return CommandResult(
                 handled = true,
@@ -547,26 +632,156 @@ class LocalIntentFallbackEngine(
             )
         }
 
-        // 15. WhatsApp message composition
-        val sendPattern1 = Pattern.compile("(?:send\\s+(?:a\\s+)?message\\s+to|tell|text)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|that)\\s+)(.+)", Pattern.CASE_INSENSITIVE)
+        // 15. WhatsApp Reply Assistant & Natural Multi-Tone Composition
+        val requestedTone = WhatsAppReplyTone.detectRequestedTone(rawPrompt) ?: defaultReplyTone
+
+        if ((prompt.contains("don't send") || prompt.contains("do not send") || prompt.contains("dont send")) &&
+            (prompt.contains("just show") || prompt.contains("show me") || prompt.contains("draft"))
+        ) {
+            val recipient = activeWhatsAppSender ?: whatsAppController.getGroupedUnreadThreads().firstOrNull()?.sender ?: "that contact"
+            val incomingCtx = if (recipient != "that contact") whatsAppController.getLatestUnreadContextForSender(recipient) else ""
+            val preview = WhatsAppReplyAssistant.draftHumanReply(
+                recipient = recipient,
+                rawIntent = rawPrompt.replace(Regex("don'?t send.*", RegexOption.IGNORE_CASE), "").trim().ifBlank { "on my way" },
+                incomingContext = incomingCtx,
+                tone = requestedTone
+            )
+            return CommandResult(
+                handled = true,
+                speechResponse = "Boss, I won't send anything yet. Here's the draft for $recipient: \"$preview\"",
+                actionType = "WHATSAPP_DRAFT_PREVIEW",
+                requiresConfirmation = false
+            )
+        }
+
+        val sendPattern1 = Pattern.compile("(?:send\\s+(?:a\\s+)?message\\s+to|tell|text|whatsapp)\\s+([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|that)\\s+)(.+)", Pattern.CASE_INSENSITIVE)
         val matcher1 = sendPattern1.matcher(rawPrompt)
         if (matcher1.find()) {
             val recipient = matcher1.group(1)?.trim() ?: ""
             val messageBody = matcher1.group(2)?.trim() ?: ""
             if (recipient.isNotBlank() && messageBody.isNotBlank()) {
-                val draft = whatsAppController.prepareDraft(recipient, messageBody)
+                val incomingCtx = whatsAppController.getLatestUnreadContextForSender(recipient)
+                val finalMessage = if (rawPrompt.lowercase(Locale.ROOT).startsWith("tell ")) {
+                    WhatsAppReplyAssistant.draftHumanReply(recipient, messageBody, incomingCtx, requestedTone)
+                } else {
+                    messageBody
+                }
+                val draft = whatsAppController.prepareDraft(recipient, finalMessage, requestedTone)
                 return CommandResult(
                     handled = true,
-                    speechResponse = "I prepared your WhatsApp message for ${draft.recipient}: \"${draft.text}\". Would you like me to open WhatsApp with it? Please say confirm or yes.",
+                    speechResponse = "Boss, here's a draft for ${draft.recipient}: \"${draft.text}\". Should I send it?",
                     actionType = "WHATSAPP_SEND",
                     actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
                     requiresConfirmation = true,
                     pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
                         recipientOrGroup = draft.recipient,
-                        message = draft.text
+                        message = draft.text,
+                        replyTone = draft.tone.name,
+                        hasRemoteInput = draft.hasRemoteInput,
+                        notificationKey = draft.notificationKey
                     ),
-                    parameters = mapOf("recipient" to draft.recipient, "message" to draft.text)
+                    parameters = mapOf("recipient" to draft.recipient, "message" to draft.text, "tone" to draft.tone.name)
                 )
+            }
+        }
+
+        // Natural "Tell Mom I'll call her later" (no explicit 'that'/'saying')
+        val tellDirectPattern = Pattern.compile("^tell\\s+([a-zA-Z0-9]+)\\s+(?!that\\b|saying\\b)(.+)", Pattern.CASE_INSENSITIVE)
+        val tellDirectMatcher = tellDirectPattern.matcher(rawPrompt)
+        if (tellDirectMatcher.find()) {
+            val recipient = tellDirectMatcher.group(1)?.trim().orEmpty()
+            val intentBody = tellDirectMatcher.group(2)?.trim().orEmpty()
+            if (recipient.isNotBlank() && intentBody.isNotBlank()) {
+                val incomingCtx = whatsAppController.getLatestUnreadContextForSender(recipient)
+                val crafted = WhatsAppReplyAssistant.draftHumanReply(recipient, intentBody, incomingCtx, requestedTone)
+                val draft = whatsAppController.prepareDraft(recipient, crafted, requestedTone)
+                return CommandResult(
+                    handled = true,
+                    speechResponse = "Boss, I drafted this for ${draft.recipient}: \"${draft.text}\". Want me to send it?",
+                    actionType = "WHATSAPP_SEND",
+                    actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                    requiresConfirmation = true,
+                    pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
+                        recipientOrGroup = draft.recipient,
+                        message = draft.text,
+                        replyTone = draft.tone.name,
+                        hasRemoteInput = draft.hasRemoteInput,
+                        notificationKey = draft.notificationKey
+                    ),
+                    parameters = mapOf("recipient" to draft.recipient, "message" to draft.text, "tone" to draft.tone.name)
+                )
+            }
+        }
+
+        val replyPattern = Pattern.compile(
+            "^reply\\s+(?:to\\s+)?([a-zA-Z0-9\\s]+?)(?:\\s+(?:saying|with|that)\\s+(.+))?$",
+            Pattern.CASE_INSENSITIVE
+        )
+        val replyMatcher = replyPattern.matcher(rawPrompt)
+        if (replyMatcher.find()) {
+            val rawTarget = replyMatcher.group(1)?.trim().orEmpty()
+            val cleanedTarget = rawTarget
+                .replace(Regex("\\s+(?:in|with|casually|friendly|funny|caring|professional|hinglish|hindi|english).*$", RegexOption.IGNORE_CASE), "")
+                .trim()
+            val isStyleOnlyReply = rawTarget.lowercase(Locale.ROOT) in setOf("casually", "friendly", "funny", "caring", "professional", "in hinglish", "in hindi", "in english")
+            val recipient = if (isStyleOnlyReply) {
+                activeWhatsAppSender ?: whatsAppController.getGroupedUnreadThreads().firstOrNull()?.sender.orEmpty()
+            } else {
+                cleanedTarget
+            }
+            val intentBody = replyMatcher.group(2)?.trim().orEmpty()
+            if (recipient.isNotBlank()) {
+                val incomingCtx = whatsAppController.getLatestUnreadContextForSender(recipient)
+                val crafted = WhatsAppReplyAssistant.draftHumanReply(recipient, intentBody, incomingCtx, requestedTone)
+                val draft = whatsAppController.prepareDraft(recipient, crafted, requestedTone)
+                return CommandResult(
+                    handled = true,
+                    speechResponse = "Boss, here's a ${requestedTone.label.lowercase()} reply for ${draft.recipient}: \"${draft.text}\". Should I send it?",
+                    actionType = "WHATSAPP_SEND",
+                    actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                    requiresConfirmation = true,
+                    pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
+                        recipientOrGroup = draft.recipient,
+                        message = draft.text,
+                        replyTone = draft.tone.name,
+                        hasRemoteInput = draft.hasRemoteInput,
+                        notificationKey = draft.notificationKey
+                    ),
+                    parameters = mapOf("recipient" to draft.recipient, "message" to draft.text, "tone" to draft.tone.name)
+                )
+            }
+        }
+
+        if (prompt.startsWith("say ") || prompt.startsWith("draft reply")) {
+            val body = rawPrompt.replace(Regex("^(?:say|draft\\s+reply(?:\\s+saying)?)\\s+", RegexOption.IGNORE_CASE), "").trim()
+            if (body.isNotBlank()) {
+                val recipient = activeWhatsAppSender ?: whatsAppController.getGroupedUnreadThreads().firstOrNull()?.sender
+                val incomingCtx = recipient?.let { whatsAppController.getLatestUnreadContextForSender(it) }.orEmpty()
+                val crafted = WhatsAppReplyAssistant.draftHumanReply(recipient ?: "friend", body, incomingCtx, requestedTone)
+                if (recipient != null) {
+                    val draft = whatsAppController.prepareDraft(recipient, crafted, requestedTone)
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = "Boss, here's how that sounds for ${draft.recipient}: \"${draft.text}\". Should I send it?",
+                        actionType = "WHATSAPP_SEND",
+                        actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                        requiresConfirmation = true,
+                        pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
+                            recipientOrGroup = draft.recipient,
+                            message = draft.text,
+                            replyTone = draft.tone.name,
+                            hasRemoteInput = draft.hasRemoteInput,
+                            notificationKey = draft.notificationKey
+                        ),
+                        parameters = mapOf("recipient" to draft.recipient, "message" to draft.text, "tone" to draft.tone.name)
+                    )
+                } else {
+                    return CommandResult(
+                        handled = true,
+                        speechResponse = "Boss, here's a natural draft: \"$crafted\". Who should I send it to?",
+                        actionType = "WHATSAPP_DRAFT_ONLY"
+                    )
+                }
             }
         }
 
@@ -576,18 +791,21 @@ class LocalIntentFallbackEngine(
             val recipient = matcherHinglish.group(1)?.trim() ?: ""
             val messageBody = matcherHinglish.group(2)?.trim() ?: ""
             if (recipient.isNotBlank() && messageBody.isNotBlank()) {
-                val draft = whatsAppController.prepareDraft(recipient, messageBody)
+                val draft = whatsAppController.prepareDraft(recipient, messageBody, WhatsAppReplyTone.HINGLISH)
                 return CommandResult(
                     handled = true,
-                    speechResponse = "Aapka message ${draft.recipient} ke liye ready hai: \"${draft.text}\". Kya main WhatsApp mein open kar doon? Haan ya confirm bolein.",
+                    speechResponse = "Boss, aapka message ${draft.recipient} ke liye ready hai: \"${draft.text}\". Kya main WhatsApp mein bhej doon? Haan ya confirm bolein.",
                     actionType = "WHATSAPP_SEND",
                     actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
                     requiresConfirmation = true,
                     pendingAction = PendingConfirmationAction.SendWhatsAppMessage(
                         recipientOrGroup = draft.recipient,
-                        message = draft.text
+                        message = draft.text,
+                        replyTone = draft.tone.name,
+                        hasRemoteInput = draft.hasRemoteInput,
+                        notificationKey = draft.notificationKey
                     ),
-                    parameters = mapOf("recipient" to draft.recipient, "message" to draft.text)
+                    parameters = mapOf("recipient" to draft.recipient, "message" to draft.text, "tone" to draft.tone.name)
                 )
             }
         }

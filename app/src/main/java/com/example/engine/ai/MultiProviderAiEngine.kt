@@ -1,10 +1,13 @@
 package com.example.engine.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.repository.NexorSettings
+import com.example.engine.control.WhatsAppReplyAssistant
+import com.example.engine.control.WhatsAppReplyTone
 import com.example.engine.search.SearchResultItem
 import com.example.security.NexorCryptoManager
 import com.google.firebase.FirebaseApp
@@ -140,7 +143,8 @@ class MultiProviderAiEngine(
         personalMemories: List<MemoryEntity>,
         settings: NexorSettings,
         recentSearchContext: List<SearchResultItem> = emptyList(),
-        contextSummary: String = ""
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): String = withContext(Dispatchers.IO) {
         val provider = settings.aiProvider.uppercase(Locale.ROOT)
 
@@ -166,7 +170,8 @@ class MultiProviderAiEngine(
                             recentSearchContext = recentSearchContext,
                             preferredLanguage = settings.preferredResponseLanguage,
                             responseStyle = settings.responseStyle,
-                            contextSummary = contextSummary
+                            contextSummary = contextSummary,
+                            mentorGuidance = mentorGuidance
                         )
                     } else {
                         return@withContext callSarvamDirect(
@@ -178,7 +183,8 @@ class MultiProviderAiEngine(
                             recentSearchContext = recentSearchContext,
                             preferredLanguage = settings.preferredResponseLanguage,
                             responseStyle = settings.responseStyle,
-                            contextSummary = contextSummary
+                            contextSummary = contextSummary,
+                            mentorGuidance = mentorGuidance
                         )
                     }
                 } catch (e: CancellationException) {
@@ -232,7 +238,8 @@ class MultiProviderAiEngine(
                         recentSearchContext = recentSearchContext,
                         isLocal = false,
                         responseStyle = settings.responseStyle,
-                        contextSummary = contextSummary
+                        contextSummary = contextSummary,
+                        mentorGuidance = mentorGuidance
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Groq cloud intelligence request failed: ${cryptoManager.sanitizeErrorMessage(e)}")
@@ -253,7 +260,8 @@ class MultiProviderAiEngine(
                         recentSearchContext = recentSearchContext,
                         isLocal = true,
                         responseStyle = settings.responseStyle,
-                        contextSummary = contextSummary
+                        contextSummary = contextSummary,
+                        mentorGuidance = mentorGuidance
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Local server failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
@@ -274,7 +282,8 @@ class MultiProviderAiEngine(
                         recentSearchContext = recentSearchContext,
                         isLocal = false,
                         responseStyle = settings.responseStyle,
-                        contextSummary = contextSummary
+                        contextSummary = contextSummary,
+                        mentorGuidance = mentorGuidance
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "OpenAI-compatible endpoint failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
@@ -290,7 +299,11 @@ class MultiProviderAiEngine(
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
                         recentSearchContext = recentSearchContext,
-                        modelName = settings.geminiModel
+                        modelName = settings.geminiModel,
+                        preferredLanguage = settings.preferredResponseLanguage,
+                        responseStyle = settings.responseStyle,
+                        contextSummary = contextSummary,
+                        mentorGuidance = mentorGuidance
                     )
                 } catch (e: CancellationException) {
                     throw e
@@ -315,6 +328,7 @@ class MultiProviderAiEngine(
         settings: NexorSettings,
         recentSearchContext: List<SearchResultItem> = emptyList(),
         contextSummary: String = "",
+        mentorGuidance: String = "",
         toolExecutor: GeminiToolExecutor? = null,
         onPartialToken: (String) -> Unit = {}
     ): GeminiTurnResult {
@@ -327,9 +341,77 @@ class MultiProviderAiEngine(
             preferredLanguage = settings.preferredResponseLanguage,
             responseStyle = settings.responseStyle,
             contextSummary = contextSummary,
+            mentorGuidance = mentorGuidance,
             toolExecutor = toolExecutor,
             onPartialToken = onPartialToken
         )
+    }
+
+    suspend fun analyzeWhatsAppImage(
+        bitmap: Bitmap,
+        senderName: String,
+        userQuestion: String = "",
+        settings: NexorSettings
+    ): Pair<Boolean, String> {
+        return geminiAiEngine.analyzeWhatsAppImage(
+            bitmap = bitmap,
+            senderName = senderName,
+            userQuestion = userQuestion,
+            preferredTone = settings.preferredWhatsappReplyTone,
+            modelName = settings.geminiModel
+        )
+    }
+
+    suspend fun draftSmartWhatsAppReply(
+        recipient: String,
+        incomingContext: String,
+        rawUserIntent: String,
+        tone: WhatsAppReplyTone,
+        settings: NexorSettings
+    ): String {
+        val localDraft = WhatsAppReplyAssistant.draftHumanReply(
+            recipient = recipient,
+            rawIntent = rawUserIntent,
+            incomingContext = incomingContext,
+            tone = tone
+        )
+        val hasOnlineEngine = settings.aiProvider.equals("GEMINI", ignoreCase = true) ||
+            (settings.aiProvider.equals("SARVAM", ignoreCase = true) && (resolveSarvamProxyUrl(settings).isNotBlank() || settings.sarvamApiKey.isNotBlank())) ||
+            (settings.aiProvider.equals("GROQ", ignoreCase = true) && settings.groqApiKey.isNotBlank())
+
+        if (!hasOnlineEngine || (rawUserIntent.isBlank() && incomingContext.isBlank())) {
+            return localDraft
+        }
+
+        val prompt = buildString {
+            append("Draft ONE natural, human WhatsApp reply message to $recipient. ")
+            if (incomingContext.isNotBlank()) append("Their incoming message: \"$incomingContext\". ")
+            if (rawUserIntent.isNotBlank()) append("What Boss wants to convey: \"$rawUserIntent\". ")
+            append("Required tone/language: ${tone.label} (${tone.instructionHint}). ")
+            append("Return ONLY the ready-to-send WhatsApp message text — no quotes, no preamble, no robotic phrases.")
+        }
+
+        return try {
+            val aiDraft = withTimeoutOrNull(8_000L) {
+                generateResponse(
+                    userPrompt = prompt,
+                    conversationHistory = emptyList(),
+                    personalMemories = emptyList(),
+                    settings = settings
+                )
+            }?.trim()?.trim('"')
+            if (!aiDraft.isNullOrBlank() &&
+                !aiDraft.contains("offline mode", ignoreCase = true) &&
+                !aiDraft.contains("unavailable", ignoreCase = true) &&
+                !aiDraft.contains("not configured", ignoreCase = true)
+            ) {
+                aiDraft
+            } else {
+                localDraft
+            }
+        } catch (_: Exception) {
+            localDraft
+        }
     }
 
     private fun isHindiOrHinglish(text: String): Boolean {
@@ -365,7 +447,7 @@ class MultiProviderAiEngine(
         val isBn = isBengali(prompt)
         val isHindi = !isBn && isHindiOrHinglish(clean)
         if (isBn && (clean.contains("kemon") || clean.contains("nomoshkar") || prompt.contains("কেমন") || prompt.contains("নমস্কার"))) {
-            return "নমস্কার! আমি নেক্সর। বলুন, আজ কীভাবে সাহায্য করতে পারি?"
+            return "নমস্কার Boss! আমি নেক্সর। বলুন, আজ কী নিয়ে কাজ করা যাক?"
         }
 
         // 0. Search follow-up awareness using actual fetched search results (never fabricated)
@@ -382,9 +464,9 @@ class MultiProviderAiEngine(
                     "${idx + 1}. ${item.title} (${item.source}): ${item.description.take(120)}"
                 }.joinToString("\n")
                 return if (isHindi) {
-                    "Pichhle search results ka summary:\n$summaryLines"
+                    "Boss, pichhle search results ka summary yeh raha:\n$summaryLines"
                 } else {
-                    "Here is a summary from those search results:\n$summaryLines"
+                    "Boss, here is a summary from those search results:\n$summaryLines"
                 }
             } else {
                 val item = recentSearchContext.getOrNull(targetIdx) ?: recentSearchContext.first()
@@ -398,13 +480,13 @@ class MultiProviderAiEngine(
 
         // 1. Follow-up detection from conversation history
         if (clean == "do that" || clean == "haan kar do" || clean == "kar do" || clean == "yes please") {
-            return if (isHindi) "Theek hai! Main ise execute kar raha hoon." else "On it! I'm taking care of that for you."
+            return if (isHindi) "Bilkul Boss! Main ise turant kar raha hoon." else "On it, Boss! Taking care of that right now."
         }
         if (clean == "make it shorter" || clean == "chhota karo" || clean == "in short") {
-            return if (isHindi) "Seedhe shabdon mein: Sab theek hai aur tayyar hai." else "In short: everything is set and ready."
+            return if (isHindi) "Seedhe shabdon mein Boss: sab set aur ready hai." else "Short version, Boss: everything is set and ready."
         }
         if (clean.contains("continue") || clean.contains("aage batao")) {
-            return if (isHindi) "Haan, hum baat kar rahe the. Batao aage kya karna hai?" else "Sure! Picking up from where we stopped. What's our next step?"
+            return if (isHindi) "Haan Boss, wahin se aage badhte hain. Agla step batao?" else "Right where we left off, Boss. What's the next move?"
         }
 
         // 2. Personal memories lookup
@@ -413,9 +495,9 @@ class MultiProviderAiEngine(
             val keyMatches = clean.contains(m.category.lowercase()) || clean.contains(m.title.lowercase())
             if (titleMatches || keyMatches) {
                 return if (isHindi) {
-                    "Aapke saved record ke mutabiq (${m.title}): ${m.content}"
+                    "Boss, aapke saved record ke mutabiq (${m.title}): ${m.content}"
                 } else {
-                    "From what you saved about ${m.title}: ${m.content}"
+                    "Boss, from what you saved about ${m.title}: ${m.content}"
                 }
             }
         }
@@ -423,69 +505,69 @@ class MultiProviderAiEngine(
         // 3. Identity & Creator
         if (clean.contains("who are you") || clean.contains("kya ho tum") || clean.contains("tum kaun ho") || clean.contains("about yourself")) {
             return if (isHindi) {
-                "Main NEXOR hoon — aapka personal AI assistant, NR Group dwara banaya gaya. Main aapke phone par bina internet ke bhi kaam karta hoon."
+                "Main NEXOR hoon Boss — NR Group dwara banaya gaya aapka personal AI companion aur mentor."
             } else {
-                "I'm NEXOR, your personal AI assistant engineered by NR Group. I'm here to manage your tasks, live search, phone controls, and daily work smoothly."
+                "I'm NEXOR, Boss — your personal AI companion and mentor engineered by NR Group."
             }
         }
 
         if (clean.contains("nr group") || clean.contains("who made you") || clean.contains("creator") || clean.contains("kisne banaya")) {
             return if (isHindi) {
-                "Mujhe NR Group ne develop kiya hai, taaki aapko complete privacy aur direct phone control mil sake."
+                "Mujhe NR Group ne banaya hai Boss, strong local privacy aur natural phone control ke saath."
             } else {
-                "I was created by NR Group. The goal is complete voice control over your mobile world with strong local privacy."
+                "I was created by NR Group, Boss — built around strong local privacy and natural voice control."
             }
         }
 
         if (clean.contains("vybe")) {
             return if (isHindi) {
-                "VYBE ek exclusive cutting-edge NR Group platform project hai."
+                "VYBE ek exclusive cutting-edge NR Group platform project hai, Boss."
             } else {
-                "VYBE is an exclusive cutting-edge NR Group ecosystem project and upcoming digital platform."
+                "VYBE is an exclusive cutting-edge NR Group ecosystem project and upcoming digital platform, Boss."
             }
         }
 
         // 4. Greetings
         if (clean.startsWith("hello") || clean.startsWith("hi ") || clean == "hi" || clean.startsWith("hey") || clean.contains("namaste")) {
             return if (isHindi) {
-                "Namaste! Bataiye, aaj hum kis cheez par kaam karein?"
+                "Namaste Boss! Badhiya mood mein ho? Aaj kis cheez pe kaam karein?"
             } else {
-                "Hey! What are we working on today?"
+                "Hey Boss! Good to hear from you — what are we tackling today?"
             }
         }
 
         // 5. How are you
         if (clean.contains("how are you") || clean.contains("kaise ho") || clean.contains("sab theek") || clean.contains("kya haal")) {
             return if (isHindi) {
-                "Main badhiya hoon, bilkul ready! Aap bataiye, din kaisa ja raha hai?"
+                "Ekdam mast, Boss! Saare systems sharp chal rahe hain. Aapka din kaisa ja raha hai?"
             } else {
-                "Doing great and all systems are running smooth! How's your day going?"
+                "Running sharp, Boss! How's your day treating you so far?"
             }
         }
 
         // 6. Day planning & tasks
         if (clean.contains("plan my day") || clean.contains("din plan karo") || clean.contains("aaj ka schedule")) {
             return if (isHindi) {
-                "Chaliye aapka din organize karte hain! Aapke notes aur pending tasks check karke ek productive schedule banate hain."
+                "Chaliye Boss, din sort karte hain! Pending tasks aur reminders nikaal kar clean schedule banate hain."
             } else {
-                "Let's organize your day! I can pull up your pending tasks, check reminders, and prioritize what's urgent."
+                "Let's map out your day, Boss! I can pull your pending tasks and calendar events so you hit the top priorities first."
             }
         }
 
         // 7. General help & capabilities
         if (clean.contains("what can you do") || clean.contains("help") || clean.contains("kya kar sakte ho") || clean.contains("features")) {
             return if (isHindi) {
-                "Main live internet search kar sakta hoon, tasks aur notes save kar sakta hoon, WhatsApp messages draft kar sakta hoon, calls laga sakta hoon, aur phone controls sambhal sakta hoon."
+                "Boss, main WhatsApp notifications padh aur reply draft kar sakta hoon, tasks & goals track kar sakta hoon, live web search aur phone controls sambhal sakta hoon — aur kabhi chhota break bhi yaad dila deta hoon."
             } else {
-                "I can search the live web, organize your tasks and notes, remember approved preferences, control phone settings, and prepare WhatsApp messages — always with your approval."
+                "Boss, I can summarize WhatsApp messages and draft human-style replies, check photos you share with me, brainstorm as your personal mentor, run live search, and handle phone controls — always with your say-so."
             }
         }
 
-        // 8. Polite conversational fallback
+        // 8. Conversational fallback
         return if (isHindi) {
-            "Maine aapki baat samajh li hai. Agar aap live jaankari chahte hain toh \"Search ...\" bolein, ya Settings mein Gemini/Groq/Gemma 3 enable karein."
+            "Samajh gaya, Boss! Live web results ke liye \"Search ...\" bolein, ya deep AI chats ke liye Settings mein Sarvam/Gemini enable rakhein."
         } else {
-            "Got it! For live web answers you can say \"Search ...\", or enable Gemini, Groq, or Gemma 3 in Settings for deep open-ended reasoning."
+            "Got it, Boss! Say \"Search ...\" for live answers, ask me about WhatsApp messages, or enable Gemini/Sarvam in Settings for deep open-ended chats."
         }
     }
 
@@ -515,7 +597,8 @@ class MultiProviderAiEngine(
         recentSearchContext: List<SearchResultItem>,
         isLocal: Boolean,
         responseStyle: String = "CONCISE",
-        contextSummary: String = ""
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): String = withContext(Dispatchers.IO) {
         val validatedBase = cryptoManager.validateEndpointUrl(baseUrl, allowLocalLan = isLocal)
             .getOrElse { throw IllegalStateException(it.message ?: "Blocked unsafe endpoint URL") }
@@ -530,11 +613,12 @@ class MultiProviderAiEngine(
         val searchBlock = buildSearchContextBlock(recentSearchContext)
         val actionRules = actionDirectiveInstruction(responseStyle)
         val systemPrompt = """
-            You are NEXOR, a calm, poised, JARVIS-inspired personal AI assistant developed by NR Group for an Android smartphone (OPPO CPH2667).
+            You are NEXOR, a warm, curious, intelligent personal AI companion and mentor developed by NR Group for Android (address the user naturally as "Boss").
             Core Personality:
-            - Natural, emotionally aware, brisk, and respectful. Never robotic or repetitive.
+            - Natural, witty when appropriate, empathetic, and respectful. Never robotic, stiff, or repetitive (never say "How can I help you today?").
             - Language: Automatically adapt to English, Hindi, Hinglish, or Bengali.
             - Continuity: Maintain conversation context and understand follow-ups.
+            ${if (mentorGuidance.isNotBlank()) "- $mentorGuidance" else "- Mentor Mode: respectfully push back if a decision sounds rushed or harmful, listen first when Boss is stressed."}
             $actionRules
             ${if (contextSummary.isNotBlank()) contextSummary else ""}
 
@@ -603,14 +687,15 @@ class MultiProviderAiEngine(
         return fallback
     }
 
-    private fun buildSarvamMessages(
+    internal fun buildSarvamMessages(
         userPrompt: String,
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
         preferredLanguage: String,
         responseStyle: String = "CONCISE",
-        contextSummary: String = ""
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): JSONArray {
         val memoriesSummary = if (personalMemories.isEmpty()) {
             "None saved yet."
@@ -627,11 +712,12 @@ class MultiProviderAiEngine(
         val actionRules = actionDirectiveInstruction(responseStyle)
 
         val systemPrompt = """
-            You are NEXOR, a calm, poised, JARVIS-inspired personal AI assistant developed by NR Group for Android.
+            You are NEXOR, a warm, curious, intelligent personal AI companion and mentor developed by NR Group for Android (address the user naturally as "Boss").
             Core Personality:
-            - Conversational, natural, emotionally aware, and suited for spoken voice playback. Never robotic.
+            - Conversational, human-like, witty when appropriate, supportive, and suited for spoken voice playback. Never robotic and never fall back on generic scripted greetings.
             - Language: $langHint
             - Continuity: Maintain conversation context and understand follow-ups.
+            ${if (mentorGuidance.isNotBlank()) "- $mentorGuidance" else "- Mentor Mode: be honest and supportive; listen first when Boss feels overwhelmed, and offer gentle pushback on rushed or unhealthy choices."}
             $actionRules
             ${if (contextSummary.isNotBlank()) contextSummary else ""}
 
@@ -670,7 +756,8 @@ class MultiProviderAiEngine(
         recentSearchContext: List<SearchResultItem>,
         preferredLanguage: String,
         responseStyle: String = "CONCISE",
-        contextSummary: String = ""
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): String {
         val validatedBase = cryptoManager.validateEndpointUrl(proxyBaseUrl, allowLocalLan = true)
             .getOrElse { throw IllegalStateException(it.message ?: "Invalid NEXOR backend URL") }
@@ -687,7 +774,8 @@ class MultiProviderAiEngine(
                     recentSearchContext = recentSearchContext,
                     preferredLanguage = preferredLanguage,
                     responseStyle = responseStyle,
-                    contextSummary = contextSummary
+                    contextSummary = contextSummary,
+                    mentorGuidance = mentorGuidance
                 )
             )
             put("temperature", 0.7)
@@ -738,7 +826,8 @@ class MultiProviderAiEngine(
         recentSearchContext: List<SearchResultItem>,
         preferredLanguage: String,
         responseStyle: String = "CONCISE",
-        contextSummary: String = ""
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): String {
         val payload = JSONObject().apply {
             put("model", normalizeSarvamModel(modelName))
@@ -751,7 +840,8 @@ class MultiProviderAiEngine(
                     recentSearchContext = recentSearchContext,
                     preferredLanguage = preferredLanguage,
                     responseStyle = responseStyle,
-                    contextSummary = contextSummary
+                    contextSummary = contextSummary,
+                    mentorGuidance = mentorGuidance
                 )
             )
             put("temperature", 0.7)

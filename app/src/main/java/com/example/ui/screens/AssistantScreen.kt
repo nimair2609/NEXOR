@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -47,11 +50,13 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
@@ -131,6 +136,15 @@ fun AssistantScreen(
     val listState = rememberLazyListState()
     val colorScheme = MaterialTheme.colorScheme
     val isImeVisible = WindowInsets.isImeVisible
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            userSentMessage = true
+            viewModel.analyzeSelectedWhatsAppPhoto(uri.toString())
+        }
+    }
 
     val isHeroMode = recentMessages.isEmpty() &&
         status.streamingText.isBlank() &&
@@ -321,9 +335,10 @@ fun AssistantScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
-                        text = "Hello, I'm NEXOR",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
+                        text = "NEXOR COMPANION",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.4.sp,
                         color = secondaryTextColor,
                         textAlign = TextAlign.Center
                     )
@@ -331,13 +346,57 @@ fun AssistantScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "How can I help\nyou today?",
-                        fontSize = 28.sp,
+                        text = "Hey Boss",
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.Medium,
                         color = primaryTextColor,
-                        lineHeight = 34.sp,
+                        lineHeight = 36.sp,
                         textAlign = TextAlign.Center
                     )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "I'm right here whenever you want to talk, check WhatsApp, or explore something curious.",
+                        fontSize = 13.sp,
+                        color = secondaryTextColor,
+                        lineHeight = 19.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    val proactive = status.proactivePrompt
+                    if (proactive != null) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        ProactiveCompanionBanner(
+                            message = proactive.message,
+                            topic = proactive.category,
+                            onEngage = {
+                                userSentMessage = true
+                                viewModel.submitTextCommand("Yes, tell me more")
+                            },
+                            onDismiss = { viewModel.dismissProactivePrompt() }
+                        )
+                    }
+
+                    val moodHint = status.mentorMoodHint
+                    if (!moodHint.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            color = NexorEmerald.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, NexorEmerald.copy(alpha = 0.4f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Default.Psychology, contentDescription = null, tint = NexorNeonGreen, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(text = moodHint, fontSize = 11.sp, color = primaryTextColor)
+                            }
+                        }
+                    }
 
                     val showActiveStatusPill = status.visualState != AssistantVisualState.IDLE ||
                         status.isTtsSpeaking ||
@@ -419,6 +478,20 @@ fun AssistantScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     HorizontalDivider(color = colorScheme.outline.copy(alpha = 0.55f))
+
+                    val proactiveActive = status.proactivePrompt
+                    if (proactiveActive != null && status.pendingAction == null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        ProactiveCompanionBanner(
+                            message = proactiveActive.message,
+                            topic = proactiveActive.category,
+                            onEngage = {
+                                userSentMessage = true
+                                viewModel.submitTextCommand("Yes, tell me more")
+                            },
+                            onDismiss = { viewModel.dismissProactivePrompt() }
+                        )
+                    }
 
                     // Autonomy Gate: Functional Bordered Approval Prompt
                     AnimatedVisibility(
@@ -670,7 +743,27 @@ fun AssistantScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+
+                IconButton(
+                    onClick = {
+                        photoPickerLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .testTag("pick_photo_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Image,
+                        contentDescription = "Share a photo with NEXOR",
+                        tint = secondaryTextColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
 
                 IconButton(
                     onClick = sendAction,
@@ -686,6 +779,59 @@ fun AssistantScreen(
                         tint = colorScheme.primary,
                         modifier = Modifier.size(22.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProactiveCompanionBanner(
+    message: String,
+    topic: String,
+    onEngage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        color = colorScheme.surface.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("proactive_prompt_card")
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "COMPANION SPARK • ${topic.uppercase()}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = NexorNeonGreen,
+                    letterSpacing = 0.7.sp
+                )
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = message,
+                fontSize = 13.sp,
+                color = colorScheme.onSurface,
+                lineHeight = 18.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onEngage, modifier = Modifier.heightIn(min = 40.dp)) {
+                    Text("Tell me more", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 40.dp)) {
+                    Text("Maybe later", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                 }
             }
         }

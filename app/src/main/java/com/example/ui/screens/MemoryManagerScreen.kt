@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Restore
@@ -44,6 +45,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -97,6 +100,7 @@ fun MemoryManagerScreen(
     val clipboardManager = LocalClipboardManager.current
 
     val memories by viewModel.personalMemories.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     val notes by viewModel.allNotes.collectAsState()
     val backupRestoreStatus by viewModel.backupRestoreStatus.collectAsState()
 
@@ -119,6 +123,12 @@ fun MemoryManagerScreen(
     var newMemoryTitle by remember { mutableStateOf("") }
     var newMemoryContent by remember { mutableStateOf("") }
     var newMemoryCategory by remember { mutableStateOf("PERMANENT") }
+
+    var editingMemory by remember { mutableStateOf<MemoryEntity?>(null) }
+    var editMemoryTitle by remember { mutableStateOf("") }
+    var editMemoryContent by remember { mutableStateOf("") }
+    var editMemoryCategory by remember { mutableStateOf("PERMANENT") }
+    var showClearAllMemoriesConfirm by remember { mutableStateOf(false) }
 
     var showAddNoteDialog by remember { mutableStateOf(false) }
     var newNoteTitle by remember { mutableStateOf("") }
@@ -227,6 +237,57 @@ fun MemoryManagerScreen(
         when (selectedTab) {
             0 -> {
                 // TAB 0: MEMORIES
+                CyberCommandCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Memory & Context Retention",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Toggle context memory or clear stored entries. Private WhatsApp chats are never auto-saved.",
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant,
+                                lineHeight = 15.sp
+                            )
+                        }
+                        Switch(
+                            checked = settings.conversationMemoryEnabled,
+                            onCheckedChange = { viewModel.updateConversationMemoryEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = colorScheme.onPrimary,
+                                checkedTrackColor = colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("memory_enabled_switch")
+                        )
+                    }
+                    if (memories.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { showClearAllMemoriesConfirm = true },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                            border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .testTag("clear_all_memories_button")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Clear All Memories (${memories.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -240,7 +301,7 @@ fun MemoryManagerScreen(
                             color = colorScheme.primary
                         )
                         Text(
-                            text = "Permanent identity, working context & reference knowledge",
+                            text = "Permanent identity, goals, working context & knowledge",
                             fontSize = 11.sp,
                             color = colorScheme.onSurfaceVariant
                         )
@@ -266,6 +327,7 @@ fun MemoryManagerScreen(
                 val tiers = listOf(
                     "ALL" to "All (${memories.size})",
                     MemoryRepository.CATEGORY_PERMANENT to "Permanent (${memories.count { it.category.equals(MemoryRepository.CATEGORY_PERMANENT, true) }})",
+                    MemoryRepository.CATEGORY_GOALS to "Goals (${memories.count { it.category.equals(MemoryRepository.CATEGORY_GOALS, true) }})",
                     MemoryRepository.CATEGORY_WORKING to "Working (${memories.count { it.category.equals(MemoryRepository.CATEGORY_WORKING, true) }})",
                     MemoryRepository.CATEGORY_KNOWLEDGE to "Knowledge (${memories.count { it.category.equals(MemoryRepository.CATEGORY_KNOWLEDGE, true) }})"
                 )
@@ -278,6 +340,7 @@ fun MemoryManagerScreen(
                         val isSelected = selectedMemoryTier.equals(tierKey, ignoreCase = true)
                         val chipColor = when (tierKey) {
                             MemoryRepository.CATEGORY_PERMANENT -> colorScheme.primary
+                            MemoryRepository.CATEGORY_GOALS -> NexorEmerald
                             MemoryRepository.CATEGORY_WORKING -> NexorAmber
                             MemoryRepository.CATEGORY_KNOWLEDGE -> NexorNeonGreen
                             else -> NexorEmerald
@@ -334,6 +397,12 @@ fun MemoryManagerScreen(
                         items(filteredMemories) { mem ->
                             MemoryItemCard(
                                 memory = mem,
+                                onEdit = {
+                                    editingMemory = mem
+                                    editMemoryTitle = mem.title
+                                    editMemoryContent = mem.content
+                                    editMemoryCategory = mem.category
+                                },
                                 onDelete = { viewModel.deleteMemory(mem) }
                             )
                         }
@@ -592,6 +661,7 @@ fun MemoryManagerScreen(
                     ) {
                         listOf(
                             MemoryRepository.CATEGORY_PERMANENT to colorScheme.primary,
+                            MemoryRepository.CATEGORY_GOALS to NexorEmerald,
                             MemoryRepository.CATEGORY_WORKING to NexorAmber,
                             MemoryRepository.CATEGORY_KNOWLEDGE to NexorNeonGreen
                         ).forEach { (tier, color) ->
@@ -651,6 +721,96 @@ fun MemoryManagerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddMemoryDialog = false }) {
+                    Text("Cancel", color = colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    // Edit Memory Dialog
+    val activeEdit = editingMemory
+    if (activeEdit != null) {
+        AlertDialog(
+            onDismissRequest = { editingMemory = null },
+            containerColor = colorScheme.surface,
+            title = { Text("Edit Memory", color = colorScheme.primary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = editMemoryTitle,
+                        onValueChange = { editMemoryTitle = it },
+                        label = { Text("Title") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editMemoryCategory,
+                        onValueChange = { editMemoryCategory = it },
+                        label = { Text("Category Tag") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = editMemoryContent,
+                        onValueChange = { editMemoryContent = it },
+                        label = { Text("Content") },
+                        minLines = 3,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editMemoryTitle.isNotBlank() && editMemoryContent.isNotBlank()) {
+                            viewModel.updateMemory(
+                                activeEdit.copy(
+                                    category = editMemoryCategory.trim().ifBlank { MemoryRepository.CATEGORY_PERMANENT },
+                                    title = editMemoryTitle.trim(),
+                                    content = editMemoryContent.trim(),
+                                    timestamp = System.currentTimeMillis()
+                                )
+                            )
+                            editingMemory = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary)
+                ) {
+                    Text("Update")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMemory = null }) {
+                    Text("Cancel", color = colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (showClearAllMemoriesConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAllMemoriesConfirm = false },
+            containerColor = colorScheme.surface,
+            title = { Text("Clear All Memories?", color = NexorCrimson, fontWeight = FontWeight.Bold) },
+            text = { Text("This deletes all saved memory entries from your device. This action cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.clearAllMemories()
+                        showClearAllMemoriesConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NexorCrimson, contentColor = colorScheme.onPrimary)
+                ) {
+                    Text("Clear All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllMemoriesConfirm = false }) {
                     Text("Cancel", color = colorScheme.onSurfaceVariant)
                 }
             }
@@ -807,6 +967,7 @@ fun MemoryManagerScreen(
 @Composable
 fun MemoryItemCard(
     memory: MemoryEntity,
+    onEdit: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -819,6 +980,7 @@ fun MemoryItemCard(
             Column(modifier = Modifier.weight(1f)) {
                 val tierBadgeColor = when {
                     memory.category.equals(MemoryRepository.CATEGORY_PERMANENT, ignoreCase = true) -> colorScheme.primary
+                    memory.category.equals(MemoryRepository.CATEGORY_GOALS, ignoreCase = true) -> NexorEmerald
                     memory.category.equals(MemoryRepository.CATEGORY_WORKING, ignoreCase = true) -> NexorAmber
                     memory.category.equals(MemoryRepository.CATEGORY_KNOWLEDGE, ignoreCase = true) -> NexorNeonGreen
                     else -> NexorEmerald
@@ -842,13 +1004,26 @@ fun MemoryItemCard(
                     lineHeight = 18.sp
                 )
             }
-            IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Delete",
-                    tint = NexorCrimson.copy(alpha = 0.8f),
-                    modifier = Modifier.size(18.dp)
-                )
+            Row {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("edit_memory_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit Memory",
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete",
+                        tint = NexorCrimson.copy(alpha = 0.8f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
         }
     }

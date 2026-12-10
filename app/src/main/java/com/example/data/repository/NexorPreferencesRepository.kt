@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -59,7 +60,18 @@ data class NexorSettings(
     val aiCallLanguage: String = "AUTO", // AUTO, en-IN, hi-IN, HINGLISH
     val aiCallCloudProcessingAllowed: Boolean = false, // Requires explicit user opt-in
     val aiCallSaveSummariesEnabled: Boolean = false, // Opt-in encrypted local vault
-    val aiCallStoreTranscriptsEnabled: Boolean = false // Disabled by default
+    val aiCallStoreTranscriptsEnabled: Boolean = false, // Disabled by default
+    val proactiveConversationsEnabled: Boolean = true,
+    val proactiveFrequency: String = "OCCASIONAL", // RARE, OCCASIONAL, REGULAR
+    val quietHoursEnabled: Boolean = true,
+    val quietHoursStartHour: Int = 22,
+    val quietHoursEndHour: Int = 7,
+    val proactiveTopics: String = "Space,Science,Nature,Tech,Life,Humor",
+    val proactiveDeliveryMode: String = "TEXT", // TEXT, VOICE_AND_TEXT
+    val proactiveAllowMusicInterrupt: Boolean = false,
+    val emotionalAnalysisEnabled: Boolean = true,
+    val voiceToneCuesEnabled: Boolean = false,
+    val preferredWhatsappReplyTone: String = "FRIENDLY" // FRIENDLY, CASUAL, HINGLISH, PROFESSIONAL, FUNNY, CARING
 )
 
 class NexorPreferencesRepository(
@@ -114,6 +126,17 @@ class NexorPreferencesRepository(
         val AI_CALL_CLOUD_PROCESSING_ALLOWED = booleanPreferencesKey("ai_call_cloud_processing_allowed")
         val AI_CALL_SAVE_SUMMARIES_ENABLED = booleanPreferencesKey("ai_call_save_summaries_enabled")
         val AI_CALL_STORE_TRANSCRIPTS_ENABLED = booleanPreferencesKey("ai_call_store_transcripts_enabled")
+        val PROACTIVE_CONVERSATIONS_ENABLED = booleanPreferencesKey("proactive_conversations_enabled")
+        val PROACTIVE_FREQUENCY = stringPreferencesKey("proactive_frequency")
+        val QUIET_HOURS_ENABLED = booleanPreferencesKey("quiet_hours_enabled")
+        val QUIET_HOURS_START_HOUR = intPreferencesKey("quiet_hours_start_hour")
+        val QUIET_HOURS_END_HOUR = intPreferencesKey("quiet_hours_end_hour")
+        val PROACTIVE_TOPICS = stringPreferencesKey("proactive_topics")
+        val PROACTIVE_DELIVERY_MODE = stringPreferencesKey("proactive_delivery_mode")
+        val PROACTIVE_ALLOW_MUSIC_INTERRUPT = booleanPreferencesKey("proactive_allow_music_interrupt")
+        val EMOTIONAL_ANALYSIS_ENABLED = booleanPreferencesKey("emotional_analysis_enabled")
+        val VOICE_TONE_CUES_ENABLED = booleanPreferencesKey("voice_tone_cues_enabled")
+        val PREFERRED_WHATSAPP_REPLY_TONE = stringPreferencesKey("preferred_whatsapp_reply_tone")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -184,7 +207,25 @@ class NexorPreferencesRepository(
             },
             aiCallCloudProcessingAllowed = prefs[Keys.AI_CALL_CLOUD_PROCESSING_ALLOWED] ?: false,
             aiCallSaveSummariesEnabled = prefs[Keys.AI_CALL_SAVE_SUMMARIES_ENABLED] ?: false,
-            aiCallStoreTranscriptsEnabled = prefs[Keys.AI_CALL_STORE_TRANSCRIPTS_ENABLED] ?: false
+            aiCallStoreTranscriptsEnabled = prefs[Keys.AI_CALL_STORE_TRANSCRIPTS_ENABLED] ?: false,
+            proactiveConversationsEnabled = prefs[Keys.PROACTIVE_CONVERSATIONS_ENABLED] ?: true,
+            proactiveFrequency = (prefs[Keys.PROACTIVE_FREQUENCY] ?: "OCCASIONAL").uppercase().let {
+                if (it in setOf("RARE", "OCCASIONAL", "REGULAR")) it else "OCCASIONAL"
+            },
+            quietHoursEnabled = prefs[Keys.QUIET_HOURS_ENABLED] ?: true,
+            quietHoursStartHour = (prefs[Keys.QUIET_HOURS_START_HOUR] ?: 22).coerceIn(0, 23),
+            quietHoursEndHour = (prefs[Keys.QUIET_HOURS_END_HOUR] ?: 7).coerceIn(0, 23),
+            proactiveTopics = (prefs[Keys.PROACTIVE_TOPICS] ?: "Space,Science,Nature,Tech,Life,Humor")
+                .ifBlank { "Space,Science,Nature,Tech,Life,Humor" },
+            proactiveDeliveryMode = (prefs[Keys.PROACTIVE_DELIVERY_MODE] ?: "TEXT").uppercase().let {
+                if (it in setOf("TEXT", "VOICE_AND_TEXT")) it else "TEXT"
+            },
+            proactiveAllowMusicInterrupt = prefs[Keys.PROACTIVE_ALLOW_MUSIC_INTERRUPT] ?: false,
+            emotionalAnalysisEnabled = prefs[Keys.EMOTIONAL_ANALYSIS_ENABLED] ?: true,
+            voiceToneCuesEnabled = prefs[Keys.VOICE_TONE_CUES_ENABLED] ?: false,
+            preferredWhatsappReplyTone = (prefs[Keys.PREFERRED_WHATSAPP_REPLY_TONE] ?: "FRIENDLY").uppercase().let {
+                if (it in setOf("FRIENDLY", "CASUAL", "HINGLISH", "PROFESSIONAL", "FUNNY", "CARING", "ENGLISH", "HINDI")) it else "FRIENDLY"
+            }
         )
     }
 
@@ -385,6 +426,58 @@ class NexorPreferencesRepository(
 
     suspend fun updateAiCallStoreTranscriptsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AI_CALL_STORE_TRANSCRIPTS_ENABLED] = enabled }
+    }
+
+    suspend fun updateProactiveConversationsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.PROACTIVE_CONVERSATIONS_ENABLED] = enabled }
+    }
+
+    suspend fun updateProactiveFrequency(frequency: String) {
+        val clean = frequency.uppercase().trim().let {
+            if (it in setOf("RARE", "OCCASIONAL", "REGULAR")) it else "OCCASIONAL"
+        }
+        context.dataStore.edit { it[Keys.PROACTIVE_FREQUENCY] = clean }
+    }
+
+    suspend fun updateQuietHoursEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.QUIET_HOURS_ENABLED] = enabled }
+    }
+
+    suspend fun updateQuietHoursRange(startHour: Int, endHour: Int) {
+        context.dataStore.edit {
+            it[Keys.QUIET_HOURS_START_HOUR] = startHour.coerceIn(0, 23)
+            it[Keys.QUIET_HOURS_END_HOUR] = endHour.coerceIn(0, 23)
+        }
+    }
+
+    suspend fun updateProactiveTopics(topicsCsv: String) {
+        context.dataStore.edit {
+            it[Keys.PROACTIVE_TOPICS] = topicsCsv.trim().ifBlank { "Space,Science,Nature,Tech,Life,Humor" }
+        }
+    }
+
+    suspend fun updateProactiveDeliveryMode(mode: String) {
+        val clean = if (mode.uppercase().trim() == "VOICE_AND_TEXT") "VOICE_AND_TEXT" else "TEXT"
+        context.dataStore.edit { it[Keys.PROACTIVE_DELIVERY_MODE] = clean }
+    }
+
+    suspend fun updateProactiveAllowMusicInterrupt(allowed: Boolean) {
+        context.dataStore.edit { it[Keys.PROACTIVE_ALLOW_MUSIC_INTERRUPT] = allowed }
+    }
+
+    suspend fun updateEmotionalAnalysisEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.EMOTIONAL_ANALYSIS_ENABLED] = enabled }
+    }
+
+    suspend fun updateVoiceToneCuesEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.VOICE_TONE_CUES_ENABLED] = enabled }
+    }
+
+    suspend fun updatePreferredWhatsappReplyTone(tone: String) {
+        val clean = tone.uppercase().trim().let {
+            if (it in setOf("FRIENDLY", "CASUAL", "HINGLISH", "PROFESSIONAL", "FUNNY", "CARING", "ENGLISH", "HINDI")) it else "FRIENDLY"
+        }
+        context.dataStore.edit { it[Keys.PREFERRED_WHATSAPP_REPLY_TONE] = clean }
     }
 
     suspend fun clearAllCredentials() {

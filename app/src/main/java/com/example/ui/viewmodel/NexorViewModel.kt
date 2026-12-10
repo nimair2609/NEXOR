@@ -34,6 +34,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.control.WhatsAppNotificationCache
+import com.example.engine.control.WhatsAppReplyTone
+import com.example.engine.control.WhatsAppSenderGroup
 import com.example.engine.voice.ElevenLabsTtsEngine
 import com.example.security.NexorPermissionEngine
 import com.example.security.PermissionSnapshot
@@ -48,6 +51,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,6 +166,42 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val whatsAppNotifications: StateFlow<List<NotificationRecordEntity>> = notifRepo.whatsAppNotifications
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val groupedWhatsAppThreads: StateFlow<List<WhatsAppSenderGroup>> = notifRepo.whatsAppNotifications
+        .map { list ->
+            val unread = list.filter { !it.isReadAloud }
+            if (unread.isEmpty()) {
+                emptyList()
+            } else {
+                unread.groupBy { WhatsAppNotificationCache.normalizeSenderName(it.senderOrTitle).lowercase() }
+                    .values
+                    .map { entries ->
+                        val sortedNewestFirst = entries.sortedByDescending { it.postTime }
+                        val sender = WhatsAppNotificationCache.normalizeSenderName(sortedNewestFirst.first().senderOrTitle)
+                        val cachedThread = WhatsAppNotificationCache.findBestThreadForSender(sender)
+                        val dbMsgs = sortedNewestFirst.reversed().map { it.messageContent.trim() }.filter { it.isNotBlank() }.distinct()
+                        val cachedMsgs = cachedThread?.messages?.map { it.text.trim() }?.filter { it.isNotBlank() }.orEmpty()
+                        val finalMsgs = if (cachedMsgs.size > dbMsgs.size) cachedMsgs else dbMsgs
+                        val detectedMedia = cachedThread?.mediaType
+                            ?: sortedNewestFirst.firstNotNullOfOrNull { WhatsAppNotificationCache.detectMediaTypeFromText(it.messageContent) }
+
+                        WhatsAppSenderGroup(
+                            sender = sender,
+                            messageCount = finalMsgs.size.coerceAtLeast(entries.size),
+                            unreadMessages = finalMsgs,
+                            latestTimestamp = sortedNewestFirst.first().postTime,
+                            hasMedia = detectedMedia != null || cachedThread?.hasMedia == true,
+                            mediaType = detectedMedia ?: cachedThread?.mediaType,
+                            accessibleMediaUri = cachedThread?.accessibleMediaUriString,
+                            hasInlineBitmap = cachedThread?.hasInlineBitmap == true,
+                            canInlineReply = cachedThread?.canInlineReply == true,
+                            notificationKey = cachedThread?.notificationKey
+                        )
+                    }
+                    .sortedByDescending { it.latestTimestamp }
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val settings: StateFlow<NexorSettings> = prefsRepo.settingsFlow
@@ -512,6 +552,12 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateMemory(memory: MemoryEntity) {
+        viewModelScope.launch {
+            memoryRepo.updateMemory(memory)
+        }
+    }
+
     fun deleteMemory(memory: MemoryEntity) {
         viewModelScope.launch {
             memoryRepo.deleteMemory(memory)
@@ -522,6 +568,83 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             memoryRepo.clearAll()
         }
+    }
+
+    // NEXOR 2.1: Proactive Companion, Emotional Mentor & WhatsApp Intelligence
+    fun triggerProactiveCheckIn(manual: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            orchestrator.triggerProactiveCheckIn(manual = manual)
+        }
+    }
+
+    fun dismissProactivePrompt() {
+        orchestrator.dismissProactivePrompt()
+    }
+
+    fun draftWhatsAppReply(
+        senderName: String,
+        userIntent: String = "",
+        tone: WhatsAppReplyTone? = null,
+        showDraftOnly: Boolean = false
+    ) {
+        orchestrator.draftWhatsAppReplyForSender(
+            senderName = senderName,
+            userIntent = userIntent,
+            tone = tone,
+            showDraftOnly = showDraftOnly
+        )
+    }
+
+    fun analyzeSelectedWhatsAppPhoto(
+        uriString: String,
+        senderName: String = "",
+        userQuestion: String = ""
+    ) {
+        orchestrator.analyzeSelectedWhatsAppPhoto(
+            uriString = uriString,
+            senderName = senderName,
+            userQuestion = userQuestion
+        )
+    }
+
+    fun updateProactiveConversationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateProactiveConversationsEnabled(enabled) }
+    }
+
+    fun updateProactiveFrequency(frequency: String) {
+        viewModelScope.launch { prefsRepo.updateProactiveFrequency(frequency) }
+    }
+
+    fun updateQuietHoursEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateQuietHoursEnabled(enabled) }
+    }
+
+    fun updateQuietHoursRange(startHour: Int, endHour: Int) {
+        viewModelScope.launch { prefsRepo.updateQuietHoursRange(startHour, endHour) }
+    }
+
+    fun updateProactiveTopics(topicsCsv: String) {
+        viewModelScope.launch { prefsRepo.updateProactiveTopics(topicsCsv) }
+    }
+
+    fun updateProactiveDeliveryMode(mode: String) {
+        viewModelScope.launch { prefsRepo.updateProactiveDeliveryMode(mode) }
+    }
+
+    fun updateProactiveAllowMusicInterrupt(allowed: Boolean) {
+        viewModelScope.launch { prefsRepo.updateProactiveAllowMusicInterrupt(allowed) }
+    }
+
+    fun updateEmotionalAnalysisEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateEmotionalAnalysisEnabled(enabled) }
+    }
+
+    fun updateVoiceToneCuesEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateVoiceToneCuesEnabled(enabled) }
+    }
+
+    fun updatePreferredWhatsappReplyTone(tone: String) {
+        viewModelScope.launch { prefsRepo.updatePreferredWhatsappReplyTone(tone) }
     }
 
     // Settings Updates

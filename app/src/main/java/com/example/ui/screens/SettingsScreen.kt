@@ -15,6 +15,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brightness4
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import com.example.engine.control.WhatsAppReplyTone
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -112,6 +117,7 @@ import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: NexorViewModel,
@@ -1893,6 +1899,265 @@ fun SettingsScreen(
                     color = colorScheme.onSurfaceVariant,
                     lineHeight = 14.sp
                 )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 5B. NEXOR 2.1 Personal Companion & Emotional Mentor Settings
+            Box(modifier = Modifier.fillMaxWidth().testTag("companion_mentor_settings_panel")) {
+            CyberCommandCard {
+                CyberSectionHeader(
+                    title = "PERSONAL COMPANION & MENTOR",
+                    icon = Icons.Default.AutoAwesome,
+                    badgeText = if (settings.proactiveConversationsEnabled) "PROACTIVE" else "MANUAL",
+                    badgeColor = if (settings.proactiveConversationsEnabled) NexorNeonGreen else colorScheme.onSurfaceVariant
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Proactive Conversations", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text("NEXOR occasionally initiates curious topics or check-ins without repeating old prompts.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, lineHeight = 15.sp)
+                    }
+                    Switch(
+                        checked = settings.proactiveConversationsEnabled,
+                        onCheckedChange = { viewModel.updateProactiveConversationsEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("proactive_conversations_switch")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Text("Initiation Frequency", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("RARE" to "Rare", "OCCASIONAL" to "Occasional", "REGULAR" to "Regular").forEach { (freq, label) ->
+                        val sel = settings.proactiveFrequency.equals(freq, ignoreCase = true)
+                        Surface(
+                            color = if (sel) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (sel) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { viewModel.updateProactiveFrequency(freq) }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(label, fontSize = 12.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal, color = if (sel) colorScheme.primary else colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Quiet Hours (${String.format(Locale.US, "%02d:00", settings.quietHoursStartHour)} – ${String.format(Locale.US, "%02d:00", settings.quietHoursEndHour)})", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text("Never interrupt during sleep or quiet hours.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.quietHoursEnabled,
+                        onCheckedChange = { viewModel.updateQuietHoursEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("quiet_hours_switch")
+                    )
+                }
+
+                if (settings.quietHoursEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val nextStart = (settings.quietHoursStartHour + 1) % 24
+                                viewModel.updateQuietHoursRange(nextStart, settings.quietHoursEndHour)
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                        ) {
+                            Text("Start: ${String.format(Locale.US, "%02d:00", settings.quietHoursStartHour)}", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val nextEnd = (settings.quietHoursEndHour + 1) % 24
+                                viewModel.updateQuietHoursRange(settings.quietHoursStartHour, nextEnd)
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                        ) {
+                            Text("End: ${String.format(Locale.US, "%02d:00", settings.quietHoursEndHour)}", fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Preferred Curiosity Topics", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                val activeTopics = settings.proactiveTopics.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("Space", "Science", "Nature", "Tech", "Life", "Humor").forEach { topic ->
+                        val isSel = activeTopics.any { it.equals(topic, ignoreCase = true) }
+                        Surface(
+                            color = if (isSel) NexorNeonGreen.copy(alpha = 0.16f) else colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (isSel) NexorNeonGreen else colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    val updated = if (isSel && activeTopics.size > 1) {
+                                        activeTopics.filterNot { it.equals(topic, ignoreCase = true) }
+                                    } else {
+                                        (activeTopics + topic).distinct()
+                                    }
+                                    viewModel.updateProactiveTopics(updated.joinToString(","))
+                                }
+                        ) {
+                            Text(
+                                text = topic,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isSel) NexorNeonGreen else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Speak Proactive Prompts", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text("ON = Voice + Text • OFF = Quiet Text card only", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.proactiveDeliveryMode == "VOICE_AND_TEXT",
+                        onCheckedChange = { enabled ->
+                            viewModel.updateProactiveDeliveryMode(if (enabled) "VOICE_AND_TEXT" else "TEXT")
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Allow Interrupting Music", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text("Disabled by default so music & calls stay undisturbed.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.proactiveAllowMusicInterrupt,
+                        onCheckedChange = { viewModel.updateProactiveAllowMusicInterrupt(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Emotional Mentor Mode", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text("Uses multiple conversational cues with tentative supportive guidance. Never diagnoses.", fontSize = 11.sp, color = colorScheme.onSurfaceVariant, lineHeight = 15.sp)
+                    }
+                    Switch(
+                        checked = settings.emotionalAnalysisEnabled,
+                        onCheckedChange = { viewModel.updateEmotionalAnalysisEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = NexorNeonGreen),
+                        modifier = Modifier.testTag("emotional_analysis_switch")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Acoustic Voice Tone Cues", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text("Opt-in local energy variation hint during speech input (off by default).", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.voiceToneCuesEnabled,
+                        onCheckedChange = { viewModel.updateVoiceToneCuesEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Default WhatsApp Reply Personality", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        WhatsAppReplyTone.FRIENDLY,
+                        WhatsAppReplyTone.CASUAL,
+                        WhatsAppReplyTone.HINGLISH,
+                        WhatsAppReplyTone.PROFESSIONAL,
+                        WhatsAppReplyTone.FUNNY,
+                        WhatsAppReplyTone.CARING
+                    ).forEach { tone ->
+                        val sel = settings.preferredWhatsappReplyTone.equals(tone.name, ignoreCase = true)
+                        Surface(
+                            color = if (sel) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (sel) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { viewModel.updatePreferredWhatsappReplyTone(tone.name) }
+                        ) {
+                            Text(
+                                text = tone.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                color = if (sel) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = {
+                        viewModel.triggerProactiveCheckIn(manual = true)
+                        Toast.makeText(context, "Proactive spark triggered for Boss", Toast.LENGTH_SHORT).show()
+                    },
+                    border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorNeonGreen),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("trigger_proactive_spark_btn")
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Trigger Proactive Spark Now", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

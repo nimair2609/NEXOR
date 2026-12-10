@@ -35,7 +35,17 @@ data class AssistantStatus(
     val aiConnectionState: String = "READY", // READY, STREAMING, OFFLINE, ERROR
     val lastActionId: String = "NONE",
     val lastActionStatus: String = "IDLE",
-    val lastVerificationResult: String = "NONE"
+    val lastVerificationResult: String = "NONE",
+    val proactivePrompt: ProactivePromptItem? = null,
+    val mentorMoodHint: String? = null
+)
+
+data class ProactivePromptItem(
+    val topicId: String,
+    val category: String,
+    val message: String,
+    val followUpHint: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
 )
 
 sealed class PendingConfirmationAction {
@@ -47,13 +57,25 @@ sealed class PendingConfirmationAction {
 
     data class SendWhatsAppMessage(
         val recipientOrGroup: String,
-        val message: String
+        val message: String,
+        val replyTone: String = "FRIENDLY",
+        val hasRemoteInput: Boolean = false,
+        val notificationKey: String? = null
     ) : PendingConfirmationAction() {
         override val actionTitle: String = "Send WhatsApp Message"
         override val targetRecipient: String = recipientOrGroup
         override val actionContent: String = message
-        override val consequences: String = "Will open WhatsApp with your prepared draft for $recipientOrGroup. Tap Send inside WhatsApp to deliver."
-        override val parameters: Map<String, String> = mapOf("recipient" to recipientOrGroup, "message" to message)
+        override val consequences: String = if (hasRemoteInput) {
+            "Will dispatch inline reply to $recipientOrGroup via WhatsApp's notification Reply action (final delivery depends on WhatsApp)."
+        } else {
+            "Will open WhatsApp with your prepared draft for $recipientOrGroup. Tap Send inside WhatsApp to deliver."
+        }
+        override val parameters: Map<String, String> = mapOf(
+            "recipient" to recipientOrGroup,
+            "message" to message,
+            "tone" to replyTone,
+            "delivery_path" to if (hasRemoteInput) "REMOTE_INPUT_INLINE" else "WHATSAPP_INTENT_DRAFT"
+        )
     }
 
     data class SendSms(

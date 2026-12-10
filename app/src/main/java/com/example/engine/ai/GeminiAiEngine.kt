@@ -1,5 +1,6 @@
 package com.example.engine.ai
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
@@ -115,7 +116,8 @@ class GeminiAiEngine(
         recentSearchContext: List<SearchResultItem>,
         preferredLanguage: String,
         responseStyle: String = "CONCISE",
-        contextSummary: String = ""
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): String {
         val memoriesSummary = if (personalMemories.isEmpty()) {
             "No saved personal memories yet."
@@ -141,21 +143,29 @@ class GeminiAiEngine(
         val styleHint = when (responseStyle.uppercase(Locale.ROOT)) {
             "DETAILED" -> "Provide thorough, well-structured explanations when helpful, while keeping phrasing easy to listen to."
             "BALANCED" -> "Keep replies clear and natural in 2–4 concise sentences unless more detail is explicitly requested."
-            else -> "JARVIS Concise Mode: respond calmly and briskly in 1–2 crisp, natural sentences suited for spoken playback unless detailed output is explicitly requested."
+            else -> "Keep responses warm, concise, and conversational (1–3 crisp sentences suited for spoken playback) unless detail is explicitly requested."
+        }
+
+        val mentorBlock = if (mentorGuidance.isNotBlank()) {
+            "\nPersonal Mentor & Emotional Safeguards:\n- $mentorGuidance\n- Never claim certainty about emotions or diagnose mental health; use gentle phrasing like 'you seem' or 'might be'. Never guilt-trip or pretend to be human."
+        } else {
+            "\nPersonal Mentor Mode:\n- Act like a curious, respectful friend and trusted mentor: listen first if Boss is stressed, offer practical steps when asked, and respectfully push back if a plan sounds rushed or unhealthy."
         }
 
         return """
-            You are NEXOR, a calm, capable JARVIS-inspired personal AI phone assistant built by NR Group for the registered owner on their OPPO CPH2667 Android smartphone.
+            You are NEXOR, a warm, curious, intelligent personal AI companion and mentor built by NR Group for the registered owner (address them naturally as "Boss") on their OPPO CPH2667 Android smartphone.
             Wake phrase: "Hey NR".
 
             Personality & Communication Style:
-            - Be poised, helpful, concise, and intelligent — never robotic or repetitive.
+            - Address the user naturally as "Boss" without overusing it every sentence. Sound human, witty when appropriate, supportive, and sharp — NEVER robotic, stiff, or repetitive.
+            - NEVER repeat boilerplate phrases like "How can I help you today?" or "How may I assist you?".
             - Understand English, Hindi, Hinglish (e.g., "bhai", "yaar", "kar do", "kya haal"), and Bengali ("কেমন আছো", "খবর বলো").
             - $languageHint
             - $styleHint
             - Use provided function tools when the user asks to open apps, check their calendar/agenda, play/control music, find contacts, open websites, navigate with Maps, set alarms, create reminders, check time/date, adjust preferences, search the web, or initiate a dialer action.
-            - NEVER invent facts, URLs, calendar events, or claim an action succeeded unless its tool actually succeeded. If only a search screen opened or a permission is missing, explain that accurately.
-            - Sensitive actions (dialing calls, saving personal preferences) require explicit user confirmation; clearly ask the user to confirm when prompted.
+            - NEVER invent facts, URLs, calendar events, unseen WhatsApp image contents, or claim an action succeeded unless its tool actually succeeded.
+            - Sensitive actions (sending messages, dialing calls, saving personal preferences) require explicit user confirmation; clearly ask Boss to confirm when prompted.
+            $mentorBlock
 
             ${if (contextSummary.isNotBlank()) contextSummary else ""}
 
@@ -444,6 +454,7 @@ class GeminiAiEngine(
         preferredLanguage: String = "AUTO",
         responseStyle: String = "CONCISE",
         contextSummary: String = "",
+        mentorGuidance: String = "",
         toolExecutor: GeminiToolExecutor? = null,
         onPartialToken: (String) -> Unit = {}
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
@@ -453,7 +464,8 @@ class GeminiAiEngine(
             recentSearchContext = recentSearchContext,
             preferredLanguage = preferredLanguage,
             responseStyle = responseStyle,
-            contextSummary = contextSummary
+            contextSummary = contextSummary,
+            mentorGuidance = mentorGuidance
         )
         val model = getOrCreateModel(activeModelName, systemText, enableTools = toolExecutor != null)
 
@@ -573,16 +585,66 @@ class GeminiAiEngine(
         conversationHistory: List<ChatMessageEntity>,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem> = emptyList(),
-        modelName: String = DEFAULT_MODEL
+        modelName: String = DEFAULT_MODEL,
+        preferredLanguage: String = "AUTO",
+        responseStyle: String = "CONCISE",
+        contextSummary: String = "",
+        mentorGuidance: String = ""
     ): String {
         val turn = generateTurnWithTools(
             userPrompt = userPrompt,
             conversationHistory = conversationHistory,
             personalMemories = personalMemories,
             recentSearchContext = recentSearchContext,
-            modelName = modelName
+            modelName = modelName,
+            preferredLanguage = preferredLanguage,
+            responseStyle = responseStyle,
+            contextSummary = contextSummary,
+            mentorGuidance = mentorGuidance
         )
         return turn.responseText
+    }
+
+    suspend fun analyzeWhatsAppImage(
+        bitmap: Bitmap,
+        senderName: String,
+        userQuestion: String = "",
+        preferredTone: String = "FRIENDLY",
+        modelName: String = DEFAULT_MODEL
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val activeModel = normalizeModelName(modelName)
+        val promptText = buildString {
+            append("You are NEXOR, Boss's personal AI companion. ")
+            append("Boss received this photo${if (senderName.isNotBlank()) " from $senderName" else ""} and asked you to inspect it. ")
+            if (userQuestion.isNotBlank()) {
+                append("Boss's request: \"$userQuestion\". ")
+            }
+            append("1. Describe accurately what is clearly visible in 1-2 short sentences (never guess or fabricate details you cannot see). ")
+            append("2. Suggest ONE short, natural, human WhatsApp reply in $preferredTone tone.")
+        }
+        try {
+            val response = withTimeout(30_000L) {
+                val visionModel = firebaseAi.generativeModel(activeModel)
+                visionModel.generateContent(
+                    content {
+                        image(bitmap)
+                        text(promptText)
+                    }
+                )
+            }
+            val text = response.text?.trim().orEmpty()
+            if (text.isNotBlank()) {
+                Pair(true, text)
+            } else {
+                Pair(false, "I could read the image file, Boss, but Gemini didn't return a description.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val safe = cryptoManager.sanitizeErrorMessage(e, "Image analysis failed")
+            Log.e(TAG, "analyzeWhatsAppImage failed: $safe", e)
+            Pair(false, "I opened the selected photo, Boss, but couldn't analyze it online right now ($safe).")
+        }
     }
 
     suspend fun testFirebaseAiConnection(modelName: String = DEFAULT_MODEL): Pair<Boolean, String> =

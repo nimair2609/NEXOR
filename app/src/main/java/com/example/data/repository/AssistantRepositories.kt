@@ -98,6 +98,12 @@ class NotificationRepository(
         notificationDao.markWhatsAppRead()
     }
 
+    suspend fun markWhatsAppSenderRead(senderQuery: String) {
+        if (senderQuery.isNotBlank()) {
+            notificationDao.markWhatsAppSenderRead(senderQuery.trim())
+        }
+    }
+
     suspend fun clearAll() {
         notificationDao.clearAllNotifications()
     }

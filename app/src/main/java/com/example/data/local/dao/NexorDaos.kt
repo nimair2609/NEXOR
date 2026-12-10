@@ -110,6 +110,9 @@ interface NotificationDao {
     @Query("UPDATE notifications_cache SET isReadAloud = 1 WHERE isWhatsApp = 1")
     suspend fun markWhatsAppRead()
 
+    @Query("UPDATE notifications_cache SET isReadAloud = 1 WHERE isWhatsApp = 1 AND LOWER(senderOrTitle) LIKE '%' || LOWER(:senderQuery) || '%'")
+    suspend fun markWhatsAppSenderRead(senderQuery: String)
+
     @Query("DELETE FROM notifications_cache WHERE postTime < :cutoff")
     suspend fun cleanOldNotifications(cutoff: Long)
 

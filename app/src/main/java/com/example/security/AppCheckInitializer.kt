@@ -39,7 +39,21 @@ object AppCheckStatus {
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            try {
+                FirebaseApp.initializeApp(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "FirebaseApp initialization skipped (google-services.json not provisioned): ${e.message}")
+                AppCheckStatus.isConfigured = false
+                AppCheckStatus.providerMode = "Not Initialized (No Firebase)"
+                AppCheckStatus.lastError = e.localizedMessage
+                return
+            }
+        }
+
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            AppCheckStatus.isConfigured = false
+            AppCheckStatus.providerMode = "Not Initialized"
+            return
         }
 
         if (BuildConfig.DEBUG) {

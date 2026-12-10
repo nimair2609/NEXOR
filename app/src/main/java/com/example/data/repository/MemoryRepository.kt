@@ -13,7 +13,8 @@ class MemoryRepository(
 ) {
 
     companion object {
-        const val CATEGORY_PERMANENT = "PERMANENT" // User preferences, long-term goals, communication style
+        const val CATEGORY_PERMANENT = "PERMANENT" // User preferences, long-term preferences, communication style
+        const val CATEGORY_GOALS = "GOALS" // User-approved goals, habits, learning milestones
         const val CATEGORY_WORKING = "WORKING" // Current tasks, pending work, deadlines, ongoing plans
         const val CATEGORY_KNOWLEDGE = "KNOWLEDGE" // Personal notes, meeting summaries, decisions, project info
     }
@@ -45,6 +46,7 @@ class MemoryRepository(
         return all.filter {
             it.category.uppercase(Locale.ROOT) == target ||
                 (target == CATEGORY_PERMANENT && (it.category == "PREFERENCE" || it.category == "PROFILE" || it.category == "INSTRUCTION")) ||
+                (target == CATEGORY_GOALS && (it.category == "GOAL" || it.category == "HABIT" || it.category == "MENTOR")) ||
                 (target == CATEGORY_WORKING && (it.category == "PROJECT" || it.category == "TASK")) ||
                 (target == CATEGORY_KNOWLEDGE && (it.category == "CONTACT" || it.category == "ORGANIZATION" || it.category == "COMMUNICATION"))
         }

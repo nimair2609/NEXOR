@@ -679,16 +679,17 @@ class ActionRegistry(private val engines: ActionEngines) {
             }
 
             override suspend fun execute(params: Map<String, String>, engines: ActionEngines): ActionExecutionResult {
-                val draft = WhatsAppMessageDraft(params["recipient"] ?: "", params["message"] ?: "")
+                val tone = com.example.engine.control.WhatsAppReplyTone.fromString(params["tone"])
+                val draft = WhatsAppMessageDraft(
+                    recipient = params["recipient"] ?: "",
+                    text = params["message"] ?: "",
+                    tone = tone,
+                    hasRemoteInput = params["delivery_path"] == "REMOTE_INPUT_INLINE"
+                )
                 val (success, reply) = engines.whatsApp.sendConfirmedMessage(draft)
-                val honestMessage = if (success) {
-                    "Opened WhatsApp with your approved draft for ${draft.recipient}. Tap send inside WhatsApp to dispatch."
-                } else {
-                    reply
-                }
                 return ActionExecutionResult(
                     success = success,
-                    message = honestMessage,
+                    message = reply,
                     verificationStatus = if (success) VerificationStatus.VERIFIED_SUCCESS else VerificationStatus.VERIFIED_FAILED,
                     actionId = id,
                     details = params

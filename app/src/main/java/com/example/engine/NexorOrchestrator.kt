@@ -23,9 +23,14 @@ import com.example.engine.ai.LocalIntentFallbackEngine
 import com.example.engine.ai.MultiProviderAiEngine
 import com.example.engine.ai.PendingClarification
 import com.example.engine.ai.ToolExecutionFeedback
+import com.example.data.model.ProactivePromptItem
+import com.example.engine.companion.EmotionalMentorEngine
+import com.example.engine.companion.ProactiveCompanionEngine
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
 import com.example.engine.control.WhatsAppMessageDraft
+import com.example.engine.control.WhatsAppReplyAssistant
+import com.example.engine.control.WhatsAppReplyTone
 import com.example.engine.control.action.ActionEngines
 import com.example.engine.control.action.ActionRegistry
 import com.example.engine.search.InternetSearchEngine
@@ -91,7 +96,12 @@ class NexorOrchestrator(
     )
     val actionRegistry = ActionRegistry(actionEngines)
     val contextManager = ConversationContextManager()
+    val proactiveEngine = ProactiveCompanionEngine()
+    val emotionalMentorEngine = EmotionalMentorEngine()
     private val cryptoManager = NexorCryptoManager()
+    private val recentUserUtterances = ArrayDeque<String>()
+    @Volatile
+    private var lastUserInteractionMs: Long = 0L
 
     private val _assistantStatus = MutableStateFlow(AssistantStatus())
     val assistantStatus: StateFlow<AssistantStatus> = _assistantStatus.asStateFlow()
@@ -570,20 +580,47 @@ class NexorOrchestrator(
                 chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = isVoice)
             }
 
-            // 1. Check for Pending Confirmation Action
+            lastUserInteractionMs = System.currentTimeMillis()
+            if (recentUserUtterances.size >= 6) recentUserUtterances.removeFirst()
+            recentUserUtterances.addLast(cleanCommand)
+
+            val emotionalAssessment = emotionalMentorEngine.assessEmotionalCues(
+                recentUserTurns = recentUserUtterances.dropLast(1),
+                currentInput = cleanCommand,
+                settings = settings
+            )
+            _assistantStatus.value = _assistantStatus.value.copy(
+                mentorMoodHint = emotionalAssessment.tentativeObservation
+            )
+
+            // 0. Check for active proactive topic follow-up ("Why?", "Yes tell me", etc.)
+            val proactiveFollowUp = proactiveEngine.getFollowUpForUserReply(cleanCommand)
+            if (proactiveFollowUp != null) {
+                _assistantStatus.value = _assistantStatus.value.copy(proactivePrompt = null)
+                speakAndDisplayResponse(proactiveFollowUp, "PROACTIVE_FOLLOWUP")
+                return@launch
+            }
+
+            // 1. Check for Pending Confirmation Action (supports tone tweak or "just show me")
             val pending = pendingAction
             if (pending != null) {
                 handlePendingConfirmation(cleanCommand, pending)
                 return@launch
             }
 
-            // 1b. Check for Pending Clarification (e.g. music style or multi-contact disambiguation)
+            // 1b. Check for Pending Clarification (WhatsApp read/photo, music style, or multi-contact disambiguation)
             val pendingClarif = contextManager.pendingClarification
-            if (pendingClarif != null && handlePendingClarification(cleanCommand, pendingClarif)) {
+            if (pendingClarif != null && handlePendingClarification(cleanCommand, pendingClarif, settings)) {
                 return@launch
             }
 
-            // 1c. Resolve short-term contextual references ("that app", "call him", "that song")
+            // 1b-2. Check multi-turn WhatsApp tone adjustment or show-draft-only on active WhatsApp draft
+            val handledToneShift = handleWhatsAppDraftRefinementIfApplicable(cleanCommand, settings)
+            if (handledToneShift) {
+                return@launch
+            }
+
+            // 1c. Resolve short-term contextual references ("that app", "call him", "reply to him")
             var resolvedCommand = contextManager.resolveReferences(cleanCommand)
             val lowerResolved = resolvedCommand.lowercase(Locale.ROOT)
             val lastMusic = contextManager.lastMusicQuery
@@ -597,7 +634,13 @@ class NexorOrchestrator(
             // 2. Local Intent Engine & Live Web Search
             val startTime = System.currentTimeMillis()
             val memories = memoryRepository.getMemoriesSnapshot()
-            val localResult = localIntentEngine.processIntent(resolvedCommand, memories)
+            val preferredTone = WhatsAppReplyTone.fromString(settings.preferredWhatsappReplyTone)
+            val localResult = localIntentEngine.processIntent(
+                rawPrompt = resolvedCommand,
+                personalMemories = memories,
+                defaultReplyTone = preferredTone,
+                activeWhatsAppSender = contextManager.lastWhatsAppSender
+            )
 
             if (localResult.handled) {
                 val latency = System.currentTimeMillis() - startTime
@@ -649,6 +692,18 @@ class NexorOrchestrator(
                 return@launch
             }
 
+            // 2b. Idle Curiosity / Explicit Companion Initiation ("Nothing, just sitting", "Surprise me", "Ask me something")
+            if (isIdleOrProactiveCuriosityRequest(lowerResolved)) {
+                val item = proactiveEngine.generateNextPrompt(settings, preferIdleCuriosity = true)
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    proactivePrompt = item,
+                    lastActionId = "PROACTIVE_COMPANION",
+                    lastActionStatus = "INITIATED"
+                )
+                speakAndDisplayResponse(item.message, "PROACTIVE_CONVERSATION")
+                return@launch
+            }
+
             // 3. Multi-Provider AI Engine (Sarvam, Firebase AI Logic Gemini, Offline Gemma 3, Offline Smart, Groq, Local Server)
             try {
                 val chatHistory = if (settings.conversationMemoryEnabled) {
@@ -665,6 +720,7 @@ class NexorOrchestrator(
                         recentSearchContext = lastSearchResults,
                         toolExecutor = createGeminiToolExecutor(),
                         contextSummary = contextSummary,
+                        mentorGuidance = emotionalAssessment.mentorPromptGuidance,
                         onPartialToken = { partial ->
                             _assistantStatus.value = _assistantStatus.value.copy(
                                 streamingText = partial,
@@ -708,14 +764,22 @@ class NexorOrchestrator(
                         searchResultsJson = turn.searchResultsJson
                     )
                 } else {
-                    val aiResponse = multiProviderAiEngine.generateResponse(
-                        userPrompt = resolvedCommand,
-                        conversationHistory = chatHistory,
-                        personalMemories = memories,
-                        settings = settings,
-                        recentSearchContext = lastSearchResults,
-                        contextSummary = contextSummary
-                    )
+                    val aiResponse = if (settings.aiProvider.equals("OFFLINE_SMART", ignoreCase = true) &&
+                        (emotionalAssessment.detectedMoodTag in setOf("STRESSED", "TIRED", "DISCOURAGED") ||
+                            emotionalMentorEngine.isMentorTopic(resolvedCommand))
+                    ) {
+                        emotionalMentorEngine.generateLocalMentorResponse(resolvedCommand, emotionalAssessment)
+                    } else {
+                        multiProviderAiEngine.generateResponse(
+                            userPrompt = resolvedCommand,
+                            conversationHistory = chatHistory,
+                            personalMemories = memories,
+                            settings = settings,
+                            recentSearchContext = lastSearchResults,
+                            contextSummary = contextSummary,
+                            mentorGuidance = emotionalAssessment.mentorPromptGuidance
+                        )
+                    }
                     val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
                     val directive = multiProviderAiEngine.parseAiActionDirective(aiResponse)
 
@@ -819,11 +883,17 @@ class NexorOrchestrator(
                 }
                 Log.w(TAG, "AI processing failed: $safeError")
 
-                val fallbackResponse = multiProviderAiEngine.generateOfflineResponse(
-                    prompt = resolvedCommand,
-                    memories = memories,
-                    recentSearchContext = lastSearchResults
-                )
+                val fallbackResponse = if (emotionalAssessment.detectedMoodTag in setOf("STRESSED", "TIRED", "DISCOURAGED") ||
+                    emotionalMentorEngine.isMentorTopic(resolvedCommand)
+                ) {
+                    emotionalMentorEngine.generateLocalMentorResponse(resolvedCommand, emotionalAssessment)
+                } else {
+                    multiProviderAiEngine.generateOfflineResponse(
+                        prompt = resolvedCommand,
+                        memories = memories,
+                        recentSearchContext = lastSearchResults
+                    )
+                }
                 val latency = System.currentTimeMillis() - startTime
                 _assistantStatus.value = _assistantStatus.value.copy(
                     streamingText = "",
@@ -845,25 +915,195 @@ class NexorOrchestrator(
         contextManager.setClarification(result.clarification)
         when (result.actionId) {
             ActionRegistry.ACTION_OPEN_APP -> result.parameters["appName"]?.let { contextManager.recordAppOpened(it) }
+            ActionRegistry.ACTION_READ_NOTIFICATIONS -> {
+                val sender = result.parameters["sender"]
+                if (!sender.isNullOrBlank()) {
+                    contextManager.recordWhatsAppThread(sender = sender, incomingContext = result.speechResponse)
+                }
+            }
             ActionRegistry.ACTION_CALL_CONTACT,
             ActionRegistry.ACTION_FIND_CONTACT,
-            ActionRegistry.ACTION_SEND_SMS,
-            ActionRegistry.ACTION_SEND_WHATSAPP -> {
+            ActionRegistry.ACTION_SEND_SMS -> {
                 val cName = result.parameters["contact"] ?: result.parameters["recipient"] ?: result.parameters["query"]
                 val cNum = (result.pendingAction as? PendingConfirmationAction.CallContact)?.phoneNumber
                     ?: (result.pendingAction as? PendingConfirmationAction.SendSms)?.recipientOrNumber
                 if (!cName.isNullOrBlank()) contextManager.recordContactReferenced(cName, cNum)
+            }
+            ActionRegistry.ACTION_SEND_WHATSAPP -> {
+                val recipient = result.parameters["recipient"]
+                val msg = result.parameters["message"]
+                val tone = WhatsAppReplyTone.fromString(result.parameters["tone"])
+                if (!recipient.isNullOrBlank()) {
+                    contextManager.recordWhatsAppThread(sender = recipient, draft = msg, tone = tone)
+                }
             }
             ActionRegistry.ACTION_PLAY_MUSIC -> result.parameters["query"]?.let { contextManager.recordMusicQuery(it) }
             ActionRegistry.ACTION_WEB_SEARCH -> result.parameters["query"]?.let { contextManager.recordSearchQuery(it) }
         }
     }
 
+    private fun isIdleOrProactiveCuriosityRequest(lower: String): Boolean {
+        val phrases = listOf(
+            "nothing, just sitting", "nothing just sitting", "just sitting", "i'm bored", "im bored",
+            "feeling bored", "bore ho raha", "kuch nahi bas baitha", "surprise me",
+            "ask me something", "tell me something interesting", "kuch interesting batao"
+        )
+        return phrases.any { lower == it || lower.contains(it) }
+    }
+
+    private suspend fun handleWhatsAppDraftRefinementIfApplicable(
+        cleanCommand: String,
+        settings: NexorSettings
+    ): Boolean {
+        val lower = cleanCommand.lowercase(Locale.ROOT).trim()
+        val sender = contextManager.lastWhatsAppSender
+        val currentDraft = contextManager.lastWhatsAppDraft
+
+        if (lower.contains("don't send") || lower.contains("dont send") || lower.contains("do not send") || lower.contains("just show")) {
+            if (currentDraft != null && sender != null) {
+                speakAndDisplayResponse(
+                    "Got it, Boss — I won't send anything. Here's your draft for $sender:\n\"$currentDraft\"",
+                    "WHATSAPP_DRAFT_PREVIEW"
+                )
+                return true
+            }
+        }
+
+        val isRefinement = (lower.contains("make it") || lower.contains("reply ") || lower.contains("in hinglish") || lower.contains("in hindi") || lower.contains("casually")) &&
+            WhatsAppReplyTone.detectRequestedTone(cleanCommand) != null
+
+        if (isRefinement && currentDraft != null && sender != null) {
+            val newTone = WhatsAppReplyTone.detectRequestedTone(cleanCommand) ?: WhatsAppReplyTone.FRIENDLY
+            val updated = WhatsAppReplyAssistant.adjustDraftTone(currentDraft, newTone, sender)
+            val prepared = whatsAppController.prepareDraft(sender, updated, newTone)
+            contextManager.recordWhatsAppThread(sender = sender, draft = prepared.text, tone = newTone)
+
+            val pendingMsg = PendingConfirmationAction.SendWhatsAppMessage(
+                recipientOrGroup = prepared.recipient,
+                message = prepared.text,
+                replyTone = newTone.name,
+                hasRemoteInput = prepared.hasRemoteInput,
+                notificationKey = prepared.notificationKey
+            )
+            pendingAction = pendingMsg
+            val reqResult = actionRegistry.createActionRequest(
+                actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                parameters = pendingMsg.parameters,
+                actionTitle = pendingMsg.actionTitle,
+                targetRecipient = pendingMsg.targetRecipient,
+                actionContent = pendingMsg.actionContent,
+                consequences = pendingMsg.consequences
+            )
+            currentActionRequestId = reqResult.getOrNull()?.requestId
+            _assistantStatus.value = _assistantStatus.value.copy(
+                lastActionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                lastActionStatus = "PENDING_APPROVAL",
+                pendingAction = pendingMsg
+            )
+            speakAndDisplayResponse(
+                "Boss, updated it to ${newTone.label.lowercase()} style for ${prepared.recipient}: \"${prepared.text}\". Should I send it?",
+                "WHATSAPP_DRAFT_UPDATED"
+            )
+            return true
+        }
+        return false
+    }
+
     private suspend fun handlePendingClarification(
         userReply: String,
-        clarification: PendingClarification
+        clarification: PendingClarification,
+        settings: NexorSettings
     ): Boolean {
         when (clarification) {
+            is PendingClarification.WhatsAppReadSelection -> {
+                val lower = userReply.lowercase(Locale.ROOT).trim()
+                val decision = contextManager.classifyYesNo(userReply)
+
+                // Check if user named a specific sender ("Read Rahul's messages" or "Rahul")
+                val chosenSender = clarification.senderNames.firstOrNull { sender ->
+                    lower.contains(sender.lowercase(Locale.ROOT))
+                }
+                if (chosenSender != null) {
+                    contextManager.clearClarification()
+                    val (group, speech) = whatsAppController.readMessagesFromSender(chosenSender)
+                    contextManager.recordWhatsAppThread(sender = chosenSender, incomingContext = speech)
+                    if (group != null && group.hasMedia && group.mediaType == "PHOTO") {
+                        contextManager.setClarification(
+                            PendingClarification.WhatsAppPhotoCheck(
+                                senderName = group.sender,
+                                notificationKey = group.notificationKey,
+                                mediaUriString = group.accessibleMediaUri
+                            )
+                        )
+                    }
+                    speakAndDisplayResponse(speech, "WHATSAPP_READ_SENDER")
+                    return true
+                }
+
+                return when (decision) {
+                    ClarificationDecision.AFFIRMATIVE -> {
+                        contextManager.clearClarification()
+                        if (clarification.senderNames.size == 1) {
+                            val onlySender = clarification.senderNames.first()
+                            val (_, speech) = whatsAppController.readMessagesFromSender(onlySender)
+                            contextManager.recordWhatsAppThread(sender = onlySender, incomingContext = speech)
+                            speakAndDisplayResponse(speech, "WHATSAPP_READ_SENDER")
+                        } else {
+                            val summary = whatsAppController.summarizeAllUnread()
+                            speakAndDisplayResponse(summary, "WHATSAPP_SUMMARY")
+                        }
+                        true
+                    }
+                    ClarificationDecision.NEGATIVE -> {
+                        contextManager.clearClarification()
+                        speakAndDisplayResponse("Alright, Boss. Let me know whenever you want me to read your messages.", "CANCELLED")
+                        true
+                    }
+                    ClarificationDecision.ALTERNATIVE -> {
+                        contextManager.clearClarification()
+                        false
+                    }
+                }
+            }
+
+            is PendingClarification.WhatsAppPhotoCheck -> {
+                val lower = userReply.lowercase(Locale.ROOT).trim()
+                val decision = contextManager.classifyYesNo(userReply)
+                if (lower.contains("open") && !lower.contains("check")) {
+                    contextManager.clearClarification()
+                    val (_, msg) = whatsAppController.openChat(clarification.senderName)
+                    speakAndDisplayResponse(msg, "OPEN_WHATSAPP_MEDIA")
+                    return true
+                }
+                if (decision == ClarificationDecision.AFFIRMATIVE || lower.contains("check") || lower.contains("describe") || lower.contains("what is in")) {
+                    contextManager.clearClarification()
+                    val bitmap = whatsAppController.loadAccessibleBitmap(clarification.mediaUriString, clarification.notificationKey)
+                    if (bitmap != null) {
+                        val (ok, analysis) = multiProviderAiEngine.analyzeWhatsAppImage(
+                            bitmap = bitmap,
+                            senderName = clarification.senderName,
+                            userQuestion = userReply,
+                            settings = settings
+                        )
+                        contextManager.recordWhatsAppThread(sender = clarification.senderName, incomingContext = analysis)
+                        speakAndDisplayResponse(analysis, if (ok) "WHATSAPP_IMAGE_ANALYSIS" else "WHATSAPP_IMAGE_FALLBACK")
+                    } else {
+                        speakAndDisplayResponse(
+                            "Boss, ${clarification.senderName}'s notification only shows that a photo arrived — Android didn't expose the image file to NEXOR, so I haven't viewed it. You can open it in WhatsApp or pick the saved photo here for me to check.",
+                            "WHATSAPP_IMAGE_UNAVAILABLE"
+                        )
+                    }
+                    return true
+                }
+                if (decision == ClarificationDecision.NEGATIVE) {
+                    contextManager.clearClarification()
+                    speakAndDisplayResponse("No problem, Boss. Leaving ${clarification.senderName}'s photo unopened.", "CANCELLED")
+                    return true
+                }
+                contextManager.clearClarification()
+                return false
+            }
+
             is PendingClarification.MusicStyle -> {
                 val decision = contextManager.classifyYesNo(userReply)
                 if (decision == ClarificationDecision.AFFIRMATIVE) {
@@ -1188,6 +1428,43 @@ class NexorOrchestrator(
 
     private fun handlePendingConfirmation(response: String, action: PendingConfirmationAction) {
         val clean = response.lowercase().trim()
+
+        // Allow refining or previewing a pending WhatsApp draft without accidentally cancelling or sending!
+        if (action is PendingConfirmationAction.SendWhatsAppMessage) {
+            if (clean.contains("don't send") || clean.contains("dont send") || clean.contains("do not send") || clean.contains("just show")) {
+                currentActionRequestId?.let { actionRegistry.cancelAction(it) }
+                pendingAction = null
+                currentActionRequestId = null
+                _assistantStatus.value = _assistantStatus.value.copy(pendingAction = null)
+                contextManager.recordWhatsAppThread(
+                    sender = action.recipientOrGroup,
+                    draft = action.message,
+                    tone = WhatsAppReplyTone.fromString(action.replyTone)
+                )
+                speakAndDisplayResponse(
+                    "Got it, Boss — I didn't send it. Here's your draft for ${action.recipientOrGroup}:\n\"${action.message}\"",
+                    "WHATSAPP_DRAFT_PREVIEW"
+                )
+                return
+            }
+
+            val requestedTone = WhatsAppReplyTone.detectRequestedTone(response)
+            if (requestedTone != null && (clean.contains("make it") || clean.contains("reply ") || clean.contains("in hinglish") || clean.contains("in hindi") || clean.contains("casually"))) {
+                val tuned = WhatsAppReplyAssistant.adjustDraftTone(action.message, requestedTone, action.recipientOrGroup)
+                val updated = action.copy(message = tuned, replyTone = requestedTone.name)
+                currentActionRequestId?.let { reqId ->
+                    actionRegistry.updateActionDraft(reqId, updated.parameters)
+                }
+                setPendingAction(updated)
+                contextManager.recordWhatsAppThread(sender = updated.recipientOrGroup, draft = tuned, tone = requestedTone)
+                speakAndDisplayResponse(
+                    "Updated to ${requestedTone.label.lowercase()} style, Boss: \"${tuned}\". Should I send it?",
+                    "WHATSAPP_DRAFT_UPDATED"
+                )
+                return
+            }
+        }
+
         val isConfirmed = clean.contains("yes") || clean.contains("send") || clean.contains("confirm") ||
             clean.contains("haan") || clean.contains("bhej do") || clean.contains("ok") || clean.contains("theek hai") ||
             clean.contains("kar do") || clean.contains("call karo") || clean.contains("approve") || clean.contains("save")
@@ -1216,10 +1493,15 @@ class NexorOrchestrator(
 
                 when (action) {
                     is PendingConfirmationAction.SendWhatsAppMessage -> {
-                        val draft = WhatsAppMessageDraft(action.recipientOrGroup, action.message)
-                        val (success, reply) = whatsAppController.sendConfirmedMessage(draft)
-                        val msg = if (success) "Opened WhatsApp with your approved draft for ${draft.recipient}. Tap send to dispatch." else reply
-                        speakAndDisplayResponse(msg, "WHATSAPP_SENT")
+                        val draft = WhatsAppMessageDraft(
+                            recipient = action.recipientOrGroup,
+                            text = action.message,
+                            tone = WhatsAppReplyTone.fromString(action.replyTone),
+                            hasRemoteInput = action.hasRemoteInput,
+                            notificationKey = action.notificationKey
+                        )
+                        val (_, reply) = whatsAppController.sendConfirmedMessage(draft)
+                        speakAndDisplayResponse(reply, "WHATSAPP_SENT")
                     }
                     is PendingConfirmationAction.SendSms -> {
                         val (_, reply) = phoneControl.sendSms(action.recipientOrNumber, action.message)
@@ -1244,11 +1526,130 @@ class NexorOrchestrator(
                 }
             } else if (isCancelled) {
                 if (reqId != null) actionRegistry.cancelAction(reqId)
-                speakAndDisplayResponse("Action cancelled.", "CANCELLED")
+                speakAndDisplayResponse("Action cancelled, Boss.", "CANCELLED")
             } else {
                 if (reqId != null) actionRegistry.cancelAction(reqId)
-                speakAndDisplayResponse("I didn't catch your confirmation. Action cancelled for security.", "CANCELLED")
+                speakAndDisplayResponse("I didn't catch your confirmation, Boss. Action cancelled for safety.", "CANCELLED")
             }
+        }
+    }
+
+    fun triggerProactiveCheckIn(manual: Boolean = false, hourOverride: Int? = null): ProactivePromptItem? {
+        val currentStatus = _assistantStatus.value
+        val result: ProactivePromptItem? = kotlinx.coroutines.runBlocking {
+            val settings = preferencesRepository.settingsFlow.first()
+            if (!manual) {
+                val timing = proactiveEngine.evaluateTiming(
+                    settings = settings,
+                    context = context,
+                    visualState = currentStatus.visualState,
+                    lastUserInteractionMs = lastUserInteractionMs,
+                    hourOfDayOverride = hourOverride
+                )
+                if (!timing.allowed) return@runBlocking null
+            }
+            val item = proactiveEngine.generateNextPrompt(settings, preferIdleCuriosity = manual)
+            _assistantStatus.value = _assistantStatus.value.copy(proactivePrompt = item)
+            if (manual || settings.proactiveDeliveryMode == "VOICE_AND_TEXT") {
+                speakAndDisplayResponse(item.message, "PROACTIVE_CONVERSATION")
+            } else if (settings.conversationMemoryEnabled) {
+                chatRepository.addMessage(sender = "NEXOR", message = item.message, isVoice = false, intentAction = "PROACTIVE_CONVERSATION")
+            }
+            item
+        }
+        return result
+    }
+
+    fun dismissProactivePrompt() {
+        _assistantStatus.value = _assistantStatus.value.copy(proactivePrompt = null)
+    }
+
+    fun draftWhatsAppReplyForSender(
+        senderName: String,
+        userIntent: String = "",
+        tone: WhatsAppReplyTone? = null,
+        showDraftOnly: Boolean = false
+    ) {
+        scope.launch {
+            val settings = preferencesRepository.settingsFlow.first()
+            val resolvedTone = tone ?: WhatsAppReplyTone.fromString(settings.preferredWhatsappReplyTone)
+            val incomingContext = whatsAppController.getLatestUnreadContextForSender(senderName)
+            val craftedText = multiProviderAiEngine.draftSmartWhatsAppReply(
+                recipient = senderName,
+                incomingContext = incomingContext,
+                rawUserIntent = userIntent,
+                tone = resolvedTone,
+                settings = settings
+            )
+            val draft = whatsAppController.prepareDraft(senderName, craftedText, resolvedTone)
+            contextManager.recordWhatsAppThread(sender = draft.recipient, incomingContext = incomingContext, draft = draft.text, tone = resolvedTone)
+
+            if (showDraftOnly) {
+                speakAndDisplayResponse(
+                    "Boss, here's a ${resolvedTone.label.lowercase()} draft for ${draft.recipient} (not sent):\n\"${draft.text}\"",
+                    "WHATSAPP_DRAFT_PREVIEW"
+                )
+                return@launch
+            }
+
+            val pending = PendingConfirmationAction.SendWhatsAppMessage(
+                recipientOrGroup = draft.recipient,
+                message = draft.text,
+                replyTone = resolvedTone.name,
+                hasRemoteInput = draft.hasRemoteInput,
+                notificationKey = draft.notificationKey
+            )
+            val reqResult = actionRegistry.createActionRequest(
+                actionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                parameters = pending.parameters,
+                actionTitle = pending.actionTitle,
+                targetRecipient = pending.targetRecipient,
+                actionContent = pending.actionContent,
+                consequences = pending.consequences
+            )
+            currentActionRequestId = reqResult.getOrNull()?.requestId
+            pendingAction = pending
+            _assistantStatus.value = _assistantStatus.value.copy(
+                lastActionId = ActionRegistry.ACTION_SEND_WHATSAPP,
+                lastActionStatus = "PENDING_APPROVAL",
+                pendingAction = pending
+            )
+            speakAndDisplayResponse(
+                "Boss, I drafted this ${resolvedTone.label.lowercase()} reply for ${draft.recipient}: \"${draft.text}\". Ready whenever you confirm!",
+                "WHATSAPP_SEND"
+            )
+        }
+    }
+
+    fun analyzeSelectedWhatsAppPhoto(
+        uriString: String,
+        senderName: String = "",
+        userQuestion: String = ""
+    ) {
+        scope.launch {
+            val settings = preferencesRepository.settingsFlow.first()
+            val bitmap = whatsAppController.loadAccessibleBitmap(uriString)
+            if (bitmap == null) {
+                speakAndDisplayResponse(
+                    "Boss, I couldn't read that photo file cleanly — Android restricted access or the file couldn't be decoded.",
+                    "WHATSAPP_IMAGE_UNAVAILABLE"
+                )
+                return@launch
+            }
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.PROCESSING,
+                statusMessage = "Inspecting selected photo…"
+            )
+            val (ok, analysis) = multiProviderAiEngine.analyzeWhatsAppImage(
+                bitmap = bitmap,
+                senderName = senderName,
+                userQuestion = userQuestion,
+                settings = settings
+            )
+            if (senderName.isNotBlank()) {
+                contextManager.recordWhatsAppThread(sender = senderName, incomingContext = analysis)
+            }
+            speakAndDisplayResponse(analysis, if (ok) "WHATSAPP_IMAGE_ANALYSIS" else "WHATSAPP_IMAGE_FALLBACK")
         }
     }
 
@@ -1256,7 +1657,7 @@ class NexorOrchestrator(
         val current = pendingAction ?: return
         val updated = when (current) {
             is PendingConfirmationAction.SendWhatsAppMessage ->
-                PendingConfirmationAction.SendWhatsAppMessage(newRecipient.trim(), newMessage.trim())
+                current.copy(recipientOrGroup = newRecipient.trim(), message = newMessage.trim())
             is PendingConfirmationAction.SendSms ->
                 PendingConfirmationAction.SendSms(newRecipient.trim(), newMessage.trim())
             is PendingConfirmationAction.CallContact ->

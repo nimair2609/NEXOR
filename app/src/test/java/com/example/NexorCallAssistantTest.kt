@@ -604,7 +604,12 @@ class NexorCallAssistantTest {
         composeTestRule.onNodeWithTag("manual_call_note_body").performTextInput("Appointment confirmed for 5 PM")
         composeTestRule.onNodeWithTag("save_manual_call_note_button").performClick()
 
-        composeTestRule.waitForIdle()
+        composeTestRule.waitUntil(timeoutMillis = 3_000L) {
+            runCatching {
+                composeTestRule.onNodeWithText("Doctor Clinic").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
         composeTestRule.onNodeWithText("Doctor Clinic").assertIsDisplayed()
     }
 }

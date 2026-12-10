@@ -1,6 +1,7 @@
 package com.example.engine.ai
 
 import com.example.engine.control.ContactMatch
+import com.example.engine.control.WhatsAppReplyTone
 import java.util.Locale
 
 sealed class PendingClarification {
@@ -16,6 +17,16 @@ sealed class PendingClarification {
         val pendingMessage: String? = null,
         val candidates: List<ContactMatch>
     ) : PendingClarification()
+
+    data class WhatsAppReadSelection(
+        val senderNames: List<String>
+    ) : PendingClarification()
+
+    data class WhatsAppPhotoCheck(
+        val senderName: String,
+        val notificationKey: String? = null,
+        val mediaUriString: String? = null
+    ) : PendingClarification()
 }
 
 enum class ClarificationDecision {
@@ -25,9 +36,9 @@ enum class ClarificationDecision {
 }
 
 /**
- * Lightweight short-term JARVIS working memory for multi-turn dialogue continuity:
- * resolves pronouns/references ("him", "her", "that app", "previous song", "tomorrow")
- * and handles pending clarification / contact disambiguation turns cleanly.
+ * Lightweight short-term working memory for multi-turn dialogue continuity:
+ * resolves pronouns/references ("him", "her", "that app", "reply to Rahul", "make it more friendly")
+ * and handles pending clarification / WhatsApp reply refinement turns cleanly.
  */
 class ConversationContextManager {
     @Volatile
@@ -51,6 +62,22 @@ class ConversationContextManager {
         private set
 
     @Volatile
+    var lastWhatsAppSender: String? = null
+        private set
+
+    @Volatile
+    var lastWhatsAppIncomingContext: String? = null
+        private set
+
+    @Volatile
+    var lastWhatsAppDraft: String? = null
+        private set
+
+    @Volatile
+    var lastWhatsAppTone: WhatsAppReplyTone = WhatsAppReplyTone.FRIENDLY
+        private set
+
+    @Volatile
     var pendingClarification: PendingClarification? = null
         private set
 
@@ -71,6 +98,29 @@ class ConversationContextManager {
         if (query.isNotBlank()) lastSearchQuery = query.trim()
     }
 
+    fun recordWhatsAppThread(
+        sender: String,
+        incomingContext: String? = null,
+        draft: String? = null,
+        tone: WhatsAppReplyTone = lastWhatsAppTone
+    ) {
+        if (sender.isNotBlank()) {
+            lastWhatsAppSender = sender.trim()
+            lastContactName = sender.trim()
+        }
+        if (!incomingContext.isNullOrBlank()) {
+            lastWhatsAppIncomingContext = incomingContext.trim()
+        }
+        if (draft != null) {
+            lastWhatsAppDraft = draft.trim()
+        }
+        lastWhatsAppTone = tone
+    }
+
+    fun clearWhatsAppDraft() {
+        lastWhatsAppDraft = null
+    }
+
     fun setClarification(clarification: PendingClarification?) {
         pendingClarification = clarification
     }
@@ -85,7 +135,7 @@ class ConversationContextManager {
             .trim()
         val yesTokens = setOf(
             "yes", "yeah", "yep", "sure", "ok", "okay", "please", "do it",
-            "yes please", "haan", "ha", "ji", "theek hai", "karo", "kar do",
+            "yes please", "read them", "read it", "haan", "ha", "ji", "theek hai", "karo", "kar do",
             "হ্যাঁ", "বেশ", "ঠিক আছে"
         )
         val noTokens = setOf(
@@ -115,10 +165,15 @@ class ConversationContextManager {
             }
         }
 
-        lastContactName?.let { contact ->
+        val recentPerson = lastWhatsAppSender ?: lastContactName
+        recentPerson?.let { contact ->
             resolved = resolved.replace(
                 Regex("\\b(?:call|dial|phone|ring)\\s+(?:him|her|them)\\b", RegexOption.IGNORE_CASE),
                 "call $contact"
+            )
+            resolved = resolved.replace(
+                Regex("\\b(?:reply\\s+to)\\s+(?:him|her|them)\\b", RegexOption.IGNORE_CASE),
+                "reply to $contact"
             )
             resolved = resolved.replace(
                 Regex("\\b(?:message|text|tell)\\s+(?:him|her|them)\\b", RegexOption.IGNORE_CASE),
@@ -145,7 +200,6 @@ class ConversationContextManager {
         if (candidates.isEmpty()) return null
         val clean = input.lowercase(Locale.ROOT).trim()
 
-        // Numeric or ordinal selection
         val ordinalMap = mapOf(
             "1" to 0, "first" to 0, "first one" to 0, "1st" to 0, "pehla" to 0,
             "2" to 1, "second" to 1, "second one" to 1, "2nd" to 1, "doosra" to 1,
@@ -159,7 +213,6 @@ class ConversationContextManager {
             return candidates.getOrNull(idx)
         }
 
-        // Exact or partial display-name / number match
         return candidates.firstOrNull { c ->
             val nameLower = c.displayName.lowercase(Locale.ROOT)
             nameLower == clean ||
@@ -173,6 +226,9 @@ class ConversationContextManager {
         val parts = mutableListOf<String>()
         lastAppName?.let { parts.add("Last app discussed/opened: $it") }
         lastContactName?.let { parts.add("Last contact mentioned: $it") }
+        lastWhatsAppSender?.let { parts.add("Active WhatsApp conversation sender: $it") }
+        lastWhatsAppIncomingContext?.let { parts.add("Latest unread WhatsApp preview from $lastWhatsAppSender: ${it.take(180)}") }
+        lastWhatsAppDraft?.let { parts.add("Current WhatsApp draft (${lastWhatsAppTone.label}): $it") }
         lastMusicQuery?.let { parts.add("Last music query: $it") }
         lastSearchQuery?.let { parts.add("Last live search topic: $it") }
         return if (parts.isEmpty()) "" else "Recent Short-Term Context:\n" + parts.joinToString("\n")
