@@ -334,10 +334,21 @@ class TextToSpeechManager(
             tts?.setSpeechRate(lastSpeechRate.coerceIn(0.5f, 2.0f))
             tts?.setPitch(lastSpeechPitch.coerceIn(0.5f, 2.0f))
 
-            if (!lastVoiceName.isNullOrBlank()) {
-                val matchedVoice = getAvailableVoices().firstOrNull { it.name == lastVoiceName }
+            val voiceToMatch = lastVoiceName
+            if (!voiceToMatch.isNullOrBlank()) {
+                val available = getAvailableVoices()
+                val matchedVoice = available.firstOrNull { 
+                    it.name.equals(voiceToMatch, ignoreCase = true) || 
+                    it.name.contains(voiceToMatch, ignoreCase = true) 
+                } ?: available.firstOrNull { 
+                    it.locale.toLanguageTag().equals(lastLanguageCode, ignoreCase = true) 
+                }
                 if (matchedVoice != null) {
                     tts?.voice = matchedVoice
+                    Log.d(TAG, "Applied TTS voice: ${matchedVoice.name} (locale=${matchedVoice.locale})")
+                } else if (available.isNotEmpty()) {
+                    tts?.voice = available.first()
+                    Log.w(TAG, "Voice '$voiceToMatch' not found; fell back to ${available.first().name}")
                 }
             }
 
@@ -388,6 +399,23 @@ class TextToSpeechManager(
     }
 
     fun isPaused(): Boolean = isPaused
+
+    fun setVoice(voiceName: String?) {
+        lastVoiceName = voiceName
+        if (isInitialized && tts != null && !voiceName.isNullOrBlank()) {
+            val available = getAvailableVoices()
+            val matched = available.firstOrNull { 
+                it.name.equals(voiceName, ignoreCase = true) || 
+                it.name.contains(voiceName, ignoreCase = true) 
+            }
+            if (matched != null) {
+                tts?.voice = matched
+                Log.d(TAG, "Successfully applied voice change: ${matched.name}")
+            } else {
+                Log.w(TAG, "Voice name '$voiceName' not found among ${available.size} voices")
+            }
+        }
+    }
 
     fun getAvailableVoices(): List<Voice> {
         return try {

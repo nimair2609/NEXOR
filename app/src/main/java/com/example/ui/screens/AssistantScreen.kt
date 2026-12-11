@@ -107,6 +107,7 @@ import com.example.engine.search.InternetSearchEngine
 import com.example.engine.search.SearchResultItem
 import com.example.ui.components.AnimatedVoiceOrb
 import com.example.ui.components.AudioWaveformVisualizer
+import com.example.ui.components.EmotionalRobotAvatar
 import com.example.ui.components.cyberOutlinedTextFieldColors
 import com.example.ui.theme.NexorAmber
 import com.example.ui.theme.NexorBlack
@@ -132,6 +133,7 @@ fun AssistantScreen(
     val audioRms by viewModel.audioWaveRms.collectAsState()
     val recentMessages by viewModel.recentMessages.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val currentEmotion by viewModel.currentEmotion.collectAsState()
     val uriHandler = LocalUriHandler.current
 
     var inputText by remember { mutableStateOf("") }
@@ -335,12 +337,22 @@ fun AssistantScreen(
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            AnimatedVoiceOrb(
-                                visualState = status.visualState,
-                                audioRms = audioRms,
-                                orbSize = 220.dp,
-                                onClick = { viewModel.onOrbTapped() }
-                            )
+                            if (settings.emotionalAvatarEnabled) {
+                                EmotionalRobotAvatar(
+                                    emotion = currentEmotion,
+                                    visualState = status.visualState,
+                                    audioRms = audioRms,
+                                    avatarSize = 220.dp,
+                                    modifier = Modifier.clickable { viewModel.onOrbTapped() }
+                                )
+                            } else {
+                                AnimatedVoiceOrb(
+                                    visualState = status.visualState,
+                                    audioRms = audioRms,
+                                    orbSize = 220.dp,
+                                    onClick = { viewModel.onOrbTapped() }
+                                )
+                            }
 
                             if (status.visualState == AssistantVisualState.LISTENING ||
                                 status.visualState == AssistantVisualState.SPEAKING
@@ -454,12 +466,22 @@ fun AssistantScreen(
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            AnimatedVoiceOrb(
-                                visualState = status.visualState,
-                                audioRms = audioRms,
-                                orbSize = 104.dp,
-                                onClick = { viewModel.onOrbTapped() }
-                            )
+                            if (settings.emotionalAvatarEnabled) {
+                                EmotionalRobotAvatar(
+                                    emotion = currentEmotion,
+                                    visualState = status.visualState,
+                                    audioRms = audioRms,
+                                    avatarSize = 104.dp,
+                                    modifier = Modifier.clickable { viewModel.onOrbTapped() }
+                                )
+                            } else {
+                                AnimatedVoiceOrb(
+                                    visualState = status.visualState,
+                                    audioRms = audioRms,
+                                    orbSize = 104.dp,
+                                    onClick = { viewModel.onOrbTapped() }
+                                )
+                            }
                             if (status.visualState == AssistantVisualState.LISTENING ||
                                 status.visualState == AssistantVisualState.SPEAKING
                             ) {

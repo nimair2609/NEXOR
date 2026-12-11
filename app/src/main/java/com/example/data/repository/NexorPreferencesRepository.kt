@@ -97,7 +97,14 @@ data class NexorSettings(
     val realTimeNotificationVoiceAnnounce: Boolean = true,
     val readNotificationsOnLockscreen: Boolean = false,
     val respectDndForNotifications: Boolean = true,
-    val confirmSensitiveReplies: Boolean = true
+    val confirmSensitiveReplies: Boolean = true,
+    val emotionalAvatarEnabled: Boolean = true,
+    val facialExpressionsEnabled: Boolean = true,
+    val emotionalVoiceEnabled: Boolean = true,
+    val autoEmotionalReactionsEnabled: Boolean = true,
+    val speakingAnimationEnabled: Boolean = true,
+    val emotionIntensity: String = "MEDIUM",
+    val personalityStyle: String = "BALANCED"
 ) {
     val approvedNotificationPackages: Set<String>
         get() = approvedNotificationPackagesCsv
@@ -197,6 +204,13 @@ class NexorPreferencesRepository(
         val READ_NOTIF_ON_LOCKSCREEN = booleanPreferencesKey("read_notif_on_lockscreen")
         val RESPECT_DND_FOR_NOTIF = booleanPreferencesKey("respect_dnd_for_notif")
         val CONFIRM_SENSITIVE_REPLIES = booleanPreferencesKey("confirm_sensitive_replies")
+        val EMOTIONAL_AVATAR_ENABLED = booleanPreferencesKey("emotional_avatar_enabled")
+        val FACIAL_EXPRESSIONS_ENABLED = booleanPreferencesKey("facial_expressions_enabled")
+        val EMOTIONAL_VOICE_ENABLED = booleanPreferencesKey("emotional_voice_enabled")
+        val AUTO_EMOTIONAL_REACTIONS = booleanPreferencesKey("auto_emotional_reactions")
+        val SPEAKING_ANIMATION_ENABLED = booleanPreferencesKey("speaking_animation_enabled")
+        val EMOTION_INTENSITY = stringPreferencesKey("emotion_intensity")
+        val PERSONALITY_STYLE = stringPreferencesKey("personality_style")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -315,7 +329,18 @@ class NexorPreferencesRepository(
             realTimeNotificationVoiceAnnounce = prefs[Keys.REALTIME_NOTIF_VOICE_ANNOUNCE] ?: true,
             readNotificationsOnLockscreen = prefs[Keys.READ_NOTIF_ON_LOCKSCREEN] ?: false,
             respectDndForNotifications = prefs[Keys.RESPECT_DND_FOR_NOTIF] ?: true,
-            confirmSensitiveReplies = prefs[Keys.CONFIRM_SENSITIVE_REPLIES] ?: true
+            confirmSensitiveReplies = prefs[Keys.CONFIRM_SENSITIVE_REPLIES] ?: true,
+            emotionalAvatarEnabled = prefs[Keys.EMOTIONAL_AVATAR_ENABLED] ?: true,
+            facialExpressionsEnabled = prefs[Keys.FACIAL_EXPRESSIONS_ENABLED] ?: true,
+            emotionalVoiceEnabled = prefs[Keys.EMOTIONAL_VOICE_ENABLED] ?: true,
+            autoEmotionalReactionsEnabled = prefs[Keys.AUTO_EMOTIONAL_REACTIONS] ?: true,
+            speakingAnimationEnabled = prefs[Keys.SPEAKING_ANIMATION_ENABLED] ?: true,
+            emotionIntensity = (prefs[Keys.EMOTION_INTENSITY] ?: "MEDIUM").uppercase().let {
+                if (it in setOf("LOW", "MEDIUM", "HIGH")) it else "MEDIUM"
+            },
+            personalityStyle = (prefs[Keys.PERSONALITY_STYLE] ?: "BALANCED").uppercase().let {
+                if (it in setOf("FRIENDLY", "PLAYFUL", "PROFESSIONAL", "BALANCED")) it else "BALANCED"
+            }
         )
     }
 
@@ -650,6 +675,26 @@ class NexorPreferencesRepository(
             readOnLockscreen?.let { prefs[Keys.READ_NOTIF_ON_LOCKSCREEN] = it }
             respectDnd?.let { prefs[Keys.RESPECT_DND_FOR_NOTIF] = it }
             confirmSensitiveReplies?.let { prefs[Keys.CONFIRM_SENSITIVE_REPLIES] = it }
+        }
+    }
+
+    suspend fun updateEmotionalPersonality(
+        avatarEnabled: Boolean? = null,
+        facialExpressions: Boolean? = null,
+        emotionalVoice: Boolean? = null,
+        autoReactions: Boolean? = null,
+        speakingAnimation: Boolean? = null,
+        intensity: String? = null,
+        style: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            avatarEnabled?.let { prefs[Keys.EMOTIONAL_AVATAR_ENABLED] = it }
+            facialExpressions?.let { prefs[Keys.FACIAL_EXPRESSIONS_ENABLED] = it }
+            emotionalVoice?.let { prefs[Keys.EMOTIONAL_VOICE_ENABLED] = it }
+            autoReactions?.let { prefs[Keys.AUTO_EMOTIONAL_REACTIONS] = it }
+            speakingAnimation?.let { prefs[Keys.SPEAKING_ANIMATION_ENABLED] = it }
+            intensity?.let { prefs[Keys.EMOTION_INTENSITY] = it.uppercase().trim() }
+            style?.let { prefs[Keys.PERSONALITY_STYLE] = it.uppercase().trim() }
         }
     }
 

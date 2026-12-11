@@ -42,7 +42,9 @@ import com.example.service.NexorVoiceService
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
+import com.example.engine.ai.EmotionEngine
 import com.example.engine.ai.LiteRtLmEngine
+import com.example.engine.ai.NexorEmotion
 import com.example.engine.control.WhatsAppNotificationCache
 import com.example.engine.control.WhatsAppReplyTone
 import com.example.engine.control.WhatsAppSenderGroup
@@ -244,6 +246,10 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     val actionAuditLogs: StateFlow<List<com.example.engine.control.action.ActionAuditRecord>> = orchestrator.actionRegistry.auditLogs
 
+    private val emotionEngine = EmotionEngine()
+    private val _currentEmotion = MutableStateFlow(NexorEmotion.NEUTRAL)
+    val currentEmotion: StateFlow<NexorEmotion> = _currentEmotion.asStateFlow()
+
     private val _dialerRoleStatus = MutableStateFlow(dialerRoleManager.getStatus())
     val dialerRoleStatus: StateFlow<DialerRoleStatus> = _dialerRoleStatus.asStateFlow()
 
@@ -372,8 +378,32 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     fun submitTextCommand(text: String) {
         if (text.isBlank()) return
         viewModelScope.launch {
+            val analysis = emotionEngine.analyze(text)
+            _currentEmotion.value = analysis.emotion
             orchestrator.stopManualListening()
             orchestrator.processCommand(text, isVoice = false)
+        }
+    }
+
+    fun updateEmotionalPersonality(
+        avatarEnabled: Boolean? = null,
+        facialExpressions: Boolean? = null,
+        emotionalVoice: Boolean? = null,
+        autoReactions: Boolean? = null,
+        speakingAnimation: Boolean? = null,
+        intensity: String? = null,
+        style: String? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateEmotionalPersonality(
+                avatarEnabled = avatarEnabled,
+                facialExpressions = facialExpressions,
+                emotionalVoice = emotionalVoice,
+                autoReactions = autoReactions,
+                speakingAnimation = speakingAnimation,
+                intensity = intensity,
+                style = style
+            )
         }
     }
 
@@ -1413,7 +1443,15 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateTtsVoiceName(voiceName: String) {
-        viewModelScope.launch { prefsRepo.updateTtsVoiceName(voiceName) }
+        viewModelScope.launch { 
+            prefsRepo.updateTtsVoiceName(voiceName)
+            orchestrator.ttsManager?.setVoice(voiceName.ifBlank { null })
+            privacyAuditRepo?.logEvent("TTS_VOICE_UPDATED", "Updated Android TTS voice preference to $voiceName")
+        }
+    }
+
+    fun getAvailableAndroidVoices(): List<android.speech.tts.Voice> {
+        return orchestrator.ttsManager?.getAvailableVoices() ?: emptyList()
     }
 
     fun updateTtsProvider(provider: String) {

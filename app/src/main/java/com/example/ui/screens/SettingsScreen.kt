@@ -154,6 +154,7 @@ fun SettingsScreen(
     var elevenLabsBackendUrlInput by remember(settings.elevenLabsBackendUrl) { mutableStateOf(settings.elevenLabsBackendUrl) }
     var elevenLabsVoiceIdInput by remember(settings.elevenLabsVoiceId) { mutableStateOf(settings.elevenLabsVoiceId) }
     var testModelPromptInput by remember { mutableStateOf("Explain what makes Gemma 3 1B special in 2 sentences.") }
+    val androidVoices = remember { viewModel.getAvailableAndroidVoices() }
 
     val modelPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -1519,6 +1520,91 @@ fun SettingsScreen(
                     }
                 }
 
+                if (settings.ttsProvider.equals("ANDROID_TTS", ignoreCase = true)) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    CyberSectionHeader(
+                        title = "Android Voice Settings (NekoSpeak / System)",
+                        icon = Icons.Default.RecordVoiceOver,
+                        badgeText = "${androidVoices.size} Voices Available"
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Select your preferred installed system voice (such as NekoSpeak male voice). NEXOR will use it for all offline speech.",
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    var voiceInput by remember(settings.ttsVoiceName) { mutableStateOf(settings.ttsVoiceName) }
+                    OutlinedTextField(
+                        value = voiceInput,
+                        onValueChange = { 
+                            voiceInput = it
+                            viewModel.updateTtsVoiceName(it)
+                        },
+                        label = { Text("Selected Voice Identifier / Name") },
+                        placeholder = { Text("e.g. NekoSpeak Male or en-in-x-...-local") },
+                        singleLine = true,
+                        colors = textFieldColors,
+                        modifier = Modifier.fillMaxWidth().testTag("android_voice_name_input")
+                    )
+
+                    if (androidVoices.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Discovered system voices (${androidVoices.size}):",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            androidVoices.take(12).forEach { v ->
+                                val isChosen = voiceInput.equals(v.name, ignoreCase = true)
+                                Surface(
+                                    color = if (isChosen) colorScheme.primary.copy(alpha = 0.2f) else colorScheme.surface,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (isChosen) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            voiceInput = v.name
+                                            viewModel.updateTtsVoiceName(v.name)
+                                            Toast.makeText(context, "Selected voice: ${v.name}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = "${v.name.take(28)} (${v.locale})",
+                                        fontSize = 10.sp,
+                                        color = if (isChosen) colorScheme.primary else colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            viewModel.previewVoice("Namaste! This is a test of your selected Android voice.")
+                            Toast.makeText(context, "Testing Android voice preview...", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("test_android_voice_btn")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Test Selected Android Voice", fontWeight = FontWeight.Bold)
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(14.dp))
 
                 // Sliders
@@ -1768,6 +1854,142 @@ fun SettingsScreen(
                         Text(text = "Stop", fontSize = 12.sp, maxLines = 1)
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 3B. Emotional Personality & Robot Avatar Card
+            CyberCommandCard(modifier = Modifier.testTag("emotional_personality_card")) {
+                CyberSectionHeader(
+                    title = "EMOTIONAL PERSONALITY & ROBOT AVATAR",
+                    icon = Icons.Default.AutoAwesome,
+                    badgeText = "LIVE EMOTION AI",
+                    badgeColor = NexorNeonGreen
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(text = "Emotional Robot Avatar", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(text = "Display animated white robot assistant face with glowing cyan eyes", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.emotionalAvatarEnabled,
+                        onCheckedChange = { viewModel.updateEmotionalPersonality(avatarEnabled = it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("switch_emotional_avatar")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(text = "Dynamic Facial Expressions", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(text = "Change robot eye shapes based on sentiment (Happy, Sad, Angry, Surprised)", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.facialExpressionsEnabled,
+                        onCheckedChange = { viewModel.updateEmotionalPersonality(facialExpressions = it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("switch_facial_expressions")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(text = "Emotional Voice Modulation", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(text = "Adjust pitch and speech delivery pace dynamically for empathy", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.emotionalVoiceEnabled,
+                        onCheckedChange = { viewModel.updateEmotionalPersonality(emotionalVoice = it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("switch_emotional_voice")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(text = "Auto Emotional Reactions", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(text = "Automatically analyze user messages and express empathetic reactions", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.autoEmotionalReactionsEnabled,
+                        onCheckedChange = { viewModel.updateEmotionalPersonality(autoReactions = it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("switch_auto_emotional_reactions")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(text = "Speaking Pulse & Bobbing Animation", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
+                        Text(text = "Animate robot floating bob and speech audio wave pulse", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    }
+                    Switch(
+                        checked = settings.speakingAnimationEnabled,
+                        onCheckedChange = { viewModel.updateEmotionalPersonality(speakingAnimation = it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = colorScheme.onPrimary, checkedTrackColor = colorScheme.primary),
+                        modifier = Modifier.testTag("switch_speaking_animation")
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                CyberDropdownSelector(
+                    label = "Emotion Intensity",
+                    selectedValue = settings.emotionIntensity,
+                    options = listOf(
+                        "LOW" to "Low (Subtle expressions)",
+                        "MEDIUM" to "Medium (Standard expression)",
+                        "HIGH" to "High (Expressive & Energetic)"
+                    ),
+                    onOptionSelected = { viewModel.updateEmotionalPersonality(intensity = it) },
+                    anchorTestTag = "emotion_intensity_dropdown"
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                CyberDropdownSelector(
+                    label = "Personality Style",
+                    selectedValue = settings.personalityStyle,
+                    options = listOf(
+                        "BALANCED" to "Balanced (Jarvis / Professional & Warm)",
+                        "FRIENDLY" to "Friendly (Caring & Supportive)",
+                        "PLAYFUL" to "Playful (Witty & Humorous)",
+                        "PROFESSIONAL" to "Professional (Precise & Direct)"
+                    ),
+                    onOptionSelected = { viewModel.updateEmotionalPersonality(style = it) },
+                    anchorTestTag = "personality_style_dropdown"
+                )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
