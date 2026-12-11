@@ -10,6 +10,7 @@ import com.example.alarm.NexorAlarmScheduler
 import com.example.alarm.TimeParseResult
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
+import com.example.data.model.LatencyMetrics
 import com.example.data.model.PendingConfirmationAction
 import com.example.data.repository.AlarmReminderRepository
 import com.example.data.repository.ChatRepository
@@ -21,11 +22,15 @@ import com.example.data.repository.PrivacyAuditRepository
 import com.example.data.repository.VoiceAuthRepository
 import com.example.engine.ai.ClarificationDecision
 import com.example.engine.ai.ConversationContextManager
+import com.example.engine.ai.EmotionEngine
+import com.example.engine.ai.EmotionResult
+import com.example.engine.ai.FastResponseEngine
 import com.example.engine.ai.GeminiToolExecutor
 import com.example.engine.ai.IntentPlannerEngine
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.ai.LocalIntentFallbackEngine
 import com.example.engine.ai.MultiProviderAiEngine
+import com.example.engine.ai.NexorEmotion
 import com.example.engine.ai.PendingClarification
 import com.example.engine.ai.PlannerDecision
 import com.example.engine.ai.ToolExecutionFeedback
@@ -71,12 +76,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class NexorOrchestrator(
@@ -156,10 +163,23 @@ class NexorOrchestrator(
     val contextManager = ConversationContextManager()
     val proactiveEngine = ProactiveCompanionEngine()
     val emotionalMentorEngine = EmotionalMentorEngine()
+    val fastResponseEngine = FastResponseEngine()
+    val emotionEngine = EmotionEngine()
     private val cryptoManager = NexorCryptoManager()
     private val recentUserUtterances = ArrayDeque<String>()
     @Volatile
     private var lastUserInteractionMs: Long = 0L
+
+    @Volatile
+    private var latestSettings: NexorSettings? = null
+
+    private suspend fun getSettingsFast(): NexorSettings =
+        latestSettings ?: preferencesRepository.settingsFlow.first().also { latestSettings = it }
+
+    private fun totalTtsCacheHits(): Int = elevenLabsTts.cacheHits + sarvamTts.cacheHits
+
+    private val _currentEmotion = MutableStateFlow(NexorEmotion.NEUTRAL)
+    val currentEmotion: StateFlow<NexorEmotion> = _currentEmotion.asStateFlow()
 
     private val _assistantStatus = MutableStateFlow(AssistantStatus())
     val assistantStatus: StateFlow<AssistantStatus> = _assistantStatus.asStateFlow()
@@ -329,6 +349,7 @@ class NexorOrchestrator(
 
         scope.launch {
             preferencesRepository.settingsFlow.collect { settings ->
+                latestSettings = settings
                 approvalEngine.updatePolicy(
                     TaskApprovalPolicy(
                         askBeforeAnsweringCalls = settings.askBeforeAnsweringCalls,
@@ -387,7 +408,7 @@ class NexorOrchestrator(
         // Module 1: Real-time Notification Voice Announcement Flow
         scope.launch {
             NotificationAssistantEngine.incomingEvents.collect { event ->
-                val settings = preferencesRepository.settingsFlow.first()
+                val settings = getSettingsFast()
                 val decision = NotificationAssistantEngine.evaluateAnnouncementPolicy(context, event, settings)
                 if (!decision.shouldAnnounce) return@collect
                 if (isInCallMode || isAnyTtsSpeaking() ||
@@ -408,7 +429,7 @@ class NexorOrchestrator(
     private fun handleWakeWordTrigger(phrase: String, features: AudioFeatures) {
         scope.launch(Dispatchers.Main) {
             if (!hasRecordAudioPermission()) return@launch
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             if (settings.emergencyMicMute) return@launch
 
             if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
@@ -470,7 +491,7 @@ class NexorOrchestrator(
                 return@launch
             }
 
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             if (settings.emergencyMicMute) return@launch
 
             waitingTransitionJob?.cancel()
@@ -503,7 +524,7 @@ class NexorOrchestrator(
                 onResult("")
                 return@launch
             }
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             if (settings.emergencyMicMute) {
                 onResult("")
                 return@launch
@@ -638,7 +659,7 @@ class NexorOrchestrator(
     fun replayMessage(text: String) {
         if (text.isBlank()) return
         scope.launch(Dispatchers.Main) {
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             speechRecognizer?.stopListening()
             pauseWakeWordListening()
             waitingTransitionJob?.cancel()
@@ -714,7 +735,7 @@ class NexorOrchestrator(
             }
             if (trailing.isBlank()) {
                 scope.launch(Dispatchers.Main) {
-                    val settings = preferencesRepository.settingsFlow.first()
+                    val settings = getSettingsFast()
                     val ack = when (resolveSttLanguage(settings)) {
                         "bn-IN" -> "হ্যাঁ, বলুন।"
                         "hi-IN" -> "Haan, boliye."
@@ -744,8 +765,15 @@ class NexorOrchestrator(
         lastCommandTimestampMs = now
         activeCommandJob?.cancel()
 
-        activeCommandJob = scope.launch(Dispatchers.Main) {
-            val settings = preferencesRepository.settingsFlow.first()
+        activeCommandJob = scope.launch(Dispatchers.Default) {
+            val turnStartTime = System.currentTimeMillis()
+            val sttLatencyMs = if (isVoice) (speechRecognizer?.lastSttLatencyMs ?: 0L) else 0L
+            val settings = getSettingsFast()
+
+            // Parallel emotion detection — runs concurrently while planner/AI resolves response
+            val emotionDeferred = async(Dispatchers.Default) {
+                emotionEngine.analyze(cleanCommand)
+            }
 
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.PROCESSING,
@@ -757,7 +785,15 @@ class NexorOrchestrator(
             )
 
             if (settings.conversationMemoryEnabled) {
-                chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = isVoice)
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        chatRepository.addMessage(sender = "USER", message = cleanCommand, isVoice = isVoice)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Skipped async user chat persistence: ${e.message}")
+                    }
+                }
             }
 
             lastUserInteractionMs = System.currentTimeMillis()
@@ -776,8 +812,10 @@ class NexorOrchestrator(
             // 0. Check for active proactive topic follow-up ("Why?", "Yes tell me", etc.)
             val proactiveFollowUp = proactiveEngine.getFollowUpForUserReply(cleanCommand)
             if (proactiveFollowUp != null) {
+                val em = emotionDeferred.await()
+                _currentEmotion.value = em.emotion
                 _assistantStatus.value = _assistantStatus.value.copy(proactivePrompt = null)
-                speakAndDisplayResponse(proactiveFollowUp, "PROACTIVE_FOLLOWUP")
+                speakAndDisplayResponse(proactiveFollowUp, "PROACTIVE_FOLLOWUP", emotionResult = em)
                 return@launch
             }
 
@@ -816,6 +854,44 @@ class NexorOrchestrator(
                 resolvedCommand = "play $lastMusic"
             }
 
+            // 1d. Fast Response Engine (<5ms zero-network conversational path for everyday greetings/acks)
+            val fastReply = fastResponseEngine.tryGenerateFastReply(resolvedCommand, settings)
+            if (fastReply != null) {
+                val analyzed = emotionDeferred.await()
+                val effectiveEmotion = if (analyzed.emotion != NexorEmotion.NEUTRAL) analyzed else analyzed.copy(
+                    emotion = fastReply.emotion,
+                    facialExpression = fastReply.emotion.name
+                )
+                _currentEmotion.value = effectiveEmotion.emotion
+                val latency = (System.currentTimeMillis() - turnStartTime).coerceAtLeast(1L)
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    lastInferenceLatencyMs = latency,
+                    lastActionId = fastReply.category,
+                    lastActionStatus = "FAST_PATH",
+                    latencyMetrics = LatencyMetrics(
+                        sttLatencyMs = sttLatencyMs,
+                        aiFirstTokenLatencyMs = latency,
+                        aiTotalLatencyMs = latency,
+                        ttsFirstAudioLatencyMs = _assistantStatus.value.latencyMetrics.ttsFirstAudioLatencyMs,
+                        ttsTotalLatencyMs = _assistantStatus.value.latencyMetrics.ttsTotalLatencyMs,
+                        endToEndLatencyMs = latency,
+                        lastResponseRoute = fastReply.category,
+                        cachedTtsHits = totalTtsCacheHits()
+                    )
+                )
+                speakAndDisplayResponse(
+                    responseText = fastReply.text,
+                    actionType = fastReply.category,
+                    emotionResult = effectiveEmotion,
+                    turnStartTimeMs = turnStartTime,
+                    sttLatencyMs = sttLatencyMs,
+                    aiFirstTokenMs = latency,
+                    aiTotalMs = latency,
+                    responseRoute = fastReply.category
+                )
+                return@launch
+            }
+
             // 2. Universal Multilingual Intent Planner -> TaskExecutor + Fallback to LocalIntentFallbackEngine
             val startTime = System.currentTimeMillis()
             val memories = memoryRepository.getMemoriesSnapshot()
@@ -834,15 +910,29 @@ class NexorOrchestrator(
                             )
                         )
                     }
+                    val latency = System.currentTimeMillis() - startTime
+                    val em = emotionDeferred.await()
+                    _currentEmotion.value = em.emotion
                     _assistantStatus.value = _assistantStatus.value.copy(
-                        lastInferenceLatencyMs = System.currentTimeMillis() - startTime,
+                        lastInferenceLatencyMs = latency,
                         lastActionId = "TASK_CLARIFICATION",
                         lastActionStatus = "AWAITING_CLARIFICATION"
                     )
-                    speakAndDisplayResponse(plannerDecision.speechResponse, "TASK_CLARIFICATION")
+                    speakAndDisplayResponse(
+                        plannerDecision.speechResponse,
+                        "TASK_CLARIFICATION",
+                        emotionResult = em,
+                        turnStartTimeMs = turnStartTime,
+                        sttLatencyMs = sttLatencyMs,
+                        aiFirstTokenMs = latency,
+                        aiTotalMs = latency,
+                        responseRoute = "OFFLINE_PLANNER"
+                    )
                     return@launch
                 }
                 is PlannerDecision.PlanReady -> {
+                    val em = emotionDeferred.await()
+                    _currentEmotion.value = em.emotion
                     executePlanAndPublish(
                         plan = plannerDecision.plan,
                         settings = settings,
@@ -903,32 +993,54 @@ class NexorOrchestrator(
                     )
                 }
 
+                val em = emotionDeferred.await()
+                _currentEmotion.value = em.emotion
                 speakAndDisplayResponse(
                     responseText = localResult.speechResponse,
                     actionType = localResult.actionType,
-                    searchResultsJson = localResult.searchResultsJson
+                    searchResultsJson = localResult.searchResultsJson,
+                    emotionResult = em,
+                    turnStartTimeMs = turnStartTime,
+                    sttLatencyMs = sttLatencyMs,
+                    aiFirstTokenMs = latency,
+                    aiTotalMs = latency,
+                    responseRoute = "LOCAL_INTENT"
                 )
                 return@launch
             }
 
             // 2b. Idle Curiosity / Explicit Companion Initiation ("Nothing, just sitting", "Surprise me", "Ask me something")
             if (isIdleOrProactiveCuriosityRequest(lowerResolved)) {
+                val em = emotionDeferred.await()
+                _currentEmotion.value = em.emotion
                 val item = proactiveEngine.generateNextPrompt(settings, preferIdleCuriosity = true)
                 _assistantStatus.value = _assistantStatus.value.copy(
                     proactivePrompt = item,
                     lastActionId = "PROACTIVE_COMPANION",
                     lastActionStatus = "INITIATED"
                 )
-                speakAndDisplayResponse(item.message, "PROACTIVE_CONVERSATION")
+                speakAndDisplayResponse(item.message, "PROACTIVE_CONVERSATION", emotionResult = em)
                 return@launch
             }
 
-            // 3. Multi-Provider AI Engine (Sarvam, Firebase AI Logic Gemini, Offline Gemma 3, Offline Smart, Groq, Local Server)
+            // 3. Multi-Provider Streaming AI Engine (Sarvam, Gemini, Offline Gemma 3, Offline Smart, Groq, Local Server)
+            var streamedTtsBridge: StreamingTtsSessionBridge? = null
             try {
                 val chatHistory = if (settings.conversationMemoryEnabled) {
-                    chatRepository.getRecentMessagesList(8)
+                    chatRepository.getRecentMessagesList(6)
                 } else emptyList()
                 val contextSummary = contextManager.buildPromptContextSummary()
+                var aiFirstTokenMs = 0L
+
+                val currentEmotionSnapshot = emotionDeferred.await().also { _currentEmotion.value = it.emotion }
+                if (settings.spokenResponseEnabled) {
+                    streamedTtsBridge = createStreamingTtsBridge(
+                        settings = settings,
+                        emotionResult = currentEmotionSnapshot,
+                        turnStartTimeMs = turnStartTime,
+                        sttLatencyMs = sttLatencyMs
+                    )
+                }
 
                 if (settings.aiProvider.equals("GEMINI", ignoreCase = true)) {
                     val turn = multiProviderAiEngine.generateGeminiTurnWithTools(
@@ -946,6 +1058,12 @@ class NexorOrchestrator(
                                 aiConnectionState = "STREAMING",
                                 statusMessage = "NEXOR is responding…"
                             )
+                        },
+                        onSentenceReady = { sentence ->
+                            streamedTtsBridge?.enqueueSentence(sentence)
+                        },
+                        onFirstTokenLatencyMs = { ttft ->
+                            aiFirstTokenMs = ttft
                         }
                     )
 
@@ -967,6 +1085,11 @@ class NexorOrchestrator(
                         currentActionRequestId = reqResult.getOrNull()?.requestId
                     }
 
+                    val responseEmotion = emotionEngine.analyze(turn.responseText)
+                    if (responseEmotion.emotion != NexorEmotion.NEUTRAL) {
+                        _currentEmotion.value = responseEmotion.emotion
+                    }
+
                     _assistantStatus.value = _assistantStatus.value.copy(
                         streamingText = "",
                         lastInferenceLatencyMs = latency,
@@ -977,31 +1100,71 @@ class NexorOrchestrator(
                         lastAiError = turn.errorMessage
                     )
 
-                    speakAndDisplayResponse(
-                        responseText = turn.responseText,
-                        actionType = turn.actionId,
-                        searchResultsJson = turn.searchResultsJson
-                    )
+                    val streamedAlready = streamedTtsBridge?.hasEnqueuedAny == true && turn.pendingConfirmation == null
+                    if (streamedAlready) {
+                        finalizeStreamedResponse(
+                            bridge = streamedTtsBridge!!,
+                            responseText = turn.responseText,
+                            actionType = turn.actionId,
+                            searchResultsJson = turn.searchResultsJson,
+                            settings = settings,
+                            turnStartTimeMs = turnStartTime,
+                            sttLatencyMs = sttLatencyMs,
+                            aiFirstTokenMs = aiFirstTokenMs.takeIf { it > 0L } ?: latency,
+                            aiTotalMs = latency,
+                            responseRoute = "GEMINI_STREAM"
+                        )
+                    } else {
+                        streamedTtsBridge?.abortIfUnusedOrReplaced()
+                        speakAndDisplayResponse(
+                            responseText = turn.responseText,
+                            actionType = turn.actionId,
+                            searchResultsJson = turn.searchResultsJson,
+                            emotionResult = currentEmotionSnapshot,
+                            turnStartTimeMs = turnStartTime,
+                            sttLatencyMs = sttLatencyMs,
+                            aiFirstTokenMs = aiFirstTokenMs.takeIf { it > 0L } ?: latency,
+                            aiTotalMs = latency,
+                            responseRoute = "GEMINI"
+                        )
+                    }
                 } else {
-                    val aiResponse = if (settings.aiProvider.equals("OFFLINE_SMART", ignoreCase = true) &&
+                    val useLocalMentor = settings.aiProvider.equals("OFFLINE_SMART", ignoreCase = true) &&
                         (emotionalAssessment.detectedMoodTag in setOf("STRESSED", "TIRED", "DISCOURAGED") ||
                             emotionalMentorEngine.isMentorTopic(resolvedCommand))
-                    ) {
-                        emotionalMentorEngine.generateLocalMentorResponse(resolvedCommand, emotionalAssessment)
+
+                    val aiResponse = if (useLocalMentor) {
+                        val mentorText = emotionalMentorEngine.generateLocalMentorResponse(resolvedCommand, emotionalAssessment)
+                        aiFirstTokenMs = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+                        mentorText
                     } else {
-                        multiProviderAiEngine.generateResponse(
+                        multiProviderAiEngine.generateResponseStreaming(
                             userPrompt = resolvedCommand,
                             conversationHistory = chatHistory,
                             personalMemories = memories,
                             settings = settings,
                             recentSearchContext = lastSearchResults,
                             contextSummary = contextSummary,
-                            mentorGuidance = emotionalAssessment.mentorPromptGuidance
+                            mentorGuidance = emotionalAssessment.mentorPromptGuidance,
+                            onPartialToken = { partial ->
+                                _assistantStatus.value = _assistantStatus.value.copy(
+                                    streamingText = partial,
+                                    aiConnectionState = "STREAMING",
+                                    statusMessage = "NEXOR is responding…"
+                                )
+                            },
+                            onSentenceReady = { sentence ->
+                                streamedTtsBridge?.enqueueSentence(sentence)
+                            },
+                            onFirstTokenMs = { ttft ->
+                                aiFirstTokenMs = ttft
+                            }
                         )
                     }
                     val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
                     val parsedPlan = intentPlanner.parseStructuredPlan(aiResponse, resolvedCommand)
                     if (parsedPlan.plan != null) {
+                        streamedTtsBridge?.abortIfUnusedOrReplaced()
                         executePlanAndPublish(
                             plan = parsedPlan.plan,
                             settings = settings,
@@ -1013,6 +1176,7 @@ class NexorOrchestrator(
                     val directive = multiProviderAiEngine.parseAiActionDirective(aiResponse)
 
                     if (directive.toolName != null) {
+                        streamedTtsBridge?.abortIfUnusedOrReplaced()
                         val toolName = directive.toolName
                         val validation = multiProviderAiEngine.geminiAiEngine.validateToolArguments(toolName, directive.args)
                         if (validation.isSuccess) {
@@ -1060,7 +1224,13 @@ class NexorOrchestrator(
                             speakAndDisplayResponse(
                                 responseText = finalReply,
                                 actionType = feedback.actionId,
-                                searchResultsJson = feedback.searchResultsJson
+                                searchResultsJson = feedback.searchResultsJson,
+                                emotionResult = currentEmotionSnapshot,
+                                turnStartTimeMs = turnStartTime,
+                                sttLatencyMs = sttLatencyMs,
+                                aiFirstTokenMs = aiFirstTokenMs.takeIf { it > 0L } ?: latency,
+                                aiTotalMs = latency,
+                                responseRoute = "${settings.aiProvider}_TOOL"
                             )
                         } else {
                             val reason = validation.exceptionOrNull()?.message ?: "Unsafe or invalid tool arguments"
@@ -1077,6 +1247,10 @@ class NexorOrchestrator(
                     } else {
                         val actionTag = if (settings.aiProvider == "OFFLINE_GEMMA") "OFFLINE_GEMMA_RESPONSE" else "AI_CONVERSATION"
                         val cleanReply = directive.spokenText.ifBlank { aiResponse }
+                        val responseEmotion = emotionEngine.analyze(cleanReply)
+                        if (responseEmotion.emotion != NexorEmotion.NEUTRAL) {
+                            _currentEmotion.value = responseEmotion.emotion
+                        }
                         _assistantStatus.value = _assistantStatus.value.copy(
                             streamingText = "",
                             lastInferenceLatencyMs = latency,
@@ -1085,13 +1259,41 @@ class NexorOrchestrator(
                             aiConnectionState = "READY",
                             lastAiError = null
                         )
-                        speakAndDisplayResponse(cleanReply, actionTag)
+                        val routeLabel = "${settings.aiProvider}_STREAM"
+                        if (streamedTtsBridge?.hasEnqueuedAny == true) {
+                            finalizeStreamedResponse(
+                                bridge = streamedTtsBridge,
+                                responseText = cleanReply,
+                                actionType = actionTag,
+                                searchResultsJson = null,
+                                settings = settings,
+                                turnStartTimeMs = turnStartTime,
+                                sttLatencyMs = sttLatencyMs,
+                                aiFirstTokenMs = aiFirstTokenMs.takeIf { it > 0L } ?: latency,
+                                aiTotalMs = latency,
+                                responseRoute = routeLabel
+                            )
+                        } else {
+                            streamedTtsBridge?.abortIfUnusedOrReplaced()
+                            speakAndDisplayResponse(
+                                responseText = cleanReply,
+                                actionType = actionTag,
+                                emotionResult = currentEmotionSnapshot,
+                                turnStartTimeMs = turnStartTime,
+                                sttLatencyMs = sttLatencyMs,
+                                aiFirstTokenMs = aiFirstTokenMs.takeIf { it > 0L } ?: latency,
+                                aiTotalMs = latency,
+                                responseRoute = settings.aiProvider
+                            )
+                        }
                     }
                 }
             } catch (e: CancellationException) {
+                streamedTtsBridge?.abortIfUnusedOrReplaced()
                 _assistantStatus.value = _assistantStatus.value.copy(streamingText = "")
                 throw e
             } catch (e: Exception) {
+                streamedTtsBridge?.abortIfUnusedOrReplaced()
                 val safeError = cryptoManager.sanitizeErrorMessage(e, "Cloud AI unavailable")
                 val providerLabel = when (settings.aiProvider.uppercase(Locale.ROOT)) {
                     "SARVAM" -> "Sarvam AI"
@@ -1134,7 +1336,12 @@ class NexorOrchestrator(
                 )
                 speakAndDisplayResponse(
                     responseText = fallbackResponse,
-                    actionType = "OFFLINE_RESPONSE"
+                    actionType = "OFFLINE_RESPONSE",
+                    turnStartTimeMs = turnStartTime,
+                    sttLatencyMs = sttLatencyMs,
+                    aiFirstTokenMs = latency,
+                    aiTotalMs = latency,
+                    responseRoute = "OFFLINE_FALLBACK"
                 )
             }
         }
@@ -1991,30 +2198,35 @@ class NexorOrchestrator(
         }
     }
 
-    fun triggerProactiveCheckIn(manual: Boolean = false, hourOverride: Int? = null): ProactivePromptItem? {
+    suspend fun triggerProactiveCheckIn(manual: Boolean = false, hourOverride: Int? = null): ProactivePromptItem? {
         val currentStatus = _assistantStatus.value
-        val result: ProactivePromptItem? = kotlinx.coroutines.runBlocking {
-            val settings = preferencesRepository.settingsFlow.first()
-            if (!manual) {
-                val timing = proactiveEngine.evaluateTiming(
-                    settings = settings,
-                    context = context,
-                    visualState = currentStatus.visualState,
-                    lastUserInteractionMs = lastUserInteractionMs,
-                    hourOfDayOverride = hourOverride
-                )
-                if (!timing.allowed) return@runBlocking null
-            }
-            val item = proactiveEngine.generateNextPrompt(settings, preferIdleCuriosity = manual)
-            _assistantStatus.value = _assistantStatus.value.copy(proactivePrompt = item)
-            if (manual || settings.proactiveDeliveryMode == "VOICE_AND_TEXT") {
-                speakAndDisplayResponse(item.message, "PROACTIVE_CONVERSATION")
-            } else if (settings.conversationMemoryEnabled) {
-                chatRepository.addMessage(sender = "NEXOR", message = item.message, isVoice = false, intentAction = "PROACTIVE_CONVERSATION")
-            }
-            item
+        val settings = getSettingsFast()
+        if (!manual) {
+            val timing = proactiveEngine.evaluateTiming(
+                settings = settings,
+                context = context,
+                visualState = currentStatus.visualState,
+                lastUserInteractionMs = lastUserInteractionMs,
+                hourOfDayOverride = hourOverride
+            )
+            if (!timing.allowed) return null
         }
-        return result
+        val item = proactiveEngine.generateNextPrompt(settings, preferIdleCuriosity = manual)
+        _assistantStatus.value = _assistantStatus.value.copy(proactivePrompt = item)
+        if (manual || settings.proactiveDeliveryMode == "VOICE_AND_TEXT") {
+            speakAndDisplayResponse(item.message, "PROACTIVE_CONVERSATION")
+        } else if (settings.conversationMemoryEnabled) {
+            withContext(Dispatchers.IO) {
+                try {
+                    chatRepository.addMessage(sender = "NEXOR", message = item.message, isVoice = false, intentAction = "PROACTIVE_CONVERSATION")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Skipped proactive chat persistence: ${e.message}")
+                }
+            }
+        }
+        return item
     }
 
     fun dismissProactivePrompt() {
@@ -2028,7 +2240,7 @@ class NexorOrchestrator(
         showDraftOnly: Boolean = false
     ) {
         scope.launch {
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             val resolvedTone = tone ?: WhatsAppReplyTone.fromString(settings.preferredWhatsappReplyTone)
             val incomingContext = whatsAppController.getLatestUnreadContextForSender(senderName)
             val craftedText = multiProviderAiEngine.draftSmartWhatsAppReply(
@@ -2084,7 +2296,7 @@ class NexorOrchestrator(
         userQuestion: String = ""
     ) {
         scope.launch {
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             val bitmap = whatsAppController.loadAccessibleBitmap(uriString)
             if (bitmap == null) {
                 speakAndDisplayResponse(
@@ -2234,22 +2446,424 @@ class NexorOrchestrator(
         )
     }
 
+    private fun computeEmotionalVoiceParams(
+        settings: NexorSettings,
+        emotionResult: EmotionResult?
+    ): Pair<Float, Float> {
+        if (!settings.emotionalVoiceEnabled || emotionResult == null) {
+            return settings.speechRate to settings.speechPitch
+        }
+        val weight = when (settings.emotionIntensity.uppercase(Locale.ROOT)) {
+            "LOW" -> 0.45f
+            "HIGH" -> 1.35f
+            else -> 1.0f
+        }
+        val rateDelta = (emotionResult.speechRateModifier - 1.0f) * weight
+        val pitchDelta = (emotionResult.pitchModifier - 1.0f) * weight
+        val effectiveRate = (settings.speechRate * (1.0f + rateDelta)).coerceIn(0.65f, 1.65f)
+        val effectivePitch = (settings.speechPitch * (1.0f + pitchDelta)).coerceIn(0.70f, 1.50f)
+        return effectiveRate to effectivePitch
+    }
+
+    private fun recordLatencyUpdate(
+        sttLatencyMs: Long? = null,
+        aiFirstTokenMs: Long? = null,
+        aiTotalMs: Long? = null,
+        ttsFirstAudioMs: Long? = null,
+        ttsTotalMs: Long? = null,
+        endToEndMs: Long? = null,
+        responseRoute: String? = null
+    ) {
+        val prev = _assistantStatus.value.latencyMetrics
+        _assistantStatus.value = _assistantStatus.value.copy(
+            latencyMetrics = prev.copy(
+                sttLatencyMs = sttLatencyMs?.takeIf { it > 0L } ?: prev.sttLatencyMs,
+                aiFirstTokenLatencyMs = aiFirstTokenMs?.takeIf { it > 0L } ?: prev.aiFirstTokenLatencyMs,
+                aiTotalLatencyMs = aiTotalMs?.takeIf { it > 0L } ?: prev.aiTotalLatencyMs,
+                ttsFirstAudioLatencyMs = ttsFirstAudioMs?.takeIf { it > 0L } ?: prev.ttsFirstAudioLatencyMs,
+                ttsTotalLatencyMs = ttsTotalMs?.takeIf { it > 0L } ?: prev.ttsTotalLatencyMs,
+                endToEndLatencyMs = endToEndMs?.takeIf { it > 0L } ?: prev.endToEndLatencyMs,
+                lastResponseRoute = responseRoute ?: prev.lastResponseRoute,
+                cachedTtsHits = totalTtsCacheHits()
+            )
+        )
+    }
+
+    private inner class StreamingTtsSessionBridge(
+        private val settings: NexorSettings,
+        private val emotionResult: EmotionResult?,
+        private val turnStartTimeMs: Long,
+        private val sttLatencyMs: Long
+    ) {
+        private val sessionLock = Any()
+        private var sessionOpened = false
+        @Volatile
+        private var aborted = false
+        private var activeBackend = "NONE"
+        @Volatile
+        private var firstEnqueueAtMs = 0L
+        private val streamedSentences = mutableListOf<String>()
+
+        @Volatile
+        var hasEnqueuedAny: Boolean = false
+            private set
+
+        fun enqueueSentence(sentence: String) {
+            val clean = sentence.trim()
+            if (clean.isBlank()) return
+            val backendToUse: String
+            synchronized(sessionLock) {
+                if (aborted) return
+                streamedSentences.add(clean)
+                if (!sessionOpened) {
+                    sessionOpened = true
+                    firstEnqueueAtMs = System.currentTimeMillis()
+                    scope.launch(Dispatchers.Main) {
+                        speechRecognizer?.stopListening()
+                    }
+                    pauseWakeWordListening()
+                    activeBackend = openStreamingBackendLocked(clean)
+                }
+                backendToUse = activeBackend
+                if (backendToUse != "NONE") {
+                    hasEnqueuedAny = true
+                }
+            }
+            when (backendToUse) {
+                "ELEVENLABS" -> elevenLabsTts.enqueueSentence(clean)
+                "SARVAM_TTS" -> sarvamTts.enqueueSentence(clean)
+                "ANDROID_TTS" -> ttsManager?.enqueueStreamingSentence(clean)
+            }
+        }
+
+        private fun openStreamingBackendLocked(firstSentence: String): String {
+            elevenLabsTts.stop()
+            sarvamTts.stop()
+            ttsManager?.stop()
+
+            val speechLang = resolveSpeechLanguage(firstSentence, settings.preferredResponseLanguage, settings.ttsLanguage)
+            val (effectiveRate, effectivePitch) = computeEmotionalVoiceParams(settings, emotionResult)
+            val provider = settings.ttsProvider.uppercase(Locale.ROOT)
+
+            val onStreamingStart = {
+                if (!aborted) {
+                    val now = System.currentTimeMillis()
+                    val ttsFirst = (now - firstEnqueueAtMs).coerceAtLeast(1L)
+                    val endToEnd = if (turnStartTimeMs > 0L) (now - turnStartTimeMs).coerceAtLeast(1L) else 0L
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.SPEAKING,
+                        isTtsSpeaking = true,
+                        isTtsPaused = false,
+                        ttsPlaybackState = "PLAYING",
+                        statusMessage = "Speaking…"
+                    )
+                    recordLatencyUpdate(
+                        sttLatencyMs = sttLatencyMs,
+                        ttsFirstAudioMs = ttsFirst,
+                        endToEndMs = endToEnd
+                    )
+                }
+            }
+
+            val onStreamingDone = {
+                if (!aborted) {
+                    val ttsTotal = if (firstEnqueueAtMs > 0L) {
+                        (System.currentTimeMillis() - firstEnqueueAtMs).coerceAtLeast(1L)
+                    } else 0L
+                    recordLatencyUpdate(ttsTotalMs = ttsTotal)
+                    handleSpeakingFinished()
+                }
+            }
+
+            if (provider == "ELEVENLABS") {
+                val (supported, reason) = elevenLabsTts.validateLanguageSupport(
+                    languageCode = speechLang,
+                    text = firstSentence,
+                    modelId = settings.elevenLabsModelId
+                )
+                if (supported) {
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.SPEAKING,
+                        isTtsSpeaking = true,
+                        isTtsPaused = false,
+                        ttsPlaybackState = "BUFFERING",
+                        activeTtsProvider = "ELEVENLABS",
+                        lastTtsError = null,
+                        statusMessage = "Streaming ElevenLabs voice…"
+                    )
+                    val started = elevenLabsTts.startStreamingSession(
+                        scope = scope,
+                        backendUrl = settings.elevenLabsBackendUrl,
+                        modelId = settings.elevenLabsModelId,
+                        speechRate = effectiveRate,
+                        voiceId = settings.elevenLabsVoiceId,
+                        onStateChanged = { state ->
+                            if (aborted) return@startStreamingSession
+                            when (state) {
+                                ElevenLabsTtsEngine.PlaybackState.STREAMING_BUFFERING ->
+                                    _assistantStatus.value = _assistantStatus.value.copy(
+                                        visualState = AssistantVisualState.SPEAKING,
+                                        isTtsSpeaking = true,
+                                        isTtsPaused = false,
+                                        ttsPlaybackState = "BUFFERING"
+                                    )
+                                ElevenLabsTtsEngine.PlaybackState.PLAYING ->
+                                    _assistantStatus.value = _assistantStatus.value.copy(
+                                        visualState = AssistantVisualState.SPEAKING,
+                                        isTtsSpeaking = true,
+                                        isTtsPaused = false,
+                                        ttsPlaybackState = "PLAYING",
+                                        statusMessage = "Speaking…"
+                                    )
+                                ElevenLabsTtsEngine.PlaybackState.PAUSED ->
+                                    _assistantStatus.value = _assistantStatus.value.copy(
+                                        visualState = AssistantVisualState.IDLE,
+                                        isTtsSpeaking = false,
+                                        isTtsPaused = true,
+                                        ttsPlaybackState = "PAUSED",
+                                        statusMessage = "Speech paused • Tap Play to resume"
+                                    )
+                                ElevenLabsTtsEngine.PlaybackState.IDLE ->
+                                    _assistantStatus.value = _assistantStatus.value.copy(
+                                        isTtsPaused = false,
+                                        ttsPlaybackState = "IDLE"
+                                    )
+                                ElevenLabsTtsEngine.PlaybackState.ERROR ->
+                                    _assistantStatus.value = _assistantStatus.value.copy(
+                                        isTtsPaused = false,
+                                        ttsPlaybackState = "ERROR"
+                                    )
+                            }
+                        },
+                        onStart = onStreamingStart,
+                        onDone = onStreamingDone,
+                        onError = { err ->
+                            if (aborted) return@startStreamingSession
+                            val remainingText = synchronized(sessionLock) {
+                                streamedSentences.joinToString(" ")
+                            }
+                            if (remainingText.isNotBlank()) {
+                                speakViaSarvamThenAndroid(
+                                    text = remainingText,
+                                    settings = settings,
+                                    speechLang = speechLang,
+                                    statusLabel = "Fallback voice active",
+                                    priorError = err,
+                                    speechRateOverride = effectiveRate,
+                                    speechPitchOverride = effectivePitch,
+                                    turnStartTimeMs = turnStartTimeMs,
+                                    ttsStartMs = firstEnqueueAtMs
+                                )
+                            } else {
+                                handleSpeakingFinished()
+                            }
+                        }
+                    )
+                    if (started) return "ELEVENLABS"
+                } else {
+                    Log.i(TAG, "Streaming fallback from ElevenLabs ($speechLang): $reason")
+                }
+            }
+
+            if (provider == "ELEVENLABS" || provider == "SARVAM_TTS") {
+                val sarvamProxyBase = multiProviderAiEngine.resolveSarvamProxyUrl(settings)
+                val hasSarvam = sarvamTts.resolveProxyTtsUrl(sarvamProxyBase) != null || settings.sarvamApiKey.isNotBlank()
+                if (hasSarvam) {
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.SPEAKING,
+                        isTtsSpeaking = true,
+                        isTtsPaused = false,
+                        ttsPlaybackState = "BUFFERING",
+                        activeTtsProvider = "SARVAM_TTS",
+                        lastTtsError = null,
+                        statusMessage = "Streaming Sarvam voice ($speechLang)…"
+                    )
+                    val startedSarvam = sarvamTts.startStreamingSession(
+                        scope = scope,
+                        backendUrl = sarvamProxyBase,
+                        directApiKey = settings.sarvamApiKey,
+                        languageCode = speechLang,
+                        speechRate = effectiveRate,
+                        onStart = onStreamingStart,
+                        onDone = onStreamingDone,
+                        onError = { err ->
+                            if (aborted) return@startStreamingSession
+                            val remainingText = synchronized(sessionLock) {
+                                streamedSentences.joinToString(" ")
+                            }
+                            if (remainingText.isNotBlank()) {
+                                speakViaAndroidTts(
+                                    text = remainingText,
+                                    settings = settings,
+                                    speechLang = speechLang,
+                                    statusLabel = "Fallback voice active",
+                                    priorError = err,
+                                    speechRateOverride = effectiveRate,
+                                    speechPitchOverride = effectivePitch,
+                                    turnStartTimeMs = turnStartTimeMs,
+                                    ttsStartMs = firstEnqueueAtMs
+                                )
+                            } else {
+                                handleSpeakingFinished()
+                            }
+                        }
+                    )
+                    if (startedSarvam) return "SARVAM_TTS"
+                }
+            }
+
+            val localTts = ttsManager
+            if (localTts != null) {
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    visualState = AssistantVisualState.SPEAKING,
+                    isTtsSpeaking = true,
+                    isTtsPaused = false,
+                    ttsPlaybackState = "PLAYING",
+                    activeTtsProvider = "ANDROID_TTS",
+                    lastTtsError = null,
+                    statusMessage = "Speaking…"
+                )
+                val startedLocal = localTts.startStreamingSession(
+                    speechRate = effectiveRate,
+                    speechPitch = effectivePitch,
+                    languageCode = speechLang,
+                    voiceName = settings.ttsVoiceName.ifBlank { null },
+                    sentencePauseMs = settings.sentencePauseMs,
+                    onStart = onStreamingStart,
+                    onDone = onStreamingDone
+                )
+                if (startedLocal) return "ANDROID_TTS"
+            }
+
+            return "NONE"
+        }
+
+        fun finish() {
+            val backend = synchronized(sessionLock) {
+                if (aborted) return
+                activeBackend
+            }
+            when (backend) {
+                "ELEVENLABS" -> elevenLabsTts.finishStreamingSession()
+                "SARVAM_TTS" -> sarvamTts.finishStreamingSession()
+                "ANDROID_TTS" -> ttsManager?.finishStreamingSession()
+                else -> handleSpeakingFinished()
+            }
+        }
+
+        fun abortIfUnusedOrReplaced() {
+            val wasOpened: Boolean
+            synchronized(sessionLock) {
+                if (aborted) return
+                aborted = true
+                wasOpened = sessionOpened
+            }
+            if (wasOpened) {
+                elevenLabsTts.stop()
+                sarvamTts.stop()
+                ttsManager?.stop()
+            }
+        }
+    }
+
+    private fun createStreamingTtsBridge(
+        settings: NexorSettings,
+        emotionResult: EmotionResult?,
+        turnStartTimeMs: Long,
+        sttLatencyMs: Long
+    ): StreamingTtsSessionBridge {
+        return StreamingTtsSessionBridge(
+            settings = settings,
+            emotionResult = emotionResult,
+            turnStartTimeMs = turnStartTimeMs,
+            sttLatencyMs = sttLatencyMs
+        )
+    }
+
+    private fun finalizeStreamedResponse(
+        bridge: StreamingTtsSessionBridge,
+        responseText: String,
+        actionType: String,
+        searchResultsJson: String?,
+        settings: NexorSettings,
+        turnStartTimeMs: Long,
+        sttLatencyMs: Long,
+        aiFirstTokenMs: Long,
+        aiTotalMs: Long,
+        responseRoute: String
+    ) {
+        if (settings.conversationMemoryEnabled) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    chatRepository.addMessage(
+                        sender = "NEXOR",
+                        message = responseText,
+                        isVoice = true,
+                        intentAction = actionType,
+                        searchResultsJson = searchResultsJson
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Skipped async streamed chat persistence: ${e.message}")
+                }
+            }
+        }
+        _assistantStatus.value = _assistantStatus.value.copy(
+            currentSpokenText = responseText,
+            lastTtsError = null
+        )
+        recordLatencyUpdate(
+            sttLatencyMs = sttLatencyMs,
+            aiFirstTokenMs = aiFirstTokenMs,
+            aiTotalMs = aiTotalMs,
+            responseRoute = responseRoute
+        )
+        bridge.finish()
+    }
+
     private fun speakAndDisplayResponse(
         responseText: String,
         actionType: String,
-        searchResultsJson: String? = null
+        searchResultsJson: String? = null,
+        emotionResult: EmotionResult? = null,
+        turnStartTimeMs: Long = 0L,
+        sttLatencyMs: Long = 0L,
+        aiFirstTokenMs: Long = 0L,
+        aiTotalMs: Long = 0L,
+        responseRoute: String? = null
     ) {
         scope.launch(Dispatchers.Main) {
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             if (settings.conversationMemoryEnabled) {
-                chatRepository.addMessage(
-                    sender = "NEXOR",
-                    message = responseText,
-                    isVoice = true,
-                    intentAction = actionType,
-                    searchResultsJson = searchResultsJson
-                )
+                scope.launch(Dispatchers.IO) {
+                    try {
+                        chatRepository.addMessage(
+                            sender = "NEXOR",
+                            message = responseText,
+                            isVoice = true,
+                            intentAction = actionType,
+                            searchResultsJson = searchResultsJson
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Skipped async response chat persistence: ${e.message}")
+                    }
+                }
             }
+
+            val endToEndIfSilent = if (!settings.spokenResponseEnabled && turnStartTimeMs > 0L) {
+                (System.currentTimeMillis() - turnStartTimeMs).coerceAtLeast(1L)
+            } else null
+
+            recordLatencyUpdate(
+                sttLatencyMs = sttLatencyMs,
+                aiFirstTokenMs = aiFirstTokenMs.takeIf { it > 0L } ?: aiTotalMs.takeIf { it > 0L },
+                aiTotalMs = aiTotalMs,
+                endToEndMs = endToEndIfSilent,
+                responseRoute = responseRoute ?: actionType
+            )
 
             if (!settings.spokenResponseEnabled) {
                 _assistantStatus.value = _assistantStatus.value.copy(
@@ -2264,12 +2878,19 @@ class NexorOrchestrator(
                 return@launch
             }
 
+            val (effectiveRate, effectivePitch) = computeEmotionalVoiceParams(settings, emotionResult)
+            val ttsStartMs = System.currentTimeMillis()
+
             speechRecognizer?.stopListening()
             pauseWakeWordListening()
             speakTextWithRouting(
                 text = responseText,
                 settings = settings,
-                statusLabel = "Speaking…"
+                statusLabel = "Speaking…",
+                speechRateOverride = effectiveRate,
+                speechPitchOverride = effectivePitch,
+                turnStartTimeMs = turnStartTimeMs,
+                ttsStartMs = ttsStartMs
             )
         }
     }
@@ -2296,12 +2917,18 @@ class NexorOrchestrator(
     private fun speakTextWithRouting(
         text: String,
         settings: NexorSettings,
-        statusLabel: String
+        statusLabel: String,
+        speechRateOverride: Float? = null,
+        speechPitchOverride: Float? = null,
+        turnStartTimeMs: Long = 0L,
+        ttsStartMs: Long = System.currentTimeMillis()
     ) {
         elevenLabsTts.stop()
         sarvamTts.stop()
         ttsManager?.stop()
 
+        val effectiveRate = speechRateOverride ?: settings.speechRate
+        val effectivePitch = speechPitchOverride ?: settings.speechPitch
         val speechLang = resolveSpeechLanguage(text, settings.preferredResponseLanguage, settings.ttsLanguage)
         val provider = settings.ttsProvider.uppercase(Locale.ROOT)
 
@@ -2318,7 +2945,11 @@ class NexorOrchestrator(
                     settings = settings,
                     speechLang = speechLang,
                     statusLabel = statusLabel,
-                    priorError = reason
+                    priorError = reason,
+                    speechRateOverride = effectiveRate,
+                    speechPitchOverride = effectivePitch,
+                    turnStartTimeMs = turnStartTimeMs,
+                    ttsStartMs = ttsStartMs
                 )
                 return
             }
@@ -2340,7 +2971,7 @@ class NexorOrchestrator(
                 text = text,
                 voiceId = settings.elevenLabsVoiceId,
                 modelId = settings.elevenLabsModelId,
-                speechRate = settings.speechRate,
+                speechRate = effectiveRate,
                 onStateChanged = { state ->
                     when (state) {
                         ElevenLabsTtsEngine.PlaybackState.STREAMING_BUFFERING -> {
@@ -2384,6 +3015,9 @@ class NexorOrchestrator(
                     }
                 },
                 onStart = {
+                    val now = System.currentTimeMillis()
+                    val ttsFirstMs = (now - ttsStartMs).coerceAtLeast(1L)
+                    val endToEnd = if (turnStartTimeMs > 0L) (now - turnStartTimeMs).coerceAtLeast(1L) else 0L
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.SPEAKING,
                         isTtsSpeaking = true,
@@ -2391,8 +3025,11 @@ class NexorOrchestrator(
                         ttsPlaybackState = "PLAYING",
                         statusMessage = statusLabel
                     )
+                    recordLatencyUpdate(ttsFirstAudioMs = ttsFirstMs, endToEndMs = endToEnd)
                 },
                 onDone = {
+                    val ttsTotalMs = (System.currentTimeMillis() - ttsStartMs).coerceAtLeast(1L)
+                    recordLatencyUpdate(ttsTotalMs = ttsTotalMs)
                     handleSpeakingFinished()
                 },
                 onError = { err ->
@@ -2406,7 +3043,11 @@ class NexorOrchestrator(
                         settings = settings,
                         speechLang = speechLang,
                         statusLabel = statusLabel,
-                        priorError = err
+                        priorError = err,
+                        speechRateOverride = effectiveRate,
+                        speechPitchOverride = effectivePitch,
+                        turnStartTimeMs = turnStartTimeMs,
+                        ttsStartMs = ttsStartMs
                     )
                 }
             )
@@ -2416,7 +3057,11 @@ class NexorOrchestrator(
                 settings = settings,
                 speechLang = speechLang,
                 statusLabel = statusLabel,
-                priorError = null
+                priorError = null,
+                speechRateOverride = effectiveRate,
+                speechPitchOverride = effectivePitch,
+                turnStartTimeMs = turnStartTimeMs,
+                ttsStartMs = ttsStartMs
             )
         } else {
             speakViaAndroidTts(
@@ -2424,7 +3069,11 @@ class NexorOrchestrator(
                 settings = settings,
                 speechLang = speechLang,
                 statusLabel = statusLabel,
-                priorError = null
+                priorError = null,
+                speechRateOverride = effectiveRate,
+                speechPitchOverride = effectivePitch,
+                turnStartTimeMs = turnStartTimeMs,
+                ttsStartMs = ttsStartMs
             )
         }
     }
@@ -2434,8 +3083,14 @@ class NexorOrchestrator(
         settings: NexorSettings,
         speechLang: String,
         statusLabel: String,
-        priorError: String?
+        priorError: String?,
+        speechRateOverride: Float? = null,
+        speechPitchOverride: Float? = null,
+        turnStartTimeMs: Long = 0L,
+        ttsStartMs: Long = System.currentTimeMillis()
     ) {
+        val effectiveRate = speechRateOverride ?: settings.speechRate
+        val effectivePitch = speechPitchOverride ?: settings.speechPitch
         val sarvamProxyBase = multiProviderAiEngine.resolveSarvamProxyUrl(settings)
         val hasSarvamProxy = sarvamTts.resolveProxyTtsUrl(sarvamProxyBase) != null
         val hasDirectKey = settings.sarvamApiKey.isNotBlank()
@@ -2446,7 +3101,11 @@ class NexorOrchestrator(
                 settings = settings,
                 speechLang = speechLang,
                 statusLabel = "Fallback voice active",
-                priorError = priorError ?: "Sarvam TTS backend or key not configured."
+                priorError = priorError ?: "Sarvam TTS backend or key not configured.",
+                speechRateOverride = effectiveRate,
+                speechPitchOverride = effectivePitch,
+                turnStartTimeMs = turnStartTimeMs,
+                ttsStartMs = ttsStartMs
             )
             return
         }
@@ -2468,8 +3127,11 @@ class NexorOrchestrator(
             directApiKey = settings.sarvamApiKey,
             text = text,
             languageCode = speechLang,
-            speechRate = settings.speechRate,
+            speechRate = effectiveRate,
             onStart = {
+                val now = System.currentTimeMillis()
+                val ttsFirstMs = (now - ttsStartMs).coerceAtLeast(1L)
+                val endToEnd = if (turnStartTimeMs > 0L) (now - turnStartTimeMs).coerceAtLeast(1L) else 0L
                 _assistantStatus.value = _assistantStatus.value.copy(
                     visualState = AssistantVisualState.SPEAKING,
                     isTtsSpeaking = true,
@@ -2477,8 +3139,11 @@ class NexorOrchestrator(
                     ttsPlaybackState = "PLAYING",
                     statusMessage = statusLabel
                 )
+                recordLatencyUpdate(ttsFirstAudioMs = ttsFirstMs, endToEndMs = endToEnd)
             },
             onDone = {
+                val ttsTotalMs = (System.currentTimeMillis() - ttsStartMs).coerceAtLeast(1L)
+                recordLatencyUpdate(ttsTotalMs = ttsTotalMs)
                 handleSpeakingFinished()
             },
             onError = { sarvamErr ->
@@ -2492,7 +3157,11 @@ class NexorOrchestrator(
                     settings = settings,
                     speechLang = speechLang,
                     statusLabel = "Fallback voice active",
-                    priorError = priorError ?: sarvamErr
+                    priorError = priorError ?: sarvamErr,
+                    speechRateOverride = effectiveRate,
+                    speechPitchOverride = effectivePitch,
+                    turnStartTimeMs = turnStartTimeMs,
+                    ttsStartMs = ttsStartMs
                 )
             }
         )
@@ -2503,8 +3172,15 @@ class NexorOrchestrator(
         settings: NexorSettings,
         speechLang: String,
         statusLabel: String,
-        priorError: String?
+        priorError: String?,
+        speechRateOverride: Float? = null,
+        speechPitchOverride: Float? = null,
+        turnStartTimeMs: Long = 0L,
+        ttsStartMs: Long = System.currentTimeMillis()
     ) {
+        val effectiveRate = speechRateOverride ?: settings.speechRate
+        val effectivePitch = speechPitchOverride ?: settings.speechPitch
+
         _assistantStatus.value = _assistantStatus.value.copy(
             visualState = AssistantVisualState.SPEAKING,
             isTtsSpeaking = true,
@@ -2520,20 +3196,26 @@ class NexorOrchestrator(
         if (localTts != null) {
             localTts.speak(
                 text = text,
-                speechRate = settings.speechRate,
-                speechPitch = settings.speechPitch,
+                speechRate = effectiveRate,
+                speechPitch = effectivePitch,
                 languageCode = speechLang,
                 voiceName = settings.ttsVoiceName.ifBlank { null },
                 sentencePauseMs = settings.sentencePauseMs,
                 onStart = {
+                    val now = System.currentTimeMillis()
+                    val ttsFirstMs = (now - ttsStartMs).coerceAtLeast(1L)
+                    val endToEnd = if (turnStartTimeMs > 0L) (now - turnStartTimeMs).coerceAtLeast(1L) else 0L
                     _assistantStatus.value = _assistantStatus.value.copy(
                         visualState = AssistantVisualState.SPEAKING,
                         isTtsSpeaking = true,
                         isTtsPaused = false,
                         ttsPlaybackState = "PLAYING"
                     )
+                    recordLatencyUpdate(ttsFirstAudioMs = ttsFirstMs, endToEndMs = endToEnd)
                 },
                 onDone = {
+                    val ttsTotalMs = (System.currentTimeMillis() - ttsStartMs).coerceAtLeast(1L)
+                    recordLatencyUpdate(ttsTotalMs = ttsTotalMs)
                     handleSpeakingFinished()
                 }
             )
@@ -2562,7 +3244,7 @@ class NexorOrchestrator(
                 )
                 return@launch
             }
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
 
             _assistantStatus.value = _assistantStatus.value.copy(
                 visualState = AssistantVisualState.WAITING,
@@ -2619,7 +3301,7 @@ class NexorOrchestrator(
     private fun startWakeWordListening(sensitivity: Float) {
         scope.launch {
             if (!hasRecordAudioPermission() || isEnrollingVoice || isInCallMode) return@launch
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
                 if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                     return@launch
@@ -2636,7 +3318,7 @@ class NexorOrchestrator(
     private fun resumeWakeWordListening() {
         scope.launch {
             if (!hasRecordAudioPermission() || isEnrollingVoice || isInCallMode) return@launch
-            val settings = preferencesRepository.settingsFlow.first()
+            val settings = getSettingsFast()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
                 if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
                     return@launch

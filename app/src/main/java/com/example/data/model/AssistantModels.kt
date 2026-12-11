@@ -9,6 +9,17 @@ enum class AssistantVisualState {
     ERROR
 }
 
+data class LatencyMetrics(
+    val sttLatencyMs: Long = 0L,
+    val aiFirstTokenLatencyMs: Long = 0L,
+    val aiTotalLatencyMs: Long = 0L,
+    val ttsFirstAudioLatencyMs: Long = 0L,
+    val ttsTotalLatencyMs: Long = 0L,
+    val endToEndLatencyMs: Long = 0L,
+    val lastResponseRoute: String = "READY",
+    val cachedTtsHits: Int = 0
+)
+
 data class AssistantStatus(
     val visualState: AssistantVisualState = AssistantVisualState.IDLE,
     val currentSpokenText: String = "",
@@ -21,6 +32,7 @@ data class AssistantStatus(
     val lastSpeakerConfidence: Float = 1.0f,
     val pendingAction: PendingConfirmationAction? = null,
     val lastInferenceLatencyMs: Long = 0L,
+    val latencyMetrics: LatencyMetrics = LatencyMetrics(),
     val currentSessionId: Long = 0L,
     val isTtsSpeaking: Boolean = false,
     val isTtsPaused: Boolean = false,

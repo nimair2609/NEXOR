@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -307,6 +308,49 @@ fun DeviceDiagnosticsScreen(
                 DiagnosticRow(label = "Hardware Echo Cancel", value = if (assistantStatus.hardwareEchoCancellationSupported) "Supported & Enabled (AEC)" else "Software Guarded", highlightColor = if (assistantStatus.hardwareEchoCancellationSupported) NexorNeonGreen else NexorAmber)
                 DiagnosticRow(label = "Hardware Noise Suppr.", value = if (assistantStatus.hardwareNoiseSuppressionSupported) "Supported & Active" else "Software Filtered", highlightColor = if (assistantStatus.hardwareNoiseSuppressionSupported) NexorNeonGreen else colorScheme.onSurfaceVariant)
                 DiagnosticRow(label = "Last Recog. Error", value = assistantStatus.lastRecognitionError ?: "None")
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 2b. ULTRA-FAST RESPONSE & LATENCY TELEMETRY
+            val latency = assistantStatus.latencyMetrics
+            fun formatLatency(ms: Long): String = if (ms <= 0L) "Pending" else "$ms ms"
+            CyberCommandCard(
+                isHighlighted = latency.endToEndLatencyMs in 1L..2000L,
+                accentColor = if (latency.endToEndLatencyMs in 1L..2000L) NexorNeonGreen else colorScheme.primary,
+                modifier = Modifier.testTag("latency_telemetry_card")
+            ) {
+                CyberSectionHeader(
+                    title = "RESPONSE LATENCY TELEMETRY",
+                    icon = Icons.Default.Timer,
+                    badgeText = latency.lastResponseRoute,
+                    badgeColor = if (latency.endToEndLatencyMs in 1L..2000L) NexorNeonGreen else colorScheme.primary
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                DiagnosticRow(label = "Last Route", value = latency.lastResponseRoute, highlightColor = colorScheme.primary)
+                DiagnosticRow(label = "STT Finalization", value = formatLatency(latency.sttLatencyMs))
+                DiagnosticRow(
+                    label = "AI First Token",
+                    value = formatLatency(latency.aiFirstTokenLatencyMs),
+                    highlightColor = if (latency.aiFirstTokenLatencyMs in 1L..1200L) NexorNeonGreen else null
+                )
+                DiagnosticRow(label = "AI Total Generation", value = formatLatency(latency.aiTotalLatencyMs))
+                DiagnosticRow(
+                    label = "TTS First Audio",
+                    value = formatLatency(latency.ttsFirstAudioLatencyMs),
+                    highlightColor = if (latency.ttsFirstAudioLatencyMs in 1L..1000L) NexorNeonGreen else null
+                )
+                DiagnosticRow(label = "TTS Total Playback", value = formatLatency(latency.ttsTotalLatencyMs))
+                DiagnosticRow(
+                    label = "End-to-End Turn",
+                    value = formatLatency(latency.endToEndLatencyMs),
+                    highlightColor = when {
+                        latency.endToEndLatencyMs <= 0L -> null
+                        latency.endToEndLatencyMs <= 2000L -> NexorNeonGreen
+                        else -> NexorAmber
+                    }
+                )
+                DiagnosticRow(label = "TTS Cache Hits", value = "${latency.cachedTtsHits} reused")
             }
 
         Spacer(modifier = Modifier.height(12.dp))

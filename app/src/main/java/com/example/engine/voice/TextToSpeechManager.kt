@@ -56,7 +56,7 @@ class TextToSpeechManager(
     @Volatile
     private var activeSpeechSessionId: Long = 0L
 
-    private var queuedSentences: List<String> = emptyList()
+    private var queuedSentences: MutableList<String> = mutableListOf()
     @Volatile
     private var currentSentenceIndex: Int = 0
     private var lastSpeechRate: Float = DEFAULT_SPEECH_RATE
@@ -64,6 +64,21 @@ class TextToSpeechManager(
     private var lastLanguageCode: String = "en-IN"
     private var lastVoiceName: String? = null
     private var lastSentencePauseMs: Long = DEFAULT_SENTENCE_PAUSE_MS
+
+    // Cached TTS configuration state to avoid redundant Binder IPC calls per utterance
+    private var appliedLanguageTag: String? = null
+    private var appliedVoiceName: String? = null
+    private var appliedSpeechRate: Float = -1f
+    private var appliedSpeechPitch: Float = -1f
+    private var cachedVoicesForLookup: List<Voice> = emptyList()
+
+    // Incremental streaming session state
+    private val streamLock = Any()
+    private var isStreamingSessionOpen = false
+    private var streamingUtteranceCounter = 0
+    private var lastEnqueuedStreamingUtteranceId: String? = null
+    private var streamingStartedFired = false
+    private val completedStreamingUtteranceIds = HashSet<String>()
 
     init {
         initializeTts()
@@ -100,23 +115,30 @@ class TextToSpeechManager(
                 if (idx != null) {
                     currentSentenceIndex = idx
                 }
-                mainHandler.post { currentOnStart?.invoke() }
+                val shouldNotifyStart = synchronized(streamLock) {
+                    if (streamingStartedFired) {
+                        false
+                    } else {
+                        streamingStartedFired = true
+                        true
+                    }
+                }
+                if (shouldNotifyStart) {
+                    mainHandler.post { currentOnStart?.invoke() }
+                }
             }
 
             override fun onDone(utteranceId: String?) {
-                // Critical Echo Fix: ONLY fire completion when the FINAL queued utterance of the speech finishes
-                if (utteranceId != null && utteranceId == currentExpectedFinalUtteranceId) {
+                val shouldComplete = synchronized(streamLock) {
+                    if (utteranceId != null) {
+                        completedStreamingUtteranceIds.add(utteranceId)
+                    }
+                    utteranceId != null && utteranceId == currentExpectedFinalUtteranceId && !isStreamingSessionOpen
+                }
+                // Critical Echo Fix: ONLY fire completion when the FINAL queued utterance finishes
+                if (shouldComplete) {
                     Log.d(TAG, "Final utterance $utteranceId completed. Finishing speaking session.")
-                    isSpeaking = false
-                    isPaused = false
-                    queuedSentences = emptyList()
-                    currentSentenceIndex = 0
-                    currentExpectedFinalUtteranceId = null
-                    abandonAudioFocus()
-                    val callback = currentOnDone
-                    currentOnDone = null
-                    currentOnStart = null
-                    mainHandler.post { callback?.invoke() }
+                    finishCompletedSpeechSession()
                 } else {
                     Log.d(TAG, "Intermediate sentence utterance $utteranceId done. Continuing speech...")
                 }
@@ -133,16 +155,34 @@ class TextToSpeechManager(
         })
     }
 
+    private fun finishCompletedSpeechSession() {
+        isSpeaking = false
+        isPaused = false
+        synchronized(streamLock) {
+            isStreamingSessionOpen = false
+            lastEnqueuedStreamingUtteranceId = null
+            completedStreamingUtteranceIds.clear()
+        }
+        queuedSentences.clear()
+        currentSentenceIndex = 0
+        currentExpectedFinalUtteranceId = null
+        abandonAudioFocus()
+        val callback = currentOnDone
+        currentOnDone = null
+        currentOnStart = null
+        mainHandler.post { callback?.invoke() }
+    }
+
     private fun handleSpeechError(utteranceId: String?, errorCode: Int) {
         Log.w(TAG, "TTS Utterance error for id=$utteranceId, code=$errorCode")
-        if (utteranceId == null || utteranceId == currentExpectedFinalUtteranceId) {
-            isSpeaking = false
-            currentExpectedFinalUtteranceId = null
-            abandonAudioFocus()
-            val callback = currentOnDone
-            currentOnDone = null
-            currentOnStart = null
-            mainHandler.post { callback?.invoke() }
+        val shouldComplete = synchronized(streamLock) {
+            if (utteranceId != null) {
+                completedStreamingUtteranceIds.add(utteranceId)
+            }
+            utteranceId == null || (utteranceId == currentExpectedFinalUtteranceId && !isStreamingSessionOpen)
+        }
+        if (shouldComplete) {
+            finishCompletedSpeechSession()
         }
     }
 
@@ -256,6 +296,173 @@ class TextToSpeechManager(
         return if (result.isEmpty()) listOf(cleaned) else result
     }
 
+    private fun applyTtsParametersIfNeeded(
+        speechRate: Float,
+        speechPitch: Float,
+        languageCode: String,
+        voiceName: String?
+    ) {
+        val engine = tts ?: return
+        val normalizedRate = speechRate.coerceIn(0.5f, 2.0f)
+        val normalizedPitch = speechPitch.coerceIn(0.5f, 2.0f)
+
+        if (!languageCode.equals(appliedLanguageTag, ignoreCase = true)) {
+            val targetLocale = when {
+                languageCode.equals("bn-IN", ignoreCase = true) -> Locale.forLanguageTag("bn-IN")
+                languageCode.equals("hi-IN", ignoreCase = true) -> Locale.forLanguageTag("hi-IN")
+                languageCode.equals("en-US", ignoreCase = true) -> Locale.US
+                languageCode.equals("en-GB", ignoreCase = true) -> Locale.UK
+                else -> Locale.forLanguageTag("en-IN")
+            }
+            val langResult = engine.setLanguage(targetLocale)
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                val fallbackTag = if (targetLocale.language == "bn") Locale.forLanguageTag("bn") else Locale.forLanguageTag("en-IN")
+                val fbResult = engine.setLanguage(fallbackTag)
+                if (fbResult == TextToSpeech.LANG_MISSING_DATA || fbResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.language = Locale.getDefault()
+                }
+            }
+            appliedLanguageTag = languageCode
+        }
+
+        if (kotlin.math.abs(appliedSpeechRate - normalizedRate) > 0.01f) {
+            engine.setSpeechRate(normalizedRate)
+            appliedSpeechRate = normalizedRate
+        }
+        if (kotlin.math.abs(appliedSpeechPitch - normalizedPitch) > 0.01f) {
+            engine.setPitch(normalizedPitch)
+            appliedSpeechPitch = normalizedPitch
+        }
+
+        val voiceToMatch = voiceName?.trim()
+        if (!voiceToMatch.isNullOrBlank() && !voiceToMatch.equals(appliedVoiceName, ignoreCase = true)) {
+            if (cachedVoicesForLookup.isEmpty()) {
+                cachedVoicesForLookup = getAvailableVoices()
+            }
+            var matchedVoice = cachedVoicesForLookup.firstOrNull {
+                it.name.equals(voiceToMatch, ignoreCase = true) ||
+                    it.name.contains(voiceToMatch, ignoreCase = true)
+            }
+            if (matchedVoice == null) {
+                // Refresh once in case new engine voices finished loading
+                cachedVoicesForLookup = getAvailableVoices()
+                matchedVoice = cachedVoicesForLookup.firstOrNull {
+                    it.name.equals(voiceToMatch, ignoreCase = true) ||
+                        it.name.contains(voiceToMatch, ignoreCase = true)
+                } ?: cachedVoicesForLookup.firstOrNull {
+                    it.locale.toLanguageTag().equals(languageCode, ignoreCase = true)
+                }
+            }
+            if (matchedVoice != null) {
+                engine.voice = matchedVoice
+                appliedVoiceName = voiceToMatch
+                Log.d(TAG, "Applied TTS voice: ${matchedVoice.name} (locale=${matchedVoice.locale})")
+            } else if (cachedVoicesForLookup.isNotEmpty()) {
+                engine.voice = cachedVoicesForLookup.first()
+                appliedVoiceName = voiceToMatch
+                Log.w(TAG, "Voice '$voiceToMatch' not found; fell back to ${cachedVoicesForLookup.first().name}")
+            }
+        }
+    }
+
+    /**
+     * Opens an incremental streaming TTS session that reuses the already-initialized TTS engine
+     * and speaks sentences as soon as they arrive from the LLM stream (no stop/reconnect per sentence).
+     */
+    fun startStreamingSession(
+        speechRate: Float = DEFAULT_SPEECH_RATE,
+        speechPitch: Float = DEFAULT_SPEECH_PITCH,
+        languageCode: String = "en-IN",
+        voiceName: String? = null,
+        sentencePauseMs: Long = DEFAULT_SENTENCE_PAUSE_MS,
+        onStart: (() -> Unit)? = null,
+        onDone: (() -> Unit)? = null
+    ): Boolean {
+        if (!isInitialized || tts == null) {
+            onDone?.invoke()
+            return false
+        }
+
+        stop()
+
+        activeSpeechSessionId = System.currentTimeMillis()
+        currentOnStart = onStart
+        currentOnDone = onDone
+        queuedSentences.clear()
+        currentSentenceIndex = 0
+        isPaused = false
+        lastSpeechRate = speechRate
+        lastSpeechPitch = speechPitch
+        lastLanguageCode = languageCode
+        lastVoiceName = voiceName
+        lastSentencePauseMs = sentencePauseMs
+
+        synchronized(streamLock) {
+            isStreamingSessionOpen = true
+            streamingUtteranceCounter = 0
+            lastEnqueuedStreamingUtteranceId = null
+            streamingStartedFired = false
+            completedStreamingUtteranceIds.clear()
+            currentExpectedFinalUtteranceId = null
+        }
+
+        requestAudioFocus()
+        isSpeaking = true
+        try {
+            applyTtsParametersIfNeeded(speechRate, speechPitch, languageCode, voiceName)
+        } catch (e: Exception) {
+            Log.w(TAG, "Error preparing streaming TTS params: ${e.message}")
+        }
+        return true
+    }
+
+    fun enqueueStreamingSentence(rawSentence: String) {
+        if (!isInitialized || tts == null) return
+        val cleaned = sanitizeForSpeech(rawSentence)
+        if (cleaned.isBlank()) return
+
+        val utteranceId: String
+        val queueMode: Int
+        val insertLeadingPause: Boolean
+        synchronized(streamLock) {
+            if (!isStreamingSessionOpen) return
+            val idx = streamingUtteranceCounter++
+            utteranceId = "stream_${activeSpeechSessionId}_$idx"
+            lastEnqueuedStreamingUtteranceId = utteranceId
+            queueMode = if (idx == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            insertLeadingPause = (idx > 0 && lastSentencePauseMs > 0L)
+            queuedSentences.add(cleaned)
+        }
+
+        try {
+            if (insertLeadingPause) {
+                tts?.playSilentUtterance(lastSentencePauseMs, TextToSpeech.QUEUE_ADD, null)
+            }
+            tts?.speak(cleaned, queueMode, null, utteranceId)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error enqueuing streaming sentence", e)
+        }
+    }
+
+    fun finishStreamingSession() {
+        val shouldCompleteNow: Boolean
+        synchronized(streamLock) {
+            isStreamingSessionOpen = false
+            val finalId = lastEnqueuedStreamingUtteranceId
+            if (finalId == null) {
+                shouldCompleteNow = true
+            } else if (completedStreamingUtteranceIds.contains(finalId)) {
+                shouldCompleteNow = true
+            } else {
+                currentExpectedFinalUtteranceId = finalId
+                shouldCompleteNow = false
+            }
+        }
+        if (shouldCompleteNow) {
+            finishCompletedSpeechSession()
+        }
+    }
+
     /**
      * Speaks text with natural rhythm, speed, pitch, and voice settings.
      * Guaranteed single onDone invocation when all sentences finish speaking.
@@ -287,7 +494,7 @@ class TextToSpeechManager(
         activeSpeechSessionId = System.currentTimeMillis()
         currentOnStart = onStart
         currentOnDone = onDone
-        queuedSentences = sentences
+        queuedSentences = sentences.toMutableList()
         currentSentenceIndex = 0
         isPaused = false
         lastSpeechRate = speechRate
@@ -296,18 +503,18 @@ class TextToSpeechManager(
         lastVoiceName = voiceName
         lastSentencePauseMs = sentencePauseMs
 
+        synchronized(streamLock) {
+            isStreamingSessionOpen = false
+            streamingStartedFired = false
+            completedStreamingUtteranceIds.clear()
+        }
+
         enqueueRemainingSentences(startIndex = 0)
     }
 
     private fun enqueueRemainingSentences(startIndex: Int) {
         if (!isInitialized || tts == null || startIndex >= queuedSentences.size) {
-            isSpeaking = false
-            isPaused = false
-            abandonAudioFocus()
-            val cb = currentOnDone
-            currentOnDone = null
-            currentOnStart = null
-            cb?.invoke()
+            finishCompletedSpeechSession()
             return
         }
 
@@ -316,41 +523,12 @@ class TextToSpeechManager(
         isPaused = false
 
         try {
-            val targetLocale = when {
-                lastLanguageCode.equals("bn-IN", ignoreCase = true) -> Locale.forLanguageTag("bn-IN")
-                lastLanguageCode.equals("hi-IN", ignoreCase = true) -> Locale.forLanguageTag("hi-IN")
-                lastLanguageCode.equals("en-US", ignoreCase = true) -> Locale.US
-                lastLanguageCode.equals("en-GB", ignoreCase = true) -> Locale.UK
-                else -> Locale.forLanguageTag("en-IN")
-            }
-            val langResult = tts?.setLanguage(targetLocale)
-            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                val fallbackTag = if (targetLocale.language == "bn") Locale.forLanguageTag("bn") else Locale.forLanguageTag("en-IN")
-                val fbResult = tts?.setLanguage(fallbackTag)
-                if (fbResult == TextToSpeech.LANG_MISSING_DATA || fbResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.language = Locale.getDefault()
-                }
-            }
-            tts?.setSpeechRate(lastSpeechRate.coerceIn(0.5f, 2.0f))
-            tts?.setPitch(lastSpeechPitch.coerceIn(0.5f, 2.0f))
-
-            val voiceToMatch = lastVoiceName
-            if (!voiceToMatch.isNullOrBlank()) {
-                val available = getAvailableVoices()
-                val matchedVoice = available.firstOrNull { 
-                    it.name.equals(voiceToMatch, ignoreCase = true) || 
-                    it.name.contains(voiceToMatch, ignoreCase = true) 
-                } ?: available.firstOrNull { 
-                    it.locale.toLanguageTag().equals(lastLanguageCode, ignoreCase = true) 
-                }
-                if (matchedVoice != null) {
-                    tts?.voice = matchedVoice
-                    Log.d(TAG, "Applied TTS voice: ${matchedVoice.name} (locale=${matchedVoice.locale})")
-                } else if (available.isNotEmpty()) {
-                    tts?.voice = available.first()
-                    Log.w(TAG, "Voice '$voiceToMatch' not found; fell back to ${available.first().name}")
-                }
-            }
+            applyTtsParametersIfNeeded(
+                speechRate = lastSpeechRate,
+                speechPitch = lastSpeechPitch,
+                languageCode = lastLanguageCode,
+                voiceName = lastVoiceName
+            )
 
             val finalIdx = queuedSentences.size - 1
             val finalId = "utterance_${activeSpeechSessionId}_final"
@@ -369,11 +547,7 @@ class TextToSpeechManager(
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error during TTS speak", e)
-            isSpeaking = false
-            isPaused = false
-            currentExpectedFinalUtteranceId = null
-            abandonAudioFocus()
-            currentOnDone?.invoke()
+            finishCompletedSpeechSession()
         }
     }
 
@@ -381,6 +555,9 @@ class TextToSpeechManager(
         if (!isSpeaking || queuedSentences.isEmpty()) return false
         isPaused = true
         isSpeaking = false
+        synchronized(streamLock) {
+            isStreamingSessionOpen = false
+        }
         currentExpectedFinalUtteranceId = null
         try {
             tts?.stop()
@@ -394,6 +571,10 @@ class TextToSpeechManager(
 
     fun resume(): Boolean {
         if (!isPaused || queuedSentences.isEmpty()) return false
+        synchronized(streamLock) {
+            streamingStartedFired = false
+            completedStreamingUtteranceIds.clear()
+        }
         enqueueRemainingSentences(currentSentenceIndex.coerceIn(0, queuedSentences.lastIndex))
         return true
     }
@@ -402,14 +583,18 @@ class TextToSpeechManager(
 
     fun setVoice(voiceName: String?) {
         lastVoiceName = voiceName
+        appliedVoiceName = null
+        cachedVoicesForLookup = emptyList()
         if (isInitialized && tts != null && !voiceName.isNullOrBlank()) {
             val available = getAvailableVoices()
-            val matched = available.firstOrNull { 
-                it.name.equals(voiceName, ignoreCase = true) || 
-                it.name.contains(voiceName, ignoreCase = true) 
+            cachedVoicesForLookup = available
+            val matched = available.firstOrNull {
+                it.name.equals(voiceName, ignoreCase = true) ||
+                    it.name.contains(voiceName, ignoreCase = true)
             }
             if (matched != null) {
                 tts?.voice = matched
+                appliedVoiceName = voiceName
                 Log.d(TAG, "Successfully applied voice change: ${matched.name}")
             } else {
                 Log.w(TAG, "Voice name '$voiceName' not found among ${available.size} voices")
@@ -432,7 +617,13 @@ class TextToSpeechManager(
         try {
             isSpeaking = false
             isPaused = false
-            queuedSentences = emptyList()
+            synchronized(streamLock) {
+                isStreamingSessionOpen = false
+                lastEnqueuedStreamingUtteranceId = null
+                streamingStartedFired = false
+                completedStreamingUtteranceIds.clear()
+            }
+            queuedSentences.clear()
             currentSentenceIndex = 0
             currentExpectedFinalUtteranceId = null
             currentOnStart = null

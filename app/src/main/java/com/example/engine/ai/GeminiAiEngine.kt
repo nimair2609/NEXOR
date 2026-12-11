@@ -111,7 +111,37 @@ class GeminiAiEngine(
         }
     }
 
+    internal fun isDetailedQuery(prompt: String, responseStyle: String): Boolean {
+        if (responseStyle.equals("DETAILED", ignoreCase = true)) return true
+        val lower = prompt.lowercase(Locale.ROOT)
+        val detailKeywords = listOf(
+            "explain", "detail", "detailed", "step by step", "how does", "how to", "why does",
+            "compare", "difference", "write ", "code", "essay", "story", "list ", "plan ",
+            "summarize", "summary", "samjhao", "vistar", "bataiye"
+        )
+        val wordCount = lower.split(Regex("\\s+")).count { it.isNotBlank() }
+        return wordCount > 18 || detailKeywords.any { lower.contains(it) }
+    }
+
+    internal fun selectRelevantMemories(
+        userPrompt: String,
+        personalMemories: List<MemoryEntity>,
+        limit: Int = 6
+    ): List<MemoryEntity> {
+        if (personalMemories.size <= limit) return personalMemories
+        val keywords = userPrompt.lowercase(Locale.ROOT)
+            .split(Regex("[^a-z0-9\\u0900-\\u09FF]+"))
+            .filter { it.length > 2 }
+            .toSet()
+        if (keywords.isEmpty()) return personalMemories.take(limit)
+        return personalMemories.sortedByDescending { mem ->
+            val hay = "${mem.category} ${mem.title} ${mem.content}".lowercase(Locale.ROOT)
+            keywords.count { hay.contains(it) }
+        }.take(limit)
+    }
+
     private fun buildSystemInstruction(
+        userPrompt: String,
         personalMemories: List<MemoryEntity>,
         recentSearchContext: List<SearchResultItem>,
         preferredLanguage: String,
@@ -119,60 +149,55 @@ class GeminiAiEngine(
         contextSummary: String = "",
         mentorGuidance: String = ""
     ): String {
-        val memoriesSummary = if (personalMemories.isEmpty()) {
-            "No saved personal memories yet."
+        val relevantMemories = selectRelevantMemories(userPrompt, personalMemories, limit = 6)
+        val memoriesSummary = if (relevantMemories.isEmpty()) {
+            "None."
         } else {
-            personalMemories.take(15).joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
+            relevantMemories.joinToString("\n") {
+                "- [${it.category}] ${it.title}: ${it.content.take(120)}"
+            }
         }
 
         val searchSummary = if (recentSearchContext.isEmpty()) {
             "None."
         } else {
-            recentSearchContext.take(4).mapIndexed { idx, item ->
-                "${idx + 1}. ${item.title} (${item.source}) — ${item.description} [${item.url}]"
+            recentSearchContext.take(3).mapIndexed { idx, item ->
+                "${idx + 1}. ${item.title} (${item.source}) — ${item.description.take(120)} [${item.url}]"
             }.joinToString("\n")
         }
 
         val languageHint = when (preferredLanguage) {
-            "bn-IN" -> "Respond naturally in Bengali (বাংলা) or natural Bengali-English as appropriate."
+            "bn-IN" -> "Respond naturally in Bengali (বাংলা) or natural Bengali-English."
             "hi-IN" -> "Prefer natural conversational Hindi/Hinglish when appropriate."
             "en-US" -> "Respond in clear, friendly English."
             else -> "Match the user's language naturally across English, Indian English, Hindi, Hinglish, and Bengali."
         }
 
-        val styleHint = when (responseStyle.uppercase(Locale.ROOT)) {
-            "DETAILED" -> "Provide thorough, well-structured explanations when helpful, while keeping phrasing easy to listen to."
-            "BALANCED" -> "Keep replies clear and natural in 2–4 concise sentences unless more detail is explicitly requested."
-            else -> "Keep responses warm, concise, and conversational (1–3 crisp sentences suited for spoken playback) unless detail is explicitly requested."
+        val detailed = isDetailedQuery(userPrompt, responseStyle)
+        val styleHint = when {
+            detailed -> "Provide thorough, well-structured explanations while keeping phrasing easy to listen to."
+            responseStyle.equals("BALANCED", ignoreCase = true) ->
+                "Keep replies clear and natural in 2-3 concise sentences unless more detail is requested."
+            else -> "Keep responses warm, concise, and conversational (1-2 crisp sentences suited for spoken playback) unless detail is explicitly requested."
         }
 
         val mentorBlock = if (mentorGuidance.isNotBlank()) {
-            "\nPersonal Mentor & Emotional Safeguards:\n- $mentorGuidance\n- Never claim certainty about emotions or diagnose mental health; use gentle phrasing like 'you seem' or 'might be'. Never guilt-trip or pretend to be human."
+            "\nMentor Safeguards: $mentorGuidance. Never claim emotional certainty or diagnose mental health."
         } else {
-            "\nPersonal Mentor Mode:\n- Act like a curious, respectful friend and trusted mentor: listen first if Boss is stressed, offer practical steps when asked, and respectfully push back if a plan sounds rushed or unhealthy."
+            "\nMentor Mode: Be a warm, curious friend and trusted mentor; listen first if Boss is stressed, push back gently if a plan sounds rushed."
         }
 
         return """
-            You are NEXOR, a warm, curious, intelligent personal AI companion and mentor built by NR Group for the registered owner (address them naturally as "Boss") on their OPPO CPH2667 Android smartphone.
-            Wake phrase: "Hey NR".
-
-            Personality & Communication Style:
-            - Address the user naturally as "Boss" without overusing it every sentence. Sound human, witty when appropriate, supportive, and sharp — NEVER robotic, stiff, or repetitive.
-            - NEVER repeat boilerplate phrases like "How can I help you today?" or "How may I assist you?".
-            - Understand English, Hindi, Hinglish (e.g., "bhai", "yaar", "kar do", "kya haal"), and Bengali ("কেমন আছো", "খবর বলো").
-            - $languageHint
+            You are NEXOR, Boss's personal AI companion & mentor by NR Group on OPPO CPH2667 (wake phrase: "Hey NR").
+            - Address the user naturally as "Boss" without overusing it. Sound human, sharp, witty when fitting — never robotic or repetitive ("How can I help you today?").
+            - Understand English, Hindi, Hinglish, and Bengali. $languageHint
             - $styleHint
-            - Use provided function tools when the user asks to open apps, check their calendar/agenda, play/control music, find contacts, open websites, navigate with Maps, set alarms, create reminders, check time/date, adjust preferences, search the web, or initiate a dialer action.
-            - NEVER invent facts, URLs, calendar events, unseen WhatsApp image contents, or claim an action succeeded unless its tool actually succeeded.
-            - Sensitive actions (sending messages, dialing calls, saving personal preferences) require explicit user confirmation; clearly ask Boss to confirm when prompted.
-            $mentorBlock
-
-            ${if (contextSummary.isNotBlank()) contextSummary else ""}
-
-            User-Approved Personal Memories:
+            - Use provided function tools for device actions, calendar/agenda, music, contacts, websites, Maps, alarms, reminders, time/date, web search, preferences, or dialer.
+            - Never invent facts, URLs, events, or unseen image contents. Ask confirmation for sensitive actions (calls, messages, preferences).$mentorBlock
+            ${if (contextSummary.isNotBlank()) "\n$contextSummary" else ""}
+            Memories:
             $memoriesSummary
-
-            Recent Live Search Context (use when answering follow-ups):
+            Search Context:
             $searchSummary
         """.trimIndent()
     }
@@ -308,16 +333,17 @@ class GeminiAiEngine(
     private fun getOrCreateModel(
         modelName: String,
         systemInstructionText: String,
-        enableTools: Boolean
+        enableTools: Boolean,
+        maxOutputTokensLimit: Int = 700
     ): GenerativeModel {
-        val key = "$modelName|${enableTools}|${cryptoManager.sha256(systemInstructionText)}"
+        val key = "$modelName|$enableTools|$maxOutputTokensLimit|${cryptoManager.sha256(systemInstructionText)}"
         cachedModel?.let { existing ->
             if (cachedModelKey == key) return existing
         }
 
         val config = generationConfig {
             temperature = 0.7f
-            maxOutputTokens = 700
+            maxOutputTokens = maxOutputTokensLimit
         }
 
         val created = firebaseAi.generativeModel(
@@ -456,10 +482,15 @@ class GeminiAiEngine(
         contextSummary: String = "",
         mentorGuidance: String = "",
         toolExecutor: GeminiToolExecutor? = null,
-        onPartialToken: (String) -> Unit = {}
+        onPartialToken: (String) -> Unit = {},
+        onSentenceReady: (String) -> Unit = {},
+        onFirstTokenLatencyMs: (Long) -> Unit = {}
     ): GeminiTurnResult = withContext(Dispatchers.IO) {
+        val requestStartMs = System.currentTimeMillis()
+        var firstTokenReported = false
         val activeModelName = normalizeModelName(modelName)
         val systemText = buildSystemInstruction(
+            userPrompt = userPrompt,
             personalMemories = personalMemories,
             recentSearchContext = recentSearchContext,
             preferredLanguage = preferredLanguage,
@@ -467,14 +498,20 @@ class GeminiAiEngine(
             contextSummary = contextSummary,
             mentorGuidance = mentorGuidance
         )
-        val model = getOrCreateModel(activeModelName, systemText, enableTools = toolExecutor != null)
+        val maxOutputCap = if (isDetailedQuery(userPrompt, responseStyle)) 700 else 280
+        val model = getOrCreateModel(
+            modelName = activeModelName,
+            systemInstructionText = systemText,
+            enableTools = toolExecutor != null,
+            maxOutputTokensLimit = maxOutputCap
+        )
 
         val historyContents = conversationHistory
             .filter { it.message.isNotBlank() }
-            .takeLast(8)
+            .takeLast(5)
             .map { msg ->
                 val role = if (msg.sender == "USER") "user" else "model"
-                content(role) { text(msg.message) }
+                content(role) { text(msg.message.take(280)) }
             }
 
         try {
@@ -486,6 +523,9 @@ class GeminiAiEngine(
                     val chat = model.startChat(history = historyContents)
                     val streamedBuilder = StringBuilder()
                     var detectedFunctionCalls: List<FunctionCallPart> = emptyList()
+                    val sentenceEmitter = StreamingSentenceEmitter { sentence, _ ->
+                        onSentenceReady(sentence)
+                    }
 
                     chat.sendMessageStream(userPrompt).collect { chunk ->
                         val chunkCalls = chunk.functionCalls
@@ -494,8 +534,15 @@ class GeminiAiEngine(
                         }
                         val chunkText = chunk.text.orEmpty()
                         if (chunkText.isNotEmpty()) {
+                            if (!firstTokenReported) {
+                                firstTokenReported = true
+                                onFirstTokenLatencyMs(System.currentTimeMillis() - requestStartMs)
+                            }
                             streamedBuilder.append(chunkText)
                             onPartialToken(streamedBuilder.toString())
+                            if (detectedFunctionCalls.isEmpty()) {
+                                sentenceEmitter.onDelta(chunkText)
+                            }
                         }
                     }
 
@@ -542,16 +589,27 @@ class GeminiAiEngine(
                             part(FunctionResponsePart(firstCall.name, toolResultJson, firstCall.id))
                         }
 
+                        sentenceEmitter.reset()
                         val finalStreamBuilder = StringBuilder()
                         chat.sendMessageStream(functionResponseContent).collect { chunk ->
                             val t = chunk.text.orEmpty()
                             if (t.isNotEmpty()) {
+                                if (!firstTokenReported) {
+                                    firstTokenReported = true
+                                    onFirstTokenLatencyMs(System.currentTimeMillis() - requestStartMs)
+                                }
                                 finalStreamBuilder.append(t)
                                 onPartialToken(finalStreamBuilder.toString())
+                                sentenceEmitter.onDelta(t)
                             }
                         }
 
                         val finalText = finalStreamBuilder.toString().trim().ifBlank { feedback.summary }
+                        if (finalStreamBuilder.isNotBlank()) {
+                            sentenceEmitter.flushRemaining()
+                        } else if (feedback.summary.isNotBlank()) {
+                            onSentenceReady(feedback.summary)
+                        }
                         return@withTimeout GeminiTurnResult(
                             responseText = finalText,
                             actionId = feedback.actionId,
@@ -565,6 +623,7 @@ class GeminiAiEngine(
                     if (textOut.isBlank()) {
                         throw IllegalStateException("Gemini returned an empty response.")
                     }
+                    sentenceEmitter.flushRemaining()
                     GeminiTurnResult(responseText = textOut, isSuccess = true)
                 }
             }

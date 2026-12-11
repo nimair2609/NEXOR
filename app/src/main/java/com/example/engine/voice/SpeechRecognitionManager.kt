@@ -59,6 +59,26 @@ class SpeechRecognitionManager(
     private var readyWatchdogJob: Job? = null
     private var sessionWatchdogJob: Job? = null
 
+    @Volatile
+    var lastSttLatencyMs: Long = 0L
+        private set
+
+    @Volatile
+    private var speechStartMs: Long = 0L
+
+    @Volatile
+    private var speechEndMs: Long = 0L
+
+    private fun recordSttLatency() {
+        val now = System.currentTimeMillis()
+        val ref = when {
+            speechEndMs > 0L -> speechEndMs
+            speechStartMs > 0L -> speechStartMs
+            else -> now
+        }
+        lastSttLatencyMs = (now - ref).coerceAtLeast(1L)
+    }
+
     private val audioManager: AudioManager? =
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
@@ -161,6 +181,7 @@ class SpeechRecognitionManager(
                         speechRecognizer?.stopListening()
                     } catch (_: Exception) {
                     }
+                    recordSttLatency()
                     onFinalResult(recoveredPartial, sessionId)
                 } else {
                     handleInternalTimeout(sessionId, "Voice input timed out waiting for speech")
@@ -201,6 +222,8 @@ class SpeechRecognitionManager(
 
             override fun onBeginningOfSpeech() {
                 readyWatchdogJob?.cancel()
+                speechStartMs = System.currentTimeMillis()
+                speechEndMs = 0L
                 _isListening.set(true)
             }
 
@@ -212,6 +235,7 @@ class SpeechRecognitionManager(
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
+                speechEndMs = System.currentTimeMillis()
                 _isListening.set(false)
             }
 
@@ -263,6 +287,7 @@ class SpeechRecognitionManager(
                     resultDispatchedForSession = current
                     activeSessionId = 0L
                     abandonMicAudioFocus()
+                    recordSttLatency()
                     scope.launch(Dispatchers.Main) {
                         onFinalResult(partialFallback, current)
                     }
@@ -299,6 +324,7 @@ class SpeechRecognitionManager(
 
                 resultDispatchedForSession = current
                 activeSessionId = 0L
+                recordSttLatency()
 
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val recognizedText = matches?.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -346,6 +372,8 @@ class SpeechRecognitionManager(
         currentLanguagePref = languagePreference
         currentPreferOnDevice = preferOnDevice
         retriedTransientErrorForSession = false
+        speechStartMs = System.currentTimeMillis()
+        speechEndMs = 0L
 
         requestMicAudioFocus()
         startRecognizerInternal(sessionId, languagePreference, preferOnDevice)

@@ -17,10 +17,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -45,6 +47,8 @@ class MultiProviderAiEngine(
     private val cryptoManager: NexorCryptoManager = NexorCryptoManager(),
     private val context: Context? = null,
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(24, TimeUnit.SECONDS)
         .writeTimeout(10, TimeUnit.SECONDS)
@@ -88,6 +92,38 @@ class MultiProviderAiEngine(
     val geminiAiEngine = GeminiAiEngine(cryptoManager)
 
     private val mediaTypeJson = "application/json; charset=utf-8".toMediaType()
+
+    @Volatile
+    private var cachedAppCheckToken: String? = null
+
+    @Volatile
+    private var cachedAppCheckAtMs: Long = 0L
+
+    private suspend fun getAppCheckTokenCached(): String? {
+        val now = System.currentTimeMillis()
+        val existing = cachedAppCheckToken
+        if (!existing.isNullOrBlank() && (now - cachedAppCheckAtMs) < 240_000L) {
+            return existing
+        }
+        val fresh = appCheckTokenProvider()
+        if (!fresh.isNullOrBlank()) {
+            cachedAppCheckToken = fresh
+            cachedAppCheckAtMs = System.currentTimeMillis()
+        }
+        return fresh
+    }
+
+    internal fun isDetailedQuery(prompt: String, responseStyle: String): Boolean {
+        return geminiAiEngine.isDetailedQuery(prompt, responseStyle)
+    }
+
+    internal fun selectRelevantMemories(
+        userPrompt: String,
+        personalMemories: List<MemoryEntity>,
+        limit: Int = 6
+    ): List<MemoryEntity> {
+        return geminiAiEngine.selectRelevantMemories(userPrompt, personalMemories, limit)
+    }
 
     data class ParsedAiDirective(
         val spokenText: String,
@@ -148,8 +184,45 @@ class MultiProviderAiEngine(
         recentSearchContext: List<SearchResultItem> = emptyList(),
         contextSummary: String = "",
         mentorGuidance: String = ""
+    ): String = generateResponseStreaming(
+        userPrompt = userPrompt,
+        conversationHistory = conversationHistory,
+        personalMemories = personalMemories,
+        settings = settings,
+        recentSearchContext = recentSearchContext,
+        contextSummary = contextSummary,
+        mentorGuidance = mentorGuidance
+    )
+
+    suspend fun generateResponseStreaming(
+        userPrompt: String,
+        conversationHistory: List<ChatMessageEntity>,
+        personalMemories: List<MemoryEntity>,
+        settings: NexorSettings,
+        recentSearchContext: List<SearchResultItem> = emptyList(),
+        contextSummary: String = "",
+        mentorGuidance: String = "",
+        onPartialToken: (String) -> Unit = {},
+        onSentenceReady: (String) -> Unit = {},
+        onFirstTokenMs: (Long) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
+        val startMs = System.currentTimeMillis()
         val provider = settings.aiProvider.uppercase(Locale.ROOT)
+        var anySentenceEmitted = false
+        val guardedSentenceCallback: (String) -> Unit = { sentence ->
+            anySentenceEmitted = true
+            onSentenceReady(sentence)
+        }
+
+        fun emitFullTextFallback(text: String) {
+            onFirstTokenMs(System.currentTimeMillis() - startMs)
+            onPartialToken(text)
+            if (!anySentenceEmitted) {
+                val emitter = StreamingSentenceEmitter { s, _ -> guardedSentenceCallback(s) }
+                emitter.onDelta(text)
+                emitter.flushRemaining()
+            }
+        }
 
         when (provider) {
             "SARVAM" -> {
@@ -159,12 +232,14 @@ class MultiProviderAiEngine(
 
                 if (proxyUrl.isBlank() && directApiKey.isBlank()) {
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "Sarvam AI is not configured yet in Settings, so I am answering offline. $offline"
+                    val msg = "Sarvam AI is not configured yet in Settings, so I am answering offline. $offline"
+                    emitFullTextFallback(msg)
+                    return@withContext msg
                 }
 
                 try {
                     if (proxyUrl.isNotBlank()) {
-                        return@withContext callSarvamProxy(
+                        return@withContext callSarvamProxyStreaming(
                             proxyBaseUrl = proxyUrl,
                             modelName = model,
                             userPrompt = userPrompt,
@@ -174,10 +249,14 @@ class MultiProviderAiEngine(
                             preferredLanguage = settings.preferredResponseLanguage,
                             responseStyle = settings.responseStyle,
                             contextSummary = contextSummary,
-                            mentorGuidance = mentorGuidance
+                            mentorGuidance = mentorGuidance,
+                            requestStartMs = startMs,
+                            onPartialToken = onPartialToken,
+                            onSentenceReady = guardedSentenceCallback,
+                            onFirstTokenMs = onFirstTokenMs
                         )
                     } else {
-                        return@withContext callSarvamDirect(
+                        return@withContext callSarvamDirectStreaming(
                             apiKey = directApiKey,
                             modelName = model,
                             userPrompt = userPrompt,
@@ -187,7 +266,11 @@ class MultiProviderAiEngine(
                             preferredLanguage = settings.preferredResponseLanguage,
                             responseStyle = settings.responseStyle,
                             contextSummary = contextSummary,
-                            mentorGuidance = mentorGuidance
+                            mentorGuidance = mentorGuidance,
+                            requestStartMs = startMs,
+                            onPartialToken = onPartialToken,
+                            onSentenceReady = guardedSentenceCallback,
+                            onFirstTokenMs = onFirstTokenMs
                         )
                     }
                 } catch (e: CancellationException) {
@@ -196,9 +279,12 @@ class MultiProviderAiEngine(
                     val err = cryptoManager.sanitizeErrorMessage(e, "Network error")
                     Log.w(TAG, "Sarvam AI request failed ($err), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "Sarvam AI is currently unreachable ($err), so I am using offline mode. $offline"
+                    val fallback = "Sarvam AI is currently unreachable ($err), so I am using offline mode. $offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
             }
+
             "OFFLINE_GEMMA" -> {
                 if (liteRtLmEngine != null && liteRtLmEngine.currentState == LiteRtLmEngine.State.READY) {
                     try {
@@ -210,16 +296,22 @@ class MultiProviderAiEngine(
                         } else {
                             userPrompt
                         }
-                        return@withContext liteRtLmEngine.generateResponse(enrichedPrompt)
+                        val reply = liteRtLmEngine.generateResponse(enrichedPrompt)
+                        emitFullTextFallback(reply)
+                        return@withContext reply
                     } catch (e: Exception) {
                         Log.w(TAG, "Gemma 3 LiteRT local inference error: ${cryptoManager.sanitizeErrorMessage(e)}")
                         val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                        return@withContext "[Gemma 3 local inference error — using local fallback]\n\n$offline"
+                        val fallback = "[Gemma 3 local inference error — using local fallback]\n\n$offline"
+                        emitFullTextFallback(fallback)
+                        return@withContext fallback
                     }
                 } else {
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
                     val modelName = settings.offlineModelName.ifBlank { "gemma3-1b-it-int4.litertlm" }
-                    return@withContext "[Gemma 3 model \"$modelName\" not loaded — running local intelligence]\n\n$offline"
+                    val fallback = "[Gemma 3 model \"$modelName\" not loaded — running local intelligence]\n\n$offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
             }
 
@@ -227,11 +319,13 @@ class MultiProviderAiEngine(
                 val apiKey = settings.groqApiKey.ifBlank { settings.customApiKey }.trim()
                 if (apiKey.isBlank()) {
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "Groq API key is not configured yet, so I am using offline mode. $offline"
+                    val fallback = "Groq API key is not configured yet, so I am using offline mode. $offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
 
                 try {
-                    return@withContext callOpenAiCompatible(
+                    return@withContext callOpenAiCompatibleStreaming(
                         baseUrl = "https://api.groq.com/openai/v1",
                         modelName = settings.groqModel.ifBlank { "llama-3.3-70b-versatile" },
                         apiKey = apiKey,
@@ -242,18 +336,26 @@ class MultiProviderAiEngine(
                         isLocal = false,
                         responseStyle = settings.responseStyle,
                         contextSummary = contextSummary,
-                        mentorGuidance = mentorGuidance
+                        mentorGuidance = mentorGuidance,
+                        requestStartMs = startMs,
+                        onPartialToken = onPartialToken,
+                        onSentenceReady = guardedSentenceCallback,
+                        onFirstTokenMs = onFirstTokenMs
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Groq cloud intelligence request failed: ${cryptoManager.sanitizeErrorMessage(e)}")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "Groq is currently unreachable, so I am running offline. $offline"
+                    val fallback = "Groq is currently unreachable, so I am running offline. $offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
             }
 
             "LOCAL_SERVER" -> {
                 try {
-                    return@withContext callOpenAiCompatible(
+                    return@withContext callOpenAiCompatibleStreaming(
                         baseUrl = settings.localServerUrl,
                         modelName = settings.localServerModel,
                         apiKey = settings.customApiKey,
@@ -264,18 +366,26 @@ class MultiProviderAiEngine(
                         isLocal = true,
                         responseStyle = settings.responseStyle,
                         contextSummary = contextSummary,
-                        mentorGuidance = mentorGuidance
+                        mentorGuidance = mentorGuidance,
+                        requestStartMs = startMs,
+                        onPartialToken = onPartialToken,
+                        onSentenceReady = guardedSentenceCallback,
+                        onFirstTokenMs = onFirstTokenMs
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Local server failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "Local AI server is unreachable, so I switched to offline mode. $offline"
+                    val fallback = "Local AI server is unreachable, so I switched to offline mode. $offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
             }
 
             "OPENAI_COMPATIBLE" -> {
                 try {
-                    return@withContext callOpenAiCompatible(
+                    return@withContext callOpenAiCompatibleStreaming(
                         baseUrl = settings.openAiBaseUrl,
                         modelName = settings.openAiModel,
                         apiKey = settings.customApiKey,
@@ -286,18 +396,26 @@ class MultiProviderAiEngine(
                         isLocal = false,
                         responseStyle = settings.responseStyle,
                         contextSummary = contextSummary,
-                        mentorGuidance = mentorGuidance
+                        mentorGuidance = mentorGuidance,
+                        requestStartMs = startMs,
+                        onPartialToken = onPartialToken,
+                        onSentenceReady = guardedSentenceCallback,
+                        onFirstTokenMs = onFirstTokenMs
                     )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "OpenAI-compatible endpoint failed (${cryptoManager.sanitizeErrorMessage(e)}), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "The cloud AI endpoint is unavailable right now, so I am running offline. $offline"
+                    val fallback = "The cloud AI endpoint is unavailable right now, so I am running offline. $offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
             }
 
             "GEMINI" -> {
                 try {
-                    return@withContext geminiAiEngine.generateResponse(
+                    return@withContext geminiAiEngine.generateTurnWithTools(
                         userPrompt = userPrompt,
                         conversationHistory = conversationHistory,
                         personalMemories = personalMemories,
@@ -306,20 +424,27 @@ class MultiProviderAiEngine(
                         preferredLanguage = settings.preferredResponseLanguage,
                         responseStyle = settings.responseStyle,
                         contextSummary = contextSummary,
-                        mentorGuidance = mentorGuidance
-                    )
+                        mentorGuidance = mentorGuidance,
+                        onPartialToken = onPartialToken,
+                        onSentenceReady = guardedSentenceCallback,
+                        onFirstTokenLatencyMs = onFirstTokenMs
+                    ).responseText
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     val err = cryptoManager.sanitizeErrorMessage(e, "Firebase AI unavailable")
                     Log.w(TAG, "Gemini Firebase AI Logic failed ($err), falling back to Offline Smart")
                     val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
-                    return@withContext "Gemini is unavailable right now ($err), so I switched to offline mode. $offline"
+                    val fallback = "Gemini is unavailable right now ($err), so I switched to offline mode. $offline"
+                    emitFullTextFallback(fallback)
+                    return@withContext fallback
                 }
             }
 
             else -> {
-                return@withContext generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                val offline = generateOfflineResponse(userPrompt, personalMemories, conversationHistory, recentSearchContext)
+                emitFullTextFallback(offline)
+                return@withContext offline
             }
         }
     }
@@ -333,7 +458,9 @@ class MultiProviderAiEngine(
         contextSummary: String = "",
         mentorGuidance: String = "",
         toolExecutor: GeminiToolExecutor? = null,
-        onPartialToken: (String) -> Unit = {}
+        onPartialToken: (String) -> Unit = {},
+        onSentenceReady: (String) -> Unit = {},
+        onFirstTokenLatencyMs: (Long) -> Unit = {}
     ): GeminiTurnResult {
         return geminiAiEngine.generateTurnWithTools(
             userPrompt = userPrompt,
@@ -346,7 +473,9 @@ class MultiProviderAiEngine(
             contextSummary = contextSummary,
             mentorGuidance = mentorGuidance,
             toolExecutor = toolExecutor,
-            onPartialToken = onPartialToken
+            onPartialToken = onPartialToken,
+            onSentenceReady = onSentenceReady,
+            onFirstTokenLatencyMs = onFirstTokenLatencyMs
         )
     }
 
@@ -584,13 +713,90 @@ class MultiProviderAiEngine(
 
     private fun buildSearchContextBlock(recentSearchContext: List<SearchResultItem>): String {
         if (recentSearchContext.isEmpty()) return ""
-        val lines = recentSearchContext.take(5).mapIndexed { index, item ->
-            "${index + 1}. [${item.source}] ${item.title} — ${item.description} (${item.url})"
+        val lines = recentSearchContext.take(3).mapIndexed { index, item ->
+            "${index + 1}. [${item.source}] ${item.title} — ${item.description.take(120)} (${item.url})"
         }.joinToString("\n")
         return "\nRecent Live Search Results (use for follow-up questions without inventing links):\n$lines"
     }
 
-    private suspend fun callOpenAiCompatible(
+    private fun consumeStreamingOrJsonResponse(
+        response: Response,
+        requestStartMs: Long,
+        emptyErrorLabel: String,
+        onPartialToken: (String) -> Unit,
+        onSentenceReady: (String) -> Unit,
+        onFirstTokenMs: (Long) -> Unit
+    ): String {
+        val contentType = response.header("Content-Type").orEmpty().lowercase(Locale.ROOT)
+        val body = response.body ?: throw IllegalStateException("Empty body from $emptyErrorLabel")
+        val sentenceEmitter = StreamingSentenceEmitter { sentence, _ ->
+            onSentenceReady(sentence)
+        }
+        val fullBuilder = StringBuilder()
+        var firstTokenReported = false
+
+        if (contentType.contains("text/event-stream")) {
+            val source = body.source()
+            while (true) {
+                val line = source.readUtf8Line() ?: break
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
+                if (!trimmed.startsWith("data:")) continue
+                val dataPayload = trimmed.removePrefix("data:").trim()
+                if (dataPayload == "[DONE]") break
+
+                val deltaText = try {
+                    val obj = JSONObject(dataPayload)
+                    val choices = obj.optJSONArray("choices")
+                    val firstChoice = choices?.optJSONObject(0)
+                    firstChoice?.optJSONObject("delta")?.optString("content").orEmpty()
+                        .ifEmpty { firstChoice?.optJSONObject("message")?.optString("content").orEmpty() }
+                        .ifEmpty { obj.optString("reply") }
+                } catch (_: Exception) {
+                    ""
+                }
+
+                if (deltaText.isNotEmpty()) {
+                    if (!firstTokenReported) {
+                        firstTokenReported = true
+                        onFirstTokenMs(System.currentTimeMillis() - requestStartMs)
+                    }
+                    fullBuilder.append(deltaText)
+                    onPartialToken(fullBuilder.toString())
+                    sentenceEmitter.onDelta(deltaText)
+                }
+            }
+            val resultText = fullBuilder.toString().trim()
+            if (resultText.isNotBlank()) {
+                sentenceEmitter.flushRemaining()
+                return resultText
+            }
+        }
+
+        // Standard single JSON payload (also fallback if SSE body had no data: chunks)
+        val rawBody = if (fullBuilder.isNotEmpty()) fullBuilder.toString() else body.string()
+        val json = JSONObject(rawBody)
+        val reply = json.optString("reply").trim().ifBlank {
+            json.optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                ?.trim()
+                .orEmpty()
+        }
+        if (reply.isBlank()) {
+            throw IllegalStateException("Empty response from $emptyErrorLabel")
+        }
+        if (!firstTokenReported) {
+            onFirstTokenMs(System.currentTimeMillis() - requestStartMs)
+        }
+        onPartialToken(reply)
+        sentenceEmitter.onDelta(reply)
+        sentenceEmitter.flushRemaining()
+        return reply
+    }
+
+    private suspend fun callOpenAiCompatibleStreaming(
         baseUrl: String,
         modelName: String,
         apiKey: String,
@@ -601,7 +807,11 @@ class MultiProviderAiEngine(
         isLocal: Boolean,
         responseStyle: String = "CONCISE",
         contextSummary: String = "",
-        mentorGuidance: String = ""
+        mentorGuidance: String = "",
+        requestStartMs: Long = System.currentTimeMillis(),
+        onPartialToken: (String) -> Unit = {},
+        onSentenceReady: (String) -> Unit = {},
+        onFirstTokenMs: (Long) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         val validatedBase = cryptoManager.validateEndpointUrl(baseUrl, allowLocalLan = isLocal)
             .getOrElse { throw IllegalStateException(it.message ?: "Blocked unsafe endpoint URL") }
@@ -612,9 +822,15 @@ class MultiProviderAiEngine(
             "${validatedBase.trimEnd('/')}/chat/completions"
         }
 
-        val memoriesSummary = personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
+        val relevantMemories = selectRelevantMemories(userPrompt, personalMemories, limit = 6)
+        val memoriesSummary = if (relevantMemories.isEmpty()) {
+            "None saved yet."
+        } else {
+            relevantMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content.take(120)}" }
+        }
         val searchBlock = buildSearchContextBlock(recentSearchContext)
-        val actionRules = actionDirectiveInstruction(responseStyle)
+        val effectiveStyle = if (isDetailedQuery(userPrompt, responseStyle)) "DETAILED" else responseStyle
+        val actionRules = actionDirectiveInstruction(effectiveStyle)
         val systemPrompt = """
             You are NEXOR, a warm, curious, intelligent personal AI companion and mentor developed by NR Group for Android (address the user naturally as "Boss").
             Core Personality:
@@ -636,13 +852,16 @@ class MultiProviderAiEngine(
             put("content", systemPrompt)
         })
 
-        val recentHistory = conversationHistory.takeLast(6)
+        val recentHistory = conversationHistory.takeLast(5)
         for (item in recentHistory) {
-            val role = if (item.sender == "USER") "user" else "assistant"
-            messagesArray.put(JSONObject().apply {
-                put("role", role)
-                put("content", item.message)
-            })
+            val content = item.message.trim().take(240)
+            if (content.isNotEmpty()) {
+                val role = if (item.sender == "USER") "user" else "assistant"
+                messagesArray.put(JSONObject().apply {
+                    put("role", role)
+                    put("content", content)
+                })
+            }
         }
 
         messagesArray.put(JSONObject().apply {
@@ -650,11 +869,13 @@ class MultiProviderAiEngine(
             put("content", userPrompt)
         })
 
+        val maxTokensCap = if (effectiveStyle.equals("DETAILED", ignoreCase = true)) 550 else 280
         val requestJson = JSONObject().apply {
             put("model", modelName.ifBlank { if (isLocal) "llama3" else "gpt-4o-mini" })
             put("messages", messagesArray)
             put("temperature", 0.7)
-            put("max_tokens", 350)
+            put("max_tokens", maxTokensCap)
+            put("stream", true)
         }
 
         val requestBuilder = Request.Builder()
@@ -666,18 +887,18 @@ class MultiProviderAiEngine(
         }
 
         client.newCall(requestBuilder.build()).execute().use { response ->
-            val body = response.body?.string() ?: ""
             if (!response.isSuccessful) {
                 Log.w(TAG, "OpenAI-compatible endpoint returned HTTP ${response.code}")
                 throw IllegalStateException("Server returned HTTP ${response.code}")
             }
-            val jsonResponse = JSONObject(body)
-            val choices = jsonResponse.optJSONArray("choices")
-            if (choices != null && choices.length() > 0) {
-                val messageObj = choices.getJSONObject(0).optJSONObject("message")
-                return@withContext messageObj?.optString("content")?.trim() ?: "I'm here."
-            }
-            throw IllegalStateException("Empty response from AI engine")
+            return@withContext consumeStreamingOrJsonResponse(
+                response = response,
+                requestStartMs = requestStartMs,
+                emptyErrorLabel = "AI engine",
+                onPartialToken = onPartialToken,
+                onSentenceReady = onSentenceReady,
+                onFirstTokenMs = onFirstTokenMs
+            )
         }
     }
 
@@ -700,10 +921,11 @@ class MultiProviderAiEngine(
         contextSummary: String = "",
         mentorGuidance: String = ""
     ): JSONArray {
-        val memoriesSummary = if (personalMemories.isEmpty()) {
+        val relevantMemories = selectRelevantMemories(userPrompt, personalMemories, limit = 6)
+        val memoriesSummary = if (relevantMemories.isEmpty()) {
             "None saved yet."
         } else {
-            personalMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content}" }
+            relevantMemories.joinToString("\n") { "- [${it.category}] ${it.title}: ${it.content.take(120)}" }
         }
         val searchBlock = buildSearchContextBlock(recentSearchContext)
         val langHint = when (preferredLanguage) {
@@ -712,7 +934,8 @@ class MultiProviderAiEngine(
             "en-IN", "en-US" -> "Prefer clear natural English unless the user writes in Hindi/Hinglish/Bengali."
             else -> "Automatically match the user's language across English, Hindi (Devanagari), Hinglish (Roman Hindi+English), and Bengali."
         }
-        val actionRules = actionDirectiveInstruction(responseStyle)
+        val effectiveStyle = if (isDetailedQuery(userPrompt, responseStyle)) "DETAILED" else responseStyle
+        val actionRules = actionDirectiveInstruction(effectiveStyle)
 
         val systemPrompt = """
             You are NEXOR, a warm, curious, intelligent personal AI companion and mentor developed by NR Group for Android (address the user naturally as "Boss").
@@ -734,8 +957,8 @@ class MultiProviderAiEngine(
                 put("role", "system")
                 put("content", systemPrompt)
             })
-            conversationHistory.takeLast(8).forEach { item ->
-                val content = item.message.trim()
+            conversationHistory.takeLast(5).forEach { item ->
+                val content = item.message.trim().take(240)
                 if (content.isNotEmpty()) {
                     put(JSONObject().apply {
                         put("role", if (item.sender == "USER") "user" else "assistant")
@@ -750,7 +973,7 @@ class MultiProviderAiEngine(
         }
     }
 
-    private suspend fun callSarvamProxy(
+    private suspend fun callSarvamProxyStreaming(
         proxyBaseUrl: String,
         modelName: String,
         userPrompt: String,
@@ -760,11 +983,16 @@ class MultiProviderAiEngine(
         preferredLanguage: String,
         responseStyle: String = "CONCISE",
         contextSummary: String = "",
-        mentorGuidance: String = ""
+        mentorGuidance: String = "",
+        requestStartMs: Long = System.currentTimeMillis(),
+        onPartialToken: (String) -> Unit = {},
+        onSentenceReady: (String) -> Unit = {},
+        onFirstTokenMs: (Long) -> Unit = {}
     ): String {
         val validatedBase = cryptoManager.validateEndpointUrl(proxyBaseUrl, allowLocalLan = true)
             .getOrElse { throw IllegalStateException(it.message ?: "Invalid NEXOR backend URL") }
         val endpointUrl = "${validatedBase.trimEnd('/')}/api/ai/chat"
+        val maxTokensCap = if (isDetailedQuery(userPrompt, responseStyle)) 550 else 280
 
         val payload = JSONObject().apply {
             put("model", normalizeSarvamModel(modelName))
@@ -782,21 +1010,22 @@ class MultiProviderAiEngine(
                 )
             )
             put("temperature", 0.7)
-            put("max_tokens", 450)
+            put("max_tokens", maxTokensCap)
+            put("stream", true)
         }
 
         val requestBuilder = Request.Builder()
             .url(endpointUrl)
             .post(payload.toString().toRequestBody(mediaTypeJson))
 
-        val appCheckToken = appCheckTokenProvider()
+        val appCheckToken = getAppCheckTokenCached()
         if (!appCheckToken.isNullOrBlank()) {
             requestBuilder.addHeader("X-Firebase-AppCheck", appCheckToken)
         }
 
         client.newCall(requestBuilder.build()).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val rawBody = response.body?.string().orEmpty()
                 val parsedErr = try {
                     JSONObject(rawBody).optString("error").ifBlank { null }
                 } catch (_: Exception) {
@@ -804,23 +1033,18 @@ class MultiProviderAiEngine(
                 }
                 throw IllegalStateException(parsedErr ?: "Backend returned HTTP ${response.code}")
             }
-            val json = JSONObject(rawBody)
-            val reply = json.optString("reply").trim().ifBlank {
-                json.optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content")
-                    ?.trim()
-                    .orEmpty()
-            }
-            if (reply.isBlank()) {
-                throw IllegalStateException("Empty reply from Sarvam AI backend")
-            }
-            return reply
+            return consumeStreamingOrJsonResponse(
+                response = response,
+                requestStartMs = requestStartMs,
+                emptyErrorLabel = "Sarvam AI backend",
+                onPartialToken = onPartialToken,
+                onSentenceReady = onSentenceReady,
+                onFirstTokenMs = onFirstTokenMs
+            )
         }
     }
 
-    private fun callSarvamDirect(
+    private fun callSarvamDirectStreaming(
         apiKey: String,
         modelName: String,
         userPrompt: String,
@@ -830,8 +1054,13 @@ class MultiProviderAiEngine(
         preferredLanguage: String,
         responseStyle: String = "CONCISE",
         contextSummary: String = "",
-        mentorGuidance: String = ""
+        mentorGuidance: String = "",
+        requestStartMs: Long = System.currentTimeMillis(),
+        onPartialToken: (String) -> Unit = {},
+        onSentenceReady: (String) -> Unit = {},
+        onFirstTokenMs: (Long) -> Unit = {}
     ): String {
+        val maxTokensCap = if (isDetailedQuery(userPrompt, responseStyle)) 550 else 280
         val payload = JSONObject().apply {
             put("model", normalizeSarvamModel(modelName))
             put(
@@ -848,7 +1077,8 @@ class MultiProviderAiEngine(
                 )
             )
             put("temperature", 0.7)
-            put("max_tokens", 450)
+            put("max_tokens", maxTokensCap)
+            put("stream", true)
         }
 
         val request = Request.Builder()
@@ -858,8 +1088,8 @@ class MultiProviderAiEngine(
             .build()
 
         client.newCall(request).execute().use { response ->
-            val rawBody = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                val rawBody = response.body?.string().orEmpty()
                 val detail = try {
                     val j = JSONObject(rawBody)
                     j.optJSONObject("error")?.optString("message")?.ifBlank { null }
@@ -869,17 +1099,14 @@ class MultiProviderAiEngine(
                 }
                 throw IllegalStateException(detail ?: "Sarvam AI returned HTTP ${response.code}")
             }
-            val json = JSONObject(rawBody)
-            val reply = json.optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content")
-                ?.trim()
-                .orEmpty()
-            if (reply.isBlank()) {
-                throw IllegalStateException("Empty response from Sarvam AI")
-            }
-            return reply
+            return consumeStreamingOrJsonResponse(
+                response = response,
+                requestStartMs = requestStartMs,
+                emptyErrorLabel = "Sarvam AI",
+                onPartialToken = onPartialToken,
+                onSentenceReady = onSentenceReady,
+                onFirstTokenMs = onFirstTokenMs
+            )
         }
     }
 

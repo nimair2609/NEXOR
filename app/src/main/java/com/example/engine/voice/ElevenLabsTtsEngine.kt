@@ -18,6 +18,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -25,11 +26,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -55,6 +58,8 @@ class ElevenLabsTtsEngine(
     private val context: Context,
     private val cryptoManager: NexorCryptoManager = NexorCryptoManager(),
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
@@ -148,6 +153,32 @@ class ElevenLabsTtsEngine(
     private val pauseFlag = AtomicBoolean(false)
     private var onStateChangedCallback: ((PlaybackState) -> Unit)? = null
     private var activeSessionToken: Long = 0L
+
+    private val audioCache by lazy { TtsAudioCache(context) }
+    val cacheHits: Int
+        get() = audioCache.hits
+
+    @Volatile
+    private var cachedAppCheckToken: String? = null
+
+    @Volatile
+    private var cachedAppCheckAtMs: Long = 0L
+
+    private var activeSentenceChannel: Channel<String>? = null
+
+    private suspend fun getAppCheckTokenCached(): String? {
+        val now = System.currentTimeMillis()
+        val existing = cachedAppCheckToken
+        if (!existing.isNullOrBlank() && (now - cachedAppCheckAtMs) < 240_000L) {
+            return existing
+        }
+        val fresh = appCheckTokenProvider()
+        if (!fresh.isNullOrBlank()) {
+            cachedAppCheckToken = fresh
+            cachedAppCheckAtMs = System.currentTimeMillis()
+        }
+        return fresh
+    }
 
     fun isSpeaking(): Boolean =
         playbackState == PlaybackState.STREAMING_BUFFERING || playbackState == PlaybackState.PLAYING
@@ -355,6 +386,167 @@ class ElevenLabsTtsEngine(
     }
 
     /**
+     * Opens an incremental streaming session backed by a single persistent coroutine and Channel
+     * so sentence 1 begins audio synthesis & playback immediately without waiting for full LLM completion.
+     */
+    fun startStreamingSession(
+        scope: CoroutineScope,
+        backendUrl: String,
+        modelId: String = MODEL_MULTILINGUAL_V2,
+        speechRate: Float = 0.92f,
+        voiceId: String = LOCKED_VOICE_ID,
+        onStateChanged: (PlaybackState) -> Unit = {},
+        onStart: () -> Unit = {},
+        onDone: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ): Boolean {
+        stop()
+
+        val urlValidation = cryptoManager.validateEndpointUrl(backendUrl, allowLocalLan = true)
+        if (urlValidation.isFailure) {
+            val errMsg = if (backendUrl.isBlank()) {
+                "ElevenLabs backend proxy URL is not configured in Settings."
+            } else {
+                urlValidation.exceptionOrNull()?.message ?: "Invalid ElevenLabs backend URL."
+            }
+            onError(errMsg)
+            return false
+        }
+
+        val validatedBase = urlValidation.getOrThrow()
+        val resolvedVoice = resolveVoiceId(voiceId)
+        val activeModel = normalizeModelId(modelId)
+        val streamUrl = buildStreamUrl(validatedBase, resolvedVoice)
+
+        val channel = Channel<String>(Channel.UNLIMITED)
+        val sessionToken = System.currentTimeMillis()
+        synchronized(lock) {
+            activeSessionToken = sessionToken
+            onStateChangedCallback = onStateChanged
+            pauseFlag.set(false)
+            activeSentenceChannel = channel
+        }
+
+        updateState(PlaybackState.STREAMING_BUFFERING)
+        requestAudioFocus()
+
+        activePlaybackJob = scope.launch(Dispatchers.IO) {
+            var startedCallbackFired = false
+            try {
+                val appCheckToken = getAppCheckTokenCached()
+                var pendingPrefetch: Deferred<Result<StreamedAudioChunk>>? = null
+
+                while (isActive && sessionToken == activeSessionToken) {
+                    val currentDeferred = if (pendingPrefetch != null) {
+                        val d = pendingPrefetch
+                        pendingPrefetch = null
+                        d
+                    } else {
+                        val nextText = channel.receiveCatching().getOrNull() ?: break
+                        async {
+                            fetchAudioChunk(streamUrl, nextText, activeModel, speechRate, resolvedVoice, appCheckToken)
+                        }
+                    }
+
+                    // Speculatively pre-fetch the next queued sentence if already waiting in the channel
+                    val lookahead = channel.tryReceive().getOrNull()
+                    if (lookahead != null) {
+                        pendingPrefetch = async {
+                            fetchAudioChunk(streamUrl, lookahead, activeModel, speechRate, resolvedVoice, appCheckToken)
+                        }
+                    }
+
+                    while (pauseFlag.get() && isActive && sessionToken == activeSessionToken) {
+                        delay(80)
+                    }
+                    if (!isActive || sessionToken != activeSessionToken) {
+                        pendingPrefetch?.cancel()
+                        return@launch
+                    }
+
+                    val chunkResult = currentDeferred.await()
+                    if (chunkResult.isFailure) {
+                        pendingPrefetch?.cancel()
+                        val err = chunkResult.exceptionOrNull()?.message ?: "ElevenLabs streaming failed."
+                        if (isActive && sessionToken == activeSessionToken) {
+                            cleanupSessionResources()
+                            withContext(Dispatchers.Main) {
+                                updateState(PlaybackState.ERROR)
+                                onError(err)
+                            }
+                        }
+                        return@launch
+                    }
+
+                    val chunk = chunkResult.getOrThrow()
+                    if (chunk is StreamedAudioChunk.PcmStreamError) {
+                        pendingPrefetch?.cancel()
+                        if (isActive && sessionToken == activeSessionToken) {
+                            cleanupSessionResources()
+                            withContext(Dispatchers.Main) {
+                                updateState(PlaybackState.ERROR)
+                                onError(chunk.message)
+                            }
+                        }
+                        return@launch
+                    }
+
+                    if (!startedCallbackFired && isActive && sessionToken == activeSessionToken) {
+                        startedCallbackFired = true
+                        withContext(Dispatchers.Main) {
+                            if (!pauseFlag.get()) {
+                                updateState(PlaybackState.PLAYING)
+                            }
+                            onStart()
+                        }
+                    }
+
+                    when (chunk) {
+                        is StreamedAudioChunk.Mp3FileChunk -> {
+                            playMp3ChunkSuspending(chunk.file, sessionToken)
+                            safeDeleteFile(chunk.file)
+                        }
+                        is StreamedAudioChunk.PcmStreamError -> Unit
+                    }
+                }
+
+                if (isActive && sessionToken == activeSessionToken) {
+                    cleanupSessionResources()
+                    withContext(Dispatchers.Main) {
+                        updateState(PlaybackState.IDLE)
+                        onDone()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (sessionToken == activeSessionToken) {
+                    val safeErr = cryptoManager.sanitizeErrorMessage(e, "ElevenLabs streaming error")
+                    Log.w(TAG, "ElevenLabs streaming session failed: $safeErr")
+                    cleanupSessionResources()
+                    withContext(Dispatchers.Main) {
+                        updateState(PlaybackState.ERROR)
+                        onError(safeErr)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    fun enqueueSentence(rawSentence: String) {
+        val cleaned = sanitizeForSpeech(rawSentence)
+        if (cleaned.isBlank()) return
+        val ch = synchronized(lock) { activeSentenceChannel }
+        ch?.trySend(cleaned)
+    }
+
+    fun finishStreamingSession() {
+        val ch = synchronized(lock) { activeSentenceChannel }
+        ch?.close()
+    }
+
+    /**
      * Streams speech audio from the secure ElevenLabs backend proxy or Netlify Function
      * using the configured Voice ID (defaults to P1bg08DkjqiVEzOn76yG) and multilingual model.
      */
@@ -404,7 +596,7 @@ class ElevenLabsTtsEngine(
         activePlaybackJob = scope.launch(Dispatchers.IO) {
             var startedCallbackFired = false
             try {
-                val appCheckToken = appCheckTokenProvider()
+                val appCheckToken = getAppCheckTokenCached()
                 val streamUrl = buildStreamUrl(validatedBase, resolvedVoice)
                 val activeModel = normalizeModelId(modelId)
 
@@ -511,6 +703,24 @@ class ElevenLabsTtsEngine(
         voiceId: String,
         appCheckToken: String?
     ): Result<StreamedAudioChunk> {
+        val cacheKey = audioCache.buildKey(
+            provider = "ELEVENLABS",
+            voiceId = voiceId,
+            modelId = modelId,
+            languageCode = "auto",
+            speechRate = speechRate,
+            text = chunkText
+        )
+        if (audioCache.isCacheable(chunkText)) {
+            val cachedBytes = audioCache.get(cacheKey)
+            if (cachedBytes != null) {
+                val cachedFile = File.createTempFile("nexor_el_cache_", ".mp3", context.cacheDir)
+                synchronized(lock) { activeTempFiles.add(cachedFile) }
+                cachedFile.writeBytes(cachedBytes)
+                return Result.success(StreamedAudioChunk.Mp3FileChunk(cachedFile))
+            }
+        }
+
         val payloadJson = buildStreamRequestPayload(chunkText, modelId, speechRate, voiceId)
         val reqBuilder = Request.Builder()
             .url(streamUrl)
@@ -548,6 +758,7 @@ class ElevenLabsTtsEngine(
                     activeTempFiles.add(tempFile)
                 }
 
+                val cacheBuffer = if (audioCache.isCacheable(chunkText)) ByteArrayOutputStream() else null
                 body.byteStream().use { input ->
                     FileOutputStream(tempFile).use { output ->
                         val buffer = ByteArray(8192)
@@ -555,6 +766,7 @@ class ElevenLabsTtsEngine(
                         var totalBytes = 0L
                         while (input.read(buffer).also { read = it } != -1) {
                             output.write(buffer, 0, read)
+                            cacheBuffer?.write(buffer, 0, read)
                             totalBytes += read
                         }
                         output.flush()
@@ -563,6 +775,9 @@ class ElevenLabsTtsEngine(
                             return Result.failure(IllegalStateException("ElevenLabs returned zero audio bytes."))
                         }
                     }
+                }
+                if (cacheBuffer != null) {
+                    audioCache.put(cacheKey, cacheBuffer.toByteArray(), chunkText)
                 }
                 Result.success(StreamedAudioChunk.Mp3FileChunk(tempFile))
             }
@@ -742,6 +957,8 @@ class ElevenLabsTtsEngine(
         synchronized(lock) {
             activeSessionToken = System.currentTimeMillis() + 1L
             pauseFlag.set(false)
+            activeSentenceChannel?.close()
+            activeSentenceChannel = null
         }
         activePlaybackJob?.cancel()
         activePlaybackJob = null

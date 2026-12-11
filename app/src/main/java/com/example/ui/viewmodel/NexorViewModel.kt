@@ -295,6 +295,11 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 refreshDiagnostics()
             }
         }
+        viewModelScope.launch {
+            orchestrator.currentEmotion.collect { emotion ->
+                _currentEmotion.value = emotion
+            }
+        }
     }
 
     fun onOrbTapped() {

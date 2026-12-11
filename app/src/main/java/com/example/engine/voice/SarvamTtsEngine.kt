@@ -13,8 +13,11 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -22,6 +25,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,6 +51,8 @@ class SarvamTtsEngine(
     private val context: Context,
     private val cryptoManager: NexorCryptoManager = NexorCryptoManager(),
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+        .retryOnConnectionFailure(true)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
@@ -102,6 +108,32 @@ class SarvamTtsEngine(
 
     @Volatile
     private var activeSessionToken = 0L
+
+    private val audioCache by lazy { TtsAudioCache(context) }
+    val cacheHits: Int
+        get() = audioCache.hits
+
+    @Volatile
+    private var cachedAppCheckToken: String? = null
+
+    @Volatile
+    private var cachedAppCheckAtMs: Long = 0L
+
+    private var activeSentenceChannel: Channel<String>? = null
+
+    private suspend fun getAppCheckTokenCached(): String? {
+        val now = System.currentTimeMillis()
+        val existing = cachedAppCheckToken
+        if (!existing.isNullOrBlank() && (now - cachedAppCheckAtMs) < 240_000L) {
+            return existing
+        }
+        val fresh = appCheckTokenProvider()
+        if (!fresh.isNullOrBlank()) {
+            cachedAppCheckToken = fresh
+            cachedAppCheckAtMs = System.currentTimeMillis()
+        }
+        return fresh
+    }
 
     fun isSpeaking(): Boolean = isSpeakingFlag
     fun isPaused(): Boolean = isPausedFlag
@@ -159,6 +191,124 @@ class SarvamTtsEngine(
         }
     }
 
+    /**
+     * Opens an incremental streaming TTS session backed by a persistent coroutine & Channel
+     * so sentence 1 begins synthesis & playback immediately as tokens stream from the LLM.
+     */
+    fun startStreamingSession(
+        scope: CoroutineScope,
+        backendUrl: String,
+        directApiKey: String,
+        languageCode: String = "en-IN",
+        speechRate: Float = 0.95f,
+        onStart: () -> Unit = {},
+        onDone: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ): Boolean {
+        stop()
+
+        val proxyUrl = resolveProxyTtsUrl(backendUrl)
+        val cleanKey = directApiKey.trim()
+        if (proxyUrl == null && cleanKey.isBlank()) {
+            onError("Sarvam TTS backend or API key not configured.")
+            return false
+        }
+
+        val channel = Channel<String>(Channel.UNLIMITED)
+        val sessionToken = System.currentTimeMillis()
+        synchronized(lock) {
+            activeSessionToken = sessionToken
+            pauseFlag.set(false)
+            activeSentenceChannel = channel
+        }
+        isSpeakingFlag = true
+        isPausedFlag = false
+        requestAudioFocus()
+
+        activeJob = scope.launch(Dispatchers.IO) {
+            var started = false
+            try {
+                val appCheckToken = if (proxyUrl != null) getAppCheckTokenCached() else null
+                var pendingPrefetch: Deferred<Result<File>>? = null
+
+                while (isActive && sessionToken == activeSessionToken) {
+                    val currentDeferred = if (pendingPrefetch != null) {
+                        val d = pendingPrefetch
+                        pendingPrefetch = null
+                        d
+                    } else {
+                        val nextText = channel.receiveCatching().getOrNull() ?: break
+                        val resolvedLang = resolveLanguageCode(languageCode, nextText)
+                        async {
+                            fetchWavChunk(proxyUrl, cleanKey, nextText, resolvedLang, speechRate, appCheckToken)
+                        }
+                    }
+
+                    val lookahead = channel.tryReceive().getOrNull()
+                    if (lookahead != null) {
+                        val lookaheadLang = resolveLanguageCode(languageCode, lookahead)
+                        pendingPrefetch = async {
+                            fetchWavChunk(proxyUrl, cleanKey, lookahead, lookaheadLang, speechRate, appCheckToken)
+                        }
+                    }
+
+                    while (pauseFlag.get() && isActive && sessionToken == activeSessionToken) {
+                        delay(80)
+                    }
+                    if (!isActive || sessionToken != activeSessionToken) {
+                        pendingPrefetch?.cancel()
+                        return@launch
+                    }
+
+                    val audioRes = currentDeferred.await()
+                    if (audioRes.isFailure) {
+                        pendingPrefetch?.cancel()
+                        val err = audioRes.exceptionOrNull()?.message ?: "Sarvam TTS failed"
+                        if (isActive && sessionToken == activeSessionToken) {
+                            cleanupSessionResources()
+                            withContext(Dispatchers.Main) { onError(err) }
+                        }
+                        return@launch
+                    }
+
+                    val wavFile = audioRes.getOrThrow()
+                    if (!started && isActive && sessionToken == activeSessionToken) {
+                        started = true
+                        withContext(Dispatchers.Main) { onStart() }
+                    }
+                    playWavFileSuspending(wavFile, sessionToken)
+                    safeDeleteFile(wavFile)
+                }
+
+                if (isActive && sessionToken == activeSessionToken) {
+                    cleanupSessionResources()
+                    withContext(Dispatchers.Main) { onDone() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (sessionToken == activeSessionToken) {
+                    val safeErr = cryptoManager.sanitizeErrorMessage(e, "Sarvam TTS error")
+                    cleanupSessionResources()
+                    withContext(Dispatchers.Main) { onError(safeErr) }
+                }
+            }
+        }
+        return true
+    }
+
+    fun enqueueSentence(rawSentence: String) {
+        val cleaned = sanitizeForSpeech(rawSentence)
+        if (cleaned.isBlank()) return
+        val ch = synchronized(lock) { activeSentenceChannel }
+        ch?.trySend(cleaned)
+    }
+
+    fun finishStreamingSession() {
+        val ch = synchronized(lock) { activeSentenceChannel }
+        ch?.close()
+    }
+
     fun speak(
         scope: CoroutineScope,
         backendUrl: String,
@@ -199,24 +349,49 @@ class SarvamTtsEngine(
         activeJob = scope.launch(Dispatchers.IO) {
             var started = false
             try {
-                val appCheckToken = if (proxyUrl != null) appCheckTokenProvider() else null
-                for (chunk in chunks) {
-                    if (!isActive || sessionToken != activeSessionToken) return@launch
+                val appCheckToken = if (proxyUrl != null) getAppCheckTokenCached() else null
+                var currentDeferred: Deferred<Result<File>>? = if (chunks.isNotEmpty()) {
+                    async {
+                        fetchWavChunk(
+                            proxyUrl = proxyUrl,
+                            directApiKey = cleanKey,
+                            text = chunks.first(),
+                            languageCode = resolvedLang,
+                            pace = speechRate,
+                            appCheckToken = appCheckToken
+                        )
+                    }
+                } else null
+
+                for (i in chunks.indices) {
+                    if (!isActive || sessionToken != activeSessionToken) {
+                        currentDeferred?.cancel()
+                        return@launch
+                    }
                     while (pauseFlag.get() && isActive && sessionToken == activeSessionToken) {
                         delay(80)
                     }
-                    if (!isActive || sessionToken != activeSessionToken) return@launch
+                    if (!isActive || sessionToken != activeSessionToken) {
+                        currentDeferred?.cancel()
+                        return@launch
+                    }
 
-                    val audioRes = fetchWavChunk(
-                        proxyUrl = proxyUrl,
-                        directApiKey = cleanKey,
-                        text = chunk,
-                        languageCode = resolvedLang,
-                        pace = speechRate,
-                        appCheckToken = appCheckToken
-                    )
+                    val nextDeferred = if (i + 1 < chunks.size) {
+                        async {
+                            fetchWavChunk(
+                                proxyUrl = proxyUrl,
+                                directApiKey = cleanKey,
+                                text = chunks[i + 1],
+                                languageCode = resolvedLang,
+                                pace = speechRate,
+                                appCheckToken = appCheckToken
+                            )
+                        }
+                    } else null
 
+                    val audioRes = currentDeferred!!.await()
                     if (audioRes.isFailure) {
+                        nextDeferred?.cancel()
                         val err = audioRes.exceptionOrNull()?.message ?: "Sarvam TTS failed"
                         if (isActive && sessionToken == activeSessionToken) {
                             cleanupSessionResources()
@@ -232,6 +407,7 @@ class SarvamTtsEngine(
                     }
                     playWavFileSuspending(wavFile, sessionToken)
                     safeDeleteFile(wavFile)
+                    currentDeferred = nextDeferred
                 }
 
                 if (isActive && sessionToken == activeSessionToken) {
@@ -258,6 +434,24 @@ class SarvamTtsEngine(
         pace: Float,
         appCheckToken: String?
     ): Result<File> {
+        val cacheKey = audioCache.buildKey(
+            provider = "SARVAM",
+            voiceId = DEFAULT_SPEAKER,
+            modelId = DEFAULT_MODEL,
+            languageCode = languageCode,
+            speechRate = pace,
+            text = text
+        )
+        if (audioCache.isCacheable(text)) {
+            val cachedBytes = audioCache.get(cacheKey)
+            if (cachedBytes != null) {
+                val cachedFile = File.createTempFile("nexor_sarvam_cache_", ".wav", context.cacheDir)
+                synchronized(lock) { activeTempFiles.add(cachedFile) }
+                cachedFile.writeBytes(cachedBytes)
+                return Result.success(cachedFile)
+            }
+        }
+
         val useProxy = !proxyUrl.isNullOrBlank()
         val reqBuilder = Request.Builder()
             .url(if (useProxy) proxyUrl!! else DIRECT_TTS_URL)
@@ -298,6 +492,8 @@ class SarvamTtsEngine(
                 if (wavBytes.isEmpty()) {
                     return Result.failure(IllegalStateException("Sarvam TTS returned empty audio."))
                 }
+
+                audioCache.put(cacheKey, wavBytes, text)
 
                 val tempFile = File.createTempFile("nexor_sarvam_", ".wav", context.cacheDir)
                 synchronized(lock) { activeTempFiles.add(tempFile) }
@@ -392,6 +588,8 @@ class SarvamTtsEngine(
         synchronized(lock) {
             activeSessionToken = System.currentTimeMillis() + 1L
             pauseFlag.set(false)
+            activeSentenceChannel?.close()
+            activeSentenceChannel = null
         }
         activeJob?.cancel()
         activeJob = null
