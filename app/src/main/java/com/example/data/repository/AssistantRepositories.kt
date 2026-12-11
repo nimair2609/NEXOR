@@ -166,7 +166,14 @@ class CallSummaryRepository(
         callerLabel = cryptoManager.decrypt(callerLabel),
         callerNumberMasked = cryptoManager.decrypt(callerNumberMasked),
         summaryText = cryptoManager.decrypt(summaryText),
-        notesText = cryptoManager.decrypt(notesText)
+        notesText = cryptoManager.decrypt(notesText),
+        reasonForCalling = if (reasonForCalling.isBlank()) "" else cryptoManager.decrypt(reasonForCalling),
+        discussionPoints = if (discussionPoints.isBlank()) "" else cryptoManager.decrypt(discussionPoints),
+        callerRequests = if (callerRequests.isBlank()) "" else cryptoManager.decrypt(callerRequests),
+        datesAndDeadlines = if (datesAndDeadlines.isBlank()) "" else cryptoManager.decrypt(datesAndDeadlines),
+        commitmentsMade = if (commitmentsMade.isBlank()) "" else cryptoManager.decrypt(commitmentsMade),
+        followUpActions = if (followUpActions.isBlank()) "" else cryptoManager.decrypt(followUpActions),
+        encryptedTranscript = if (encryptedTranscript.isBlank()) "" else cryptoManager.decrypt(encryptedTranscript)
     )
 
     val allSummaries: Flow<List<CallSummaryEntity>> = callSummaryDao.getAllSummariesFlow().map { list ->
@@ -176,6 +183,9 @@ class CallSummaryRepository(
     suspend fun getAllSummariesSnapshot(): List<CallSummaryEntity> =
         callSummaryDao.getAllSummaries().map { it.decrypted() }
 
+    suspend fun getSummaryById(id: Long): CallSummaryEntity? =
+        callSummaryDao.getSummaryById(id)?.decrypted()
+
     suspend fun saveCallSummary(
         callId: String,
         callerLabel: String,
@@ -184,7 +194,8 @@ class CallSummaryRepository(
         durationSeconds: Long,
         aiAssisted: Boolean,
         summaryText: String,
-        notesText: String = ""
+        notesText: String = "",
+        bossDecision: String = if (aiAssisted) "NEXOR_HANDLE" else "MANUAL"
     ): Long {
         val maskedNumber = maskPhoneNumber(rawPhoneNumber)
         return callSummaryDao.insertSummary(
@@ -196,9 +207,113 @@ class CallSummaryRepository(
                 durationSeconds = durationSeconds.coerceAtLeast(0L),
                 aiAssisted = aiAssisted,
                 summaryText = cryptoManager.encrypt(summaryText.trim()),
-                notesText = cryptoManager.encrypt(notesText.trim())
+                notesText = cryptoManager.encrypt(notesText.trim()),
+                callTransport = "MANUAL",
+                bossDecision = bossDecision,
+                linkedCallLogId = callId
             )
         )
+    }
+
+    suspend fun saveStructuredReceptionistNote(
+        callId: String,
+        callTransport: String,
+        callerLabel: String,
+        rawPhoneNumber: String,
+        callDirection: String,
+        durationSeconds: Long,
+        aiAssisted: Boolean,
+        reasonForCalling: String,
+        summaryText: String,
+        discussionPoints: String,
+        callerRequests: String,
+        datesAndDeadlines: String,
+        commitmentsMade: String,
+        followUpActions: String,
+        urgency: String,
+        recordingConsentStatus: String,
+        transcriptText: String,
+        bossDecision: String,
+        notesText: String = "",
+        timestampMs: Long = System.currentTimeMillis()
+    ): Long {
+        val maskedNumber = maskPhoneNumber(rawPhoneNumber)
+        val normalizedConsent = recordingConsentStatus.uppercase().let {
+            if (it in setOf("GRANTED", "DECLINED", "NOT_ASKED")) it else "NOT_ASKED"
+        }
+        // Strict consent enforcement: NEVER persist transcript if consent != GRANTED
+        val safeTranscript = if (normalizedConsent == "GRANTED" && transcriptText.isNotBlank()) {
+            cryptoManager.encrypt(transcriptText.trim())
+        } else {
+            ""
+        }
+        val normalizedUrgency = urgency.uppercase().let {
+            if (it in setOf("LOW", "MEDIUM", "HIGH", "CRITICAL")) it else "MEDIUM"
+        }
+        return callSummaryDao.insertSummary(
+            CallSummaryEntity(
+                callId = callId,
+                callerLabel = cryptoManager.encrypt(callerLabel.ifBlank { "Unknown Caller" }),
+                callerNumberMasked = cryptoManager.encrypt(maskedNumber),
+                callDirection = callDirection,
+                durationSeconds = durationSeconds.coerceAtLeast(0L),
+                aiAssisted = aiAssisted,
+                summaryText = cryptoManager.encrypt(summaryText.trim()),
+                notesText = if (notesText.isBlank()) "" else cryptoManager.encrypt(notesText.trim()),
+                timestamp = timestampMs,
+                callTransport = callTransport,
+                reasonForCalling = if (reasonForCalling.isBlank()) "" else cryptoManager.encrypt(reasonForCalling.trim()),
+                discussionPoints = if (discussionPoints.isBlank()) "" else cryptoManager.encrypt(discussionPoints.trim()),
+                callerRequests = if (callerRequests.isBlank()) "" else cryptoManager.encrypt(callerRequests.trim()),
+                datesAndDeadlines = if (datesAndDeadlines.isBlank()) "" else cryptoManager.decryptOrEncryptClean(cryptoManager, datesAndDeadlines),
+                commitmentsMade = if (commitmentsMade.isBlank()) "" else cryptoManager.encrypt(commitmentsMade.trim()),
+                followUpActions = if (followUpActions.isBlank()) "" else cryptoManager.encrypt(followUpActions.trim()),
+                urgency = normalizedUrgency,
+                recordingConsentStatus = normalizedConsent,
+                encryptedTranscript = safeTranscript,
+                bossDecision = bossDecision,
+                linkedCallLogId = callId
+            )
+        )
+    }
+
+    suspend fun updateCallSummaryNote(
+        id: Long,
+        callerLabel: String,
+        reasonForCalling: String,
+        summaryText: String,
+        followUpActions: String,
+        datesAndDeadlines: String,
+        urgency: String,
+        notesText: String
+    ): Boolean {
+        val existingRaw = callSummaryDao.getSummaryById(id) ?: return false
+        val normalizedUrgency = urgency.uppercase().let {
+            if (it in setOf("LOW", "MEDIUM", "HIGH", "CRITICAL")) it else existingRaw.urgency
+        }
+        callSummaryDao.updateSummary(
+            existingRaw.copy(
+                callerLabel = cryptoManager.encrypt(callerLabel.ifBlank { "Unknown Caller" }),
+                reasonForCalling = if (reasonForCalling.isBlank()) "" else cryptoManager.encrypt(reasonForCalling.trim()),
+                summaryText = cryptoManager.encrypt(summaryText.trim()),
+                followUpActions = if (followUpActions.isBlank()) "" else cryptoManager.encrypt(followUpActions.trim()),
+                datesAndDeadlines = if (datesAndDeadlines.isBlank()) "" else cryptoManager.encrypt(datesAndDeadlines.trim()),
+                urgency = normalizedUrgency,
+                notesText = if (notesText.isBlank()) "" else cryptoManager.encrypt(notesText.trim())
+            )
+        )
+        return true
+    }
+
+    suspend fun wipeTranscriptForRecord(id: Long): Boolean {
+        val existingRaw = callSummaryDao.getSummaryById(id) ?: return false
+        callSummaryDao.updateSummary(
+            existingRaw.copy(
+                recordingConsentStatus = "DECLINED",
+                encryptedTranscript = ""
+            )
+        )
+        return true
     }
 
     suspend fun deleteSummary(id: Long) {
@@ -218,4 +333,8 @@ class CallSummaryRepository(
         }
     }
 }
+
+private fun NexorCryptoManager.decryptOrEncryptClean(crypto: NexorCryptoManager, plain: String): String =
+    crypto.encrypt(plain.trim())
+
 

@@ -23,7 +23,9 @@ class CallNotificationManager(private val context: Context) {
     companion object {
         const val CHANNEL_INCOMING_CALL = "nexor_incoming_calls_v1"
         const val CHANNEL_ONGOING_CALL = "nexor_ongoing_calls_v1"
+        const val CHANNEL_RECEPTIONIST_NOTES = "nexor_receptionist_notes_v1"
         const val NOTIFICATION_ID_ACTIVE_CALL = 26670
+        const val NOTIFICATION_ID_RECEPTIONIST_NOTE = 26671
     }
 
     private val notificationManager =
@@ -60,8 +62,18 @@ class CallNotificationManager(private val context: Context) {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
+        val receptionistChannel = NotificationChannel(
+            CHANNEL_RECEPTIONIST_NOTES,
+            "AI Receptionist Call Notes",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Structured notes and follow-ups from NEXOR AI Receptionist calls"
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
         mgr.createNotificationChannel(incomingChannel)
         mgr.createNotificationChannel(ongoingChannel)
+        mgr.createNotificationChannel(receptionistChannel)
     }
 
     fun showIncomingCallNotification(call: ManagedCallUiModel) {
@@ -91,6 +103,16 @@ class CallNotificationManager(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val nexorHandlePi = PendingIntent.getBroadcast(
+            context,
+            106,
+            Intent(context, CallNotificationActionReceiver::class.java).apply {
+                action = CallNotificationActionReceiver.ACTION_NEXOR_HANDLE_CALL
+                putExtra(CallNotificationActionReceiver.EXTRA_CALL_ID, call.callId)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val rejectPi = PendingIntent.getBroadcast(
             context,
             103,
@@ -102,9 +124,9 @@ class CallNotificationManager(private val context: Context) {
         )
 
         val subtitle = if (call.callerName != null && call.phoneNumber.isNotBlank()) {
-            call.phoneNumber
+            "${call.phoneNumber} • ${call.callTransportLabel}"
         } else {
-            "Incoming SIM Call"
+            "Incoming ${call.callTransportLabel} Call"
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_INCOMING_CALL)
@@ -119,6 +141,7 @@ class CallNotificationManager(private val context: Context) {
             .setContentIntent(fullScreenPi)
             .setFullScreenIntent(fullScreenPi, true)
             .addAction(android.R.drawable.ic_menu_call, "Answer", answerPi)
+            .addAction(android.R.drawable.ic_btn_speak_now, "NEXOR AI", nexorHandlePi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", rejectPi)
             .build()
 
@@ -157,7 +180,7 @@ class CallNotificationManager(private val context: Context) {
         val stateText = when (call.state) {
             NexorCallState.HOLDING -> "On Hold • $formattedDuration"
             NexorCallState.DIALING, NexorCallState.CONNECTING -> "Dialing…"
-            NexorCallState.ACTIVE -> "Active Call • $formattedDuration"
+            NexorCallState.ACTIVE -> "Active ${call.callTransportLabel} • $formattedDuration"
             else -> call.state.name
         }
 
@@ -175,6 +198,49 @@ class CallNotificationManager(private val context: Context) {
 
         try {
             mgr.notify(NOTIFICATION_ID_ACTIVE_CALL, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showReceptionistNoteNotification(
+        callerName: String,
+        reason: String,
+        urgency: String
+    ) {
+        ensureChannels()
+        val mgr = notificationManager ?: return
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("extra_open_receptionist_dashboard", true)
+        } ?: return
+
+        val contentPi = PendingIntent.getActivity(
+            context,
+            107,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val readPi = PendingIntent.getBroadcast(
+            context,
+            108,
+            Intent(context, CallNotificationActionReceiver::class.java).apply {
+                action = CallNotificationActionReceiver.ACTION_READ_RECEPTIONIST_NOTE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_RECEPTIONIST_NOTES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("NEXOR Note: $callerName ($urgency)")
+            .setContentText("Regarding: $reason")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Boss, your call with $callerName is finished. Reason: $reason. Tap to review structured note."))
+            .setAutoCancel(true)
+            .setContentIntent(contentPi)
+            .addAction(android.R.drawable.ic_lock_silent_mode_off, "Read Aloud", readPi)
+            .build()
+
+        try {
+            mgr.notify(NOTIFICATION_ID_RECEPTIONIST_NOTE, notification)
         } catch (_: SecurityException) {
         }
     }

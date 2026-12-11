@@ -133,7 +133,10 @@ class MultiProviderAiEngine(
             - Device Actions: When the user clearly asks to perform a phone action (open app, set alarm, check calendar/agenda, create reminder, play/control music, look up contact, open website, navigate maps, check time/date, live web search, prepare phone call, update NEXOR setting), output ONE compact JSON directive at the very end of your response on its own line:
               <<NEXOR_ACTION:{"tool":"<tool_name>","args":{...}}>>
               Allowed tools: open_app(app_name), open_settings(setting_type), set_alarm(hour,minute,label), create_reminder(title,time_hint), open_website(url), navigate_maps(destination), get_time_date(), get_agenda(day_hint), web_search(query), play_music(query), media_control(command), find_contact(query), dial_phone(contact_or_number), save_user_preference(title,content), manage_preference(preference,value).
-            - Never invent completed actions, fake URLs, calendar events, or execute arbitrary code. If unsure or ambiguous, ask a brief clarifying question without emitting <<NEXOR_ACTION:...>>.
+            - Multi-Step Phone Plans: When the user requests 2 or more linked actions (e.g. find a contact then call or message them, adjust brightness + set alarm, open camera/files, etc.), you may instead output:
+              <<NEXOR_PLAN:{"summary":"<short summary>","steps":[{"id":"s1","capability":"<capability_id>","title":"<step title>","args":{...},"dependsOn":["s0"]}]}>>
+              Use `${'$'}{s1.outputKey}` to pass outputs between steps (for example `${'$'}{s1.phoneNumber}` from `contacts.find` to `telecom.place_call`). Never fabricate completion if a device step hasn't run.
+            - Never invent completed actions, fake URLs, calendar events, or execute arbitrary code. If unsure or ambiguous, ask a brief clarifying question without emitting <<NEXOR_ACTION:...>> or <<NEXOR_PLAN:...>>.
         """.trimIndent()
     }
 

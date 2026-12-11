@@ -86,6 +86,50 @@ data class CallSummaryEntity(
     val aiAssisted: Boolean = false,
     val summaryText: String, // Encrypted via NexorCryptoManager
     val notesText: String = "", // Encrypted via NexorCryptoManager
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val callTransport: String = "SIM", // SIM, VOIP_SIP, MANUAL
+    val reasonForCalling: String = "", // Encrypted via NexorCryptoManager
+    val discussionPoints: String = "", // Encrypted via NexorCryptoManager
+    val callerRequests: String = "", // Encrypted via NexorCryptoManager
+    val datesAndDeadlines: String = "", // Encrypted via NexorCryptoManager
+    val commitmentsMade: String = "", // Encrypted via NexorCryptoManager
+    val followUpActions: String = "", // Encrypted via NexorCryptoManager
+    val urgency: String = "MEDIUM", // LOW, MEDIUM, HIGH, CRITICAL
+    val recordingConsentStatus: String = "NOT_ASKED", // GRANTED, DECLINED, NOT_ASKED
+    val encryptedTranscript: String = "", // Encrypted via NexorCryptoManager; strictly empty unless GRANTED
+    val bossDecision: String = "UNSET", // ANSWER_MYSELF, NEXOR_HANDLE, DECLINED, MANUAL, UNSET
+    val linkedCallLogId: String = ""
 )
+
+@Entity(tableName = "task_history")
+data class TaskHistoryEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val planId: String,
+    val requestText: String, // Encrypted via NexorCryptoManager
+    val detectedLanguage: String = "AUTO",
+    val executionState: String,
+    val overallSuccess: Boolean = false,
+    val summaryMessage: String, // Encrypted via NexorCryptoManager
+    val stepCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val completedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "task_step_audit")
+data class TaskStepAuditEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val planId: String,
+    val stepId: String,
+    val capabilityId: String,
+    val title: String,
+    val verificationStatus: String,
+    val message: String, // Encrypted via NexorCryptoManager
+    val evidence: String = "",
+    val attempts: Int = 1,
+    val durationMs: Long = 0L,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 

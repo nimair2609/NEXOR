@@ -71,7 +71,27 @@ data class NexorSettings(
     val proactiveAllowMusicInterrupt: Boolean = false,
     val emotionalAnalysisEnabled: Boolean = true,
     val voiceToneCuesEnabled: Boolean = false,
-    val preferredWhatsappReplyTone: String = "FRIENDLY" // FRIENDLY, CASUAL, HINGLISH, PROFESSIONAL, FUNNY, CARING
+    val preferredWhatsappReplyTone: String = "FRIENDLY", // FRIENDLY, CASUAL, HINGLISH, PROFESSIONAL, FUNNY, CARING
+    // Universal Task Approval Rules
+    val askBeforeAnsweringCalls: Boolean = true,
+    val askBeforeMakingCalls: Boolean = true,
+    val confirmMediumRiskSettings: Boolean = false,
+    val confirmCalendarWrites: Boolean = true,
+    val allowAccessibilityUiActions: Boolean = false,
+    // Phone & Calling Settings
+    val defaultSimSlot: String = "AUTO", // AUTO, SIM_1, SIM_2
+    val callDisplayMode: String = "FULL_SCREEN", // FULL_SCREEN, COMPACT
+    val contactDisplayMode: String = "WITH_PHOTO", // WITH_PHOTO, MINIMAL
+    val keepCallHistory: Boolean = true,
+    val showMissedCalls: Boolean = true,
+    val vibrateOnCall: Boolean = true,
+    // AI Call Receptionist & VoIP/SIP Bridge Settings
+    val receptionistOwnerName: String = "Nimai",
+    val receptionistVoiceAnnouncementEnabled: Boolean = true,
+    val voipSipEnabled: Boolean = false,
+    val voipSipServer: String = "",
+    val voipSipUsername: String = "",
+    val voipSipPassword: String = ""
 )
 
 class NexorPreferencesRepository(
@@ -137,6 +157,23 @@ class NexorPreferencesRepository(
         val EMOTIONAL_ANALYSIS_ENABLED = booleanPreferencesKey("emotional_analysis_enabled")
         val VOICE_TONE_CUES_ENABLED = booleanPreferencesKey("voice_tone_cues_enabled")
         val PREFERRED_WHATSAPP_REPLY_TONE = stringPreferencesKey("preferred_whatsapp_reply_tone")
+        val ASK_BEFORE_ANSWERING_CALLS = booleanPreferencesKey("ask_before_answering_calls")
+        val ASK_BEFORE_MAKING_CALLS = booleanPreferencesKey("ask_before_making_calls")
+        val CONFIRM_MEDIUM_RISK_SETTINGS = booleanPreferencesKey("confirm_medium_risk_settings")
+        val CONFIRM_CALENDAR_WRITES = booleanPreferencesKey("confirm_calendar_writes")
+        val ALLOW_ACCESSIBILITY_UI_ACTIONS = booleanPreferencesKey("allow_accessibility_ui_actions")
+        val PHONE_DEFAULT_SIM_SLOT = stringPreferencesKey("phone_default_sim_slot")
+        val PHONE_CALL_DISPLAY_MODE = stringPreferencesKey("phone_call_display_mode")
+        val PHONE_CONTACT_DISPLAY_MODE = stringPreferencesKey("phone_contact_display_mode")
+        val PHONE_KEEP_CALL_HISTORY = booleanPreferencesKey("phone_keep_call_history")
+        val PHONE_SHOW_MISSED_CALLS = booleanPreferencesKey("phone_show_missed_calls")
+        val PHONE_VIBRATE_ON_CALL = booleanPreferencesKey("phone_vibrate_on_call")
+        val RECEPTIONIST_OWNER_NAME = stringPreferencesKey("receptionist_owner_name")
+        val RECEPTIONIST_VOICE_ANNOUNCEMENT = booleanPreferencesKey("receptionist_voice_announcement")
+        val VOIP_SIP_ENABLED = booleanPreferencesKey("voip_sip_enabled")
+        val VOIP_SIP_SERVER = stringPreferencesKey("voip_sip_server")
+        val VOIP_SIP_USERNAME = stringPreferencesKey("voip_sip_username")
+        val VOIP_SIP_PASSWORD = stringPreferencesKey("voip_sip_password")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -225,7 +262,30 @@ class NexorPreferencesRepository(
             voiceToneCuesEnabled = prefs[Keys.VOICE_TONE_CUES_ENABLED] ?: false,
             preferredWhatsappReplyTone = (prefs[Keys.PREFERRED_WHATSAPP_REPLY_TONE] ?: "FRIENDLY").uppercase().let {
                 if (it in setOf("FRIENDLY", "CASUAL", "HINGLISH", "PROFESSIONAL", "FUNNY", "CARING", "ENGLISH", "HINDI")) it else "FRIENDLY"
-            }
+            },
+            askBeforeAnsweringCalls = prefs[Keys.ASK_BEFORE_ANSWERING_CALLS] ?: true,
+            askBeforeMakingCalls = prefs[Keys.ASK_BEFORE_MAKING_CALLS] ?: true,
+            confirmMediumRiskSettings = prefs[Keys.CONFIRM_MEDIUM_RISK_SETTINGS] ?: false,
+            confirmCalendarWrites = prefs[Keys.CONFIRM_CALENDAR_WRITES] ?: true,
+            allowAccessibilityUiActions = prefs[Keys.ALLOW_ACCESSIBILITY_UI_ACTIONS] ?: false,
+            defaultSimSlot = (prefs[Keys.PHONE_DEFAULT_SIM_SLOT] ?: "AUTO").uppercase().let {
+                if (it in setOf("AUTO", "SIM_1", "SIM_2")) it else "AUTO"
+            },
+            callDisplayMode = (prefs[Keys.PHONE_CALL_DISPLAY_MODE] ?: "FULL_SCREEN").uppercase().let {
+                if (it in setOf("FULL_SCREEN", "COMPACT")) it else "FULL_SCREEN"
+            },
+            contactDisplayMode = (prefs[Keys.PHONE_CONTACT_DISPLAY_MODE] ?: "WITH_PHOTO").uppercase().let {
+                if (it in setOf("WITH_PHOTO", "MINIMAL")) it else "WITH_PHOTO"
+            },
+            keepCallHistory = prefs[Keys.PHONE_KEEP_CALL_HISTORY] ?: true,
+            showMissedCalls = prefs[Keys.PHONE_SHOW_MISSED_CALLS] ?: true,
+            vibrateOnCall = prefs[Keys.PHONE_VIBRATE_ON_CALL] ?: true,
+            receptionistOwnerName = (prefs[Keys.RECEPTIONIST_OWNER_NAME] ?: "Nimai").ifBlank { "Nimai" },
+            receptionistVoiceAnnouncementEnabled = prefs[Keys.RECEPTIONIST_VOICE_ANNOUNCEMENT] ?: true,
+            voipSipEnabled = prefs[Keys.VOIP_SIP_ENABLED] ?: false,
+            voipSipServer = prefs[Keys.VOIP_SIP_SERVER] ?: "",
+            voipSipUsername = prefs[Keys.VOIP_SIP_USERNAME] ?: "",
+            voipSipPassword = cryptoManager.decrypt(prefs[Keys.VOIP_SIP_PASSWORD] ?: "")
         )
     }
 
@@ -480,12 +540,78 @@ class NexorPreferencesRepository(
         context.dataStore.edit { it[Keys.PREFERRED_WHATSAPP_REPLY_TONE] = clean }
     }
 
+    suspend fun updateApprovalPolicyPreferences(
+        askBeforeAnsweringCalls: Boolean? = null,
+        askBeforeMakingCalls: Boolean? = null,
+        confirmMediumRiskSettings: Boolean? = null,
+        confirmCalendarWrites: Boolean? = null,
+        allowAccessibilityUiActions: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            askBeforeAnsweringCalls?.let { prefs[Keys.ASK_BEFORE_ANSWERING_CALLS] = it }
+            askBeforeMakingCalls?.let { prefs[Keys.ASK_BEFORE_MAKING_CALLS] = it }
+            confirmMediumRiskSettings?.let { prefs[Keys.CONFIRM_MEDIUM_RISK_SETTINGS] = it }
+            confirmCalendarWrites?.let { prefs[Keys.CONFIRM_CALENDAR_WRITES] = it }
+            allowAccessibilityUiActions?.let { prefs[Keys.ALLOW_ACCESSIBILITY_UI_ACTIONS] = it }
+        }
+    }
+
+    suspend fun updatePhoneSettings(
+        defaultSimSlot: String? = null,
+        callDisplayMode: String? = null,
+        contactDisplayMode: String? = null,
+        keepCallHistory: Boolean? = null,
+        showMissedCalls: Boolean? = null,
+        vibrateOnCall: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            defaultSimSlot?.let {
+                val clean = if (it.uppercase() in setOf("AUTO", "SIM_1", "SIM_2")) it.uppercase() else "AUTO"
+                prefs[Keys.PHONE_DEFAULT_SIM_SLOT] = clean
+            }
+            callDisplayMode?.let {
+                val clean = if (it.uppercase() in setOf("FULL_SCREEN", "COMPACT")) it.uppercase() else "FULL_SCREEN"
+                prefs[Keys.PHONE_CALL_DISPLAY_MODE] = clean
+            }
+            contactDisplayMode?.let {
+                val clean = if (it.uppercase() in setOf("WITH_PHOTO", "MINIMAL")) it.uppercase() else "WITH_PHOTO"
+                prefs[Keys.PHONE_CONTACT_DISPLAY_MODE] = clean
+            }
+            keepCallHistory?.let { prefs[Keys.PHONE_KEEP_CALL_HISTORY] = it }
+            showMissedCalls?.let { prefs[Keys.PHONE_SHOW_MISSED_CALLS] = it }
+            vibrateOnCall?.let { prefs[Keys.PHONE_VIBRATE_ON_CALL] = it }
+        }
+    }
+
+    suspend fun updateReceptionistConfig(
+        ownerName: String? = null,
+        voiceAnnouncementEnabled: Boolean? = null,
+        voipSipEnabled: Boolean? = null,
+        voipSipServer: String? = null,
+        voipSipUsername: String? = null,
+        voipSipPassword: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            ownerName?.let { prefs[Keys.RECEPTIONIST_OWNER_NAME] = it.trim().ifBlank { "Nimai" } }
+            voiceAnnouncementEnabled?.let { prefs[Keys.RECEPTIONIST_VOICE_ANNOUNCEMENT] = it }
+            voipSipEnabled?.let { prefs[Keys.VOIP_SIP_ENABLED] = it }
+            voipSipServer?.let { prefs[Keys.VOIP_SIP_SERVER] = it.trim() }
+            voipSipUsername?.let { prefs[Keys.VOIP_SIP_USERNAME] = it.trim() }
+            voipSipPassword?.let {
+                val trimmed = it.trim()
+                prefs[Keys.VOIP_SIP_PASSWORD] = if (trimmed.isEmpty()) "" else cryptoManager.encrypt(trimmed)
+            }
+        }
+    }
+
     suspend fun clearAllCredentials() {
         context.dataStore.edit {
             it.remove(Keys.CUSTOM_API_KEY)
             it.remove(Keys.GROQ_API_KEY)
             it.remove(Keys.SARVAM_API_KEY)
+            it.remove(Keys.VOIP_SIP_PASSWORD)
         }
     }
 }
+
 

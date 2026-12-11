@@ -37,7 +37,9 @@ data class AssistantStatus(
     val lastActionStatus: String = "IDLE",
     val lastVerificationResult: String = "NONE",
     val proactivePrompt: ProactivePromptItem? = null,
-    val mentorMoodHint: String? = null
+    val mentorMoodHint: String? = null,
+    val pendingTaskStep: com.example.engine.task.PendingStepApproval? = null,
+    val activeTaskProgress: com.example.engine.task.TaskProgress? = null
 )
 
 data class ProactivePromptItem(
@@ -135,6 +137,16 @@ sealed class PendingConfirmationAction {
         override val actionContent: String = "Delete note: \"$noteTitle\""
         override val consequences: String = "Permanently deletes this item from your task and notes planner."
         override val parameters: Map<String, String> = mapOf("title" to noteTitle, "id" to noteId.toString())
+    }
+
+    data class TaskPlanStepApproval(
+        val stepApproval: com.example.engine.task.PendingStepApproval
+    ) : PendingConfirmationAction() {
+        override val actionTitle: String = stepApproval.title
+        override val targetRecipient: String = stepApproval.targetLabel
+        override val actionContent: String = stepApproval.contentPreview
+        override val consequences: String = "[${stepApproval.riskLevel.name} RISK] ${stepApproval.consequences}"
+        override val parameters: Map<String, String> = stepApproval.frozenParams
     }
 }
 

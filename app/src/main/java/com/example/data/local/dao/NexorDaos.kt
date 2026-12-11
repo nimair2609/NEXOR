@@ -12,6 +12,8 @@ import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
+import com.example.data.local.entity.TaskHistoryEntity
+import com.example.data.local.entity.TaskStepAuditEntity
 import com.example.data.local.entity.VoiceProfileEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -155,8 +157,14 @@ interface CallSummaryDao {
     @Query("SELECT * FROM call_summaries ORDER BY timestamp DESC")
     suspend fun getAllSummaries(): List<CallSummaryEntity>
 
+    @Query("SELECT * FROM call_summaries WHERE id = :id LIMIT 1")
+    suspend fun getSummaryById(id: Long): CallSummaryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSummary(summary: CallSummaryEntity): Long
+
+    @Update
+    suspend fun updateSummary(summary: CallSummaryEntity)
 
     @Query("DELETE FROM call_summaries WHERE id = :id")
     suspend fun deleteSummaryById(id: Long)
@@ -164,4 +172,32 @@ interface CallSummaryDao {
     @Query("DELETE FROM call_summaries")
     suspend fun clearAllSummaries()
 }
+
+@Dao
+interface TaskHistoryDao {
+    @Query("SELECT * FROM task_history ORDER BY completedAtMs DESC LIMIT :limit")
+    fun getRecentTasksFlow(limit: Int = 50): Flow<List<TaskHistoryEntity>>
+
+    @Query("SELECT * FROM task_history ORDER BY completedAtMs DESC LIMIT :limit")
+    suspend fun getRecentTasks(limit: Int = 25): List<TaskHistoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTask(task: TaskHistoryEntity): Long
+
+    @Query("SELECT * FROM task_step_audit ORDER BY timestampMs DESC LIMIT :limit")
+    fun getRecentStepAuditsFlow(limit: Int = 100): Flow<List<TaskStepAuditEntity>>
+
+    @Query("SELECT * FROM task_step_audit WHERE planId = :planId ORDER BY id ASC")
+    suspend fun getStepAuditsForPlan(planId: String): List<TaskStepAuditEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertStepAudit(audit: TaskStepAuditEntity): Long
+
+    @Query("DELETE FROM task_step_audit")
+    suspend fun clearAllStepAudits()
+
+    @Query("DELETE FROM task_history")
+    suspend fun clearAllTasks()
+}
+
 

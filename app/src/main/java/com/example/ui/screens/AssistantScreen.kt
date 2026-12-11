@@ -515,6 +515,54 @@ fun AssistantScreen(
                         )
                     }
 
+                    val activeProgress = status.activeTaskProgress
+                    AnimatedVisibility(
+                        visible = activeProgress != null && status.pendingAction == null,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        if (activeProgress != null) {
+                            Surface(
+                                color = colorScheme.surface,
+                                border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.65f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .testTag("active_task_progress_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "STEP ${activeProgress.currentStepIndex}/${activeProgress.totalSteps} • ${activeProgress.state.name}",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = NexorNeonGreen
+                                        )
+                                        Text(
+                                            text = activeProgress.statusMessage,
+                                            fontSize = 12.sp,
+                                            color = primaryTextColor,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    TextButton(
+                                        onClick = { viewModel.cancelActiveTask() },
+                                        modifier = Modifier.heightIn(min = 40.dp).testTag("cancel_active_task_button")
+                                    ) {
+                                        Text("Cancel", color = NexorCrimson, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Autonomy Gate: Functional Bordered Approval Prompt
                     AnimatedVisibility(
                         visible = status.pendingAction != null,

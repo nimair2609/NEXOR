@@ -400,7 +400,13 @@ class NexorCallAssistantTest {
         v3Helper.close()
 
         val migratedDb = Room.databaseBuilder(context, NexorDatabase::class.java, dbName)
-            .addMigrations(NexorDatabase.MIGRATION_1_2, NexorDatabase.MIGRATION_2_3, NexorDatabase.MIGRATION_3_4)
+            .addMigrations(
+                NexorDatabase.MIGRATION_1_2,
+                NexorDatabase.MIGRATION_2_3,
+                NexorDatabase.MIGRATION_3_4,
+                NexorDatabase.MIGRATION_4_5,
+                NexorDatabase.MIGRATION_5_6
+            )
             .allowMainThreadQueries()
             .build()
 

@@ -14,10 +14,14 @@ import com.example.data.repository.VoiceAuthRepository
 import com.example.engine.NexorOrchestrator
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.call.CallAiAssistantController
+import com.example.engine.call.CallReceptionistController
 import com.example.engine.call.CellularAudioFeasibilityEvaluator
+import com.example.engine.call.VoipReceptionistAudioBridge
 import com.example.engine.search.InternetSearchEngine
+import com.example.engine.task.TaskHistoryRepository
 import com.example.security.NexorCryptoManager
 import com.example.telecom.CallManager
+import com.example.telecom.CallNotificationManager
 import com.example.telecom.DialerRoleManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,18 +43,24 @@ class NexorApplication : Application() {
     val voiceAuthRepository by lazy { VoiceAuthRepository(database.voiceProfileDao()) }
     val privacyAuditRepository by lazy { PrivacyAuditRepository(database.privacyAuditDao()) }
     val callSummaryRepository by lazy { CallSummaryRepository(database.callSummaryDao(), cryptoManager) }
+    val taskHistoryRepository by lazy { TaskHistoryRepository(database.taskHistoryDao(), cryptoManager) }
     val liteRtLmEngine by lazy { LiteRtLmEngine(this) }
     val internetSearchEngine by lazy { InternetSearchEngine() }
 
     val dialerRoleManager by lazy { DialerRoleManager(this) }
     val cellularAudioFeasibilityEvaluator by lazy { CellularAudioFeasibilityEvaluator(this) }
+    val voipReceptionistAudioBridge by lazy { VoipReceptionistAudioBridge(this) }
+    val callNotificationManager by lazy { CallNotificationManager(this) }
     val callAiAssistantController by lazy {
         CallAiAssistantController(cellularAudioFeasibilityEvaluator)
     }
-    val callManager by lazy {
+    val callManager: CallManager by lazy {
         CallManager(
             context = this,
-            scope = applicationScope
+            scope = applicationScope,
+            onAllCallsEndedCallback = { endedRecord ->
+                callReceptionistController.endCallAndPrepareBossReport(endedRecord)
+            }
         )
     }
 
@@ -66,7 +76,25 @@ class NexorApplication : Application() {
             voiceAuthRepository = voiceAuthRepository,
             liteRtLmEngine = liteRtLmEngine,
             internetSearchEngine = internetSearchEngine,
-            privacyAuditRepository = privacyAuditRepository
+            privacyAuditRepository = privacyAuditRepository,
+            taskHistoryRepository = taskHistoryRepository,
+            callManager = callManager
+        )
+    }
+
+    val callReceptionistController: CallReceptionistController by lazy {
+        CallReceptionistController(
+            context = this,
+            scope = applicationScope,
+            callManager = callManager,
+            feasibilityEvaluator = cellularAudioFeasibilityEvaluator,
+            voipBridge = voipReceptionistAudioBridge,
+            callSummaryRepository = callSummaryRepository,
+            callAiController = callAiAssistantController,
+            multiProviderAiEngine = orchestrator.multiProviderAiEngine,
+            privacyAuditRepository = privacyAuditRepository,
+            callNotificationManager = callNotificationManager,
+            ttsProvider = { orchestrator.ttsManager }
         )
     }
 
@@ -76,6 +104,7 @@ class NexorApplication : Application() {
         applicationScope.launch {
             preferencesRepository.settingsFlow.collect { settings ->
                 callAiAssistantController.syncSettings(settings)
+                callReceptionistController.syncSettings(settings)
             }
         }
     }

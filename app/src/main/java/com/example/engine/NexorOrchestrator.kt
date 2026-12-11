@@ -18,12 +18,15 @@ import com.example.data.repository.VoiceAuthRepository
 import com.example.engine.ai.ClarificationDecision
 import com.example.engine.ai.ConversationContextManager
 import com.example.engine.ai.GeminiToolExecutor
+import com.example.engine.ai.IntentPlannerEngine
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.ai.LocalIntentFallbackEngine
 import com.example.engine.ai.MultiProviderAiEngine
 import com.example.engine.ai.PendingClarification
+import com.example.engine.ai.PlannerDecision
 import com.example.engine.ai.ToolExecutionFeedback
 import com.example.data.model.ProactivePromptItem
+import com.example.engine.adapter.CapabilityCatalog
 import com.example.engine.companion.EmotionalMentorEngine
 import com.example.engine.companion.ProactiveCompanionEngine
 import com.example.engine.control.PhoneControlEngine
@@ -35,6 +38,16 @@ import com.example.engine.control.action.ActionEngines
 import com.example.engine.control.action.ActionRegistry
 import com.example.engine.search.InternetSearchEngine
 import com.example.engine.search.SearchResultItem
+import com.example.engine.task.ApprovalEngine
+import com.example.engine.task.CapabilityRegistry
+import com.example.engine.task.TaskApprovalPolicy
+import com.example.engine.task.TaskExecutionContext
+import com.example.engine.task.TaskExecutionState
+import com.example.engine.task.TaskExecutor
+import com.example.engine.task.TaskHistoryRepository
+import com.example.engine.task.TaskPlan
+import com.example.engine.task.TaskProgress
+import com.example.engine.task.TaskResult
 import com.example.data.repository.NexorSettings
 import com.example.engine.voice.AudioFeatures
 import com.example.engine.voice.ElevenLabsTtsEngine
@@ -44,6 +57,7 @@ import com.example.engine.voice.SpeechRecognitionManager
 import com.example.engine.voice.TextToSpeechManager
 import com.example.engine.voice.WakeWordDetector
 import com.example.security.NexorCryptoManager
+import com.example.telecom.CallManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +82,9 @@ class NexorOrchestrator(
     private val voiceAuthRepository: VoiceAuthRepository,
     val liteRtLmEngine: LiteRtLmEngine? = null,
     val internetSearchEngine: InternetSearchEngine = InternetSearchEngine(),
-    private val privacyAuditRepository: PrivacyAuditRepository? = null
+    private val privacyAuditRepository: PrivacyAuditRepository? = null,
+    private val taskHistoryRepository: TaskHistoryRepository? = null,
+    private val callManager: CallManager? = null
 ) {
     private val TAG = "NexorOrchestrator"
 
@@ -95,6 +111,34 @@ class NexorOrchestrator(
         preferencesRepository = preferencesRepository
     )
     val actionRegistry = ActionRegistry(actionEngines)
+    val capabilityRegistry: CapabilityRegistry by lazy {
+        CapabilityCatalog.buildDefaultRegistry(
+            context = context,
+            phoneControl = phoneControl,
+            whatsAppController = whatsAppController,
+            noteRepository = noteRepository,
+            memoryRepository = memoryRepository,
+            notificationRepository = notificationRepository,
+            internetSearchEngine = internetSearchEngine,
+            preferencesRepository = preferencesRepository,
+            callManager = callManager
+        )
+    }
+    val approvalEngine = ApprovalEngine()
+    val taskExecutor: TaskExecutor by lazy {
+        TaskExecutor(
+            androidContext = context,
+            registry = capabilityRegistry,
+            approvalEngine = approvalEngine,
+            historyRepository = taskHistoryRepository
+        )
+    }
+    val intentPlanner: IntentPlannerEngine by lazy {
+        IntentPlannerEngine(capabilityRegistry)
+    }
+    val taskProgress: StateFlow<TaskProgress?>
+        get() = taskExecutor.progress
+
     val contextManager = ConversationContextManager()
     val proactiveEngine = ProactiveCompanionEngine()
     val emotionalMentorEngine = EmotionalMentorEngine()
@@ -241,6 +285,16 @@ class NexorOrchestrator(
 
         scope.launch {
             preferencesRepository.settingsFlow.collect { settings ->
+                approvalEngine.updatePolicy(
+                    TaskApprovalPolicy(
+                        askBeforeAnsweringCalls = settings.askBeforeAnsweringCalls,
+                        askBeforeSendingMessages = true,
+                        askBeforeMakingCalls = settings.askBeforeMakingCalls,
+                        confirmMediumRiskSettings = settings.confirmMediumRiskSettings,
+                        confirmCalendarWrites = settings.confirmCalendarWrites,
+                        allowAccessibilityUiActions = settings.allowAccessibilityUiActions
+                    )
+                )
                 wakeWordDetector?.setMuted(settings.emergencyMicMute)
                 if (settings.emergencyMicMute) {
                     stopAllAudioProcessing()
@@ -249,6 +303,12 @@ class NexorOrchestrator(
                 } else {
                     wakeWordDetector?.stopListening()
                 }
+            }
+        }
+
+        scope.launch {
+            taskExecutor.progress.collect { progress ->
+                _assistantStatus.value = _assistantStatus.value.copy(activeTaskProgress = progress)
             }
         }
 
@@ -631,9 +691,30 @@ class NexorOrchestrator(
                 resolvedCommand = "play $lastMusic"
             }
 
-            // 2. Local Intent Engine & Live Web Search
+            // 2. Universal Multilingual Intent Planner -> TaskExecutor + Fallback to LocalIntentFallbackEngine
             val startTime = System.currentTimeMillis()
             val memories = memoryRepository.getMemoriesSnapshot()
+            when (val plannerDecision = intentPlanner.planOffline(resolvedCommand, memories)) {
+                is PlannerDecision.ClarificationNeeded -> {
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        lastInferenceLatencyMs = System.currentTimeMillis() - startTime,
+                        lastActionId = "TASK_CLARIFICATION",
+                        lastActionStatus = "AWAITING_CLARIFICATION"
+                    )
+                    speakAndDisplayResponse(plannerDecision.speechResponse, "TASK_CLARIFICATION")
+                    return@launch
+                }
+                is PlannerDecision.PlanReady -> {
+                    executePlanAndPublish(
+                        plan = plannerDecision.plan,
+                        settings = settings,
+                        startTime = startTime
+                    )
+                    return@launch
+                }
+                PlannerDecision.NotHandledOffline -> Unit
+            }
+
             val preferredTone = WhatsAppReplyTone.fromString(settings.preferredWhatsappReplyTone)
             val localResult = localIntentEngine.processIntent(
                 rawPrompt = resolvedCommand,
@@ -781,6 +862,16 @@ class NexorOrchestrator(
                         )
                     }
                     val latency = liteRtLmEngine?.lastInferenceLatencyMs ?: (System.currentTimeMillis() - startTime)
+                    val parsedPlan = intentPlanner.parseStructuredPlan(aiResponse, resolvedCommand)
+                    if (parsedPlan.plan != null) {
+                        executePlanAndPublish(
+                            plan = parsedPlan.plan,
+                            settings = settings,
+                            startTime = startTime,
+                            spokenPrefix = parsedPlan.spokenText
+                        )
+                        return@launch
+                    }
                     val directive = multiProviderAiEngine.parseAiActionDirective(aiResponse)
 
                     if (directive.toolName != null) {
@@ -1474,7 +1565,23 @@ class NexorOrchestrator(
         val reqId = currentActionRequestId
         pendingAction = null
         currentActionRequestId = null
-        _assistantStatus.value = _assistantStatus.value.copy(pendingAction = null)
+        _assistantStatus.value = _assistantStatus.value.copy(
+            pendingAction = null,
+            pendingTaskStep = null
+        )
+
+        if (action is PendingConfirmationAction.TaskPlanStepApproval) {
+            scope.launch(Dispatchers.Main) {
+                val approved = isConfirmed && !isCancelled
+                val result = taskExecutor.resolvePendingApproval(approved)
+                if (result != null) {
+                    publishTaskResult(result, latencyMs = 0L)
+                } else {
+                    speakAndDisplayResponse("Action cancelled, Boss.", "CANCELLED")
+                }
+            }
+            return
+        }
 
         scope.launch(Dispatchers.Main) {
             if (isConfirmed) {
@@ -1523,6 +1630,7 @@ class NexorOrchestrator(
                         noteRepository.deleteNoteById(action.noteId)
                         speakAndDisplayResponse("Note \"${action.noteTitle}\" has been deleted.", "NOTE_DELETED")
                     }
+                    is PendingConfirmationAction.TaskPlanStepApproval -> Unit
                 }
             } else if (isCancelled) {
                 if (reqId != null) actionRegistry.cancelAction(reqId)
@@ -1682,6 +1790,99 @@ class NexorOrchestrator(
     fun cancelPendingAction() {
         val current = pendingAction ?: return
         handlePendingConfirmation("cancel", current)
+    }
+
+    fun cancelActiveTask(): Boolean {
+        val cancelled = taskExecutor.cancelActiveTask()
+        if (pendingAction is PendingConfirmationAction.TaskPlanStepApproval) {
+            pendingAction = null
+            _assistantStatus.value = _assistantStatus.value.copy(
+                pendingAction = null,
+                pendingTaskStep = null,
+                lastActionStatus = "CANCELLED"
+            )
+        }
+        return cancelled
+    }
+
+    private suspend fun executePlanAndPublish(
+        plan: TaskPlan,
+        settings: NexorSettings,
+        startTime: Long,
+        spokenPrefix: String = ""
+    ) {
+        val execCtx = TaskExecutionContext(
+            planId = plan.planId,
+            originalRequest = plan.originalRequest,
+            allowCloudProcessing = !settings.aiProvider.equals("OFFLINE_SMART", ignoreCase = true) &&
+                !settings.aiProvider.equals("OFFLINE_GEMMA", ignoreCase = true),
+            preferredLanguage = settings.preferredResponseLanguage
+        )
+        val result = taskExecutor.executePlan(plan, execCtx)
+        val latency = System.currentTimeMillis() - startTime
+        publishTaskResult(result, latencyMs = latency, spokenPrefix = spokenPrefix)
+    }
+
+    private fun publishTaskResult(
+        result: TaskResult,
+        latencyMs: Long,
+        spokenPrefix: String = ""
+    ) {
+        val lastStep = result.stepResults.lastOrNull()
+        val actionId = lastStep?.capabilityId ?: "UNIVERSAL_TASK_PLAN"
+
+        // Record short-term conversational references for follow-up commands
+        result.stepResults.forEach { step ->
+            val name = step.outputData["displayName"] ?: step.outputData["recipient"]
+            val num = step.outputData["phoneNumber"]
+            if (!name.isNullOrBlank()) contextManager.recordContactReferenced(name, num)
+            val app = step.outputData["appName"]
+            if (!app.isNullOrBlank()) contextManager.recordAppOpened(app)
+            val searchJson = step.outputData["searchResultsJson"]
+            if (!searchJson.isNullOrBlank()) {
+                lastSearchResults = InternetSearchEngine.deserializeResults(searchJson)
+            }
+        }
+
+        if (result.executionState == TaskExecutionState.AWAITING_APPROVAL && result.pendingApproval != null) {
+            val wrapped = PendingConfirmationAction.TaskPlanStepApproval(result.pendingApproval)
+            pendingAction = wrapped
+            currentActionRequestId = null
+            _assistantStatus.value = _assistantStatus.value.copy(
+                streamingText = "",
+                lastInferenceLatencyMs = latencyMs,
+                lastActionId = result.pendingApproval.capabilityId,
+                lastActionStatus = "PENDING_APPROVAL",
+                pendingAction = wrapped,
+                pendingTaskStep = result.pendingApproval,
+                aiConnectionState = "READY"
+            )
+            speakAndDisplayResponse(result.summaryMessage, "TASK_PENDING_APPROVAL")
+            return
+        }
+
+        val responseText = if (spokenPrefix.isNotBlank() && result.overallSuccess) {
+            "$spokenPrefix\n${result.summaryMessage}"
+        } else {
+            result.summaryMessage
+        }
+
+        _assistantStatus.value = _assistantStatus.value.copy(
+            streamingText = "",
+            lastInferenceLatencyMs = latencyMs,
+            lastActionId = actionId,
+            lastActionStatus = result.executionState.name,
+            lastVerificationResult = lastStep?.status?.name ?: result.executionState.name,
+            pendingTaskStep = null,
+            aiConnectionState = "READY",
+            lastAiError = null
+        )
+        val searchJson = result.stepResults.firstNotNullOfOrNull { it.outputData["searchResultsJson"] }
+        speakAndDisplayResponse(
+            responseText = responseText,
+            actionType = actionId,
+            searchResultsJson = searchJson
+        )
     }
 
     private fun speakAndDisplayResponse(

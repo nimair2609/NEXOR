@@ -1,12 +1,19 @@
 package com.example.ui.call
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,14 +32,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AddIcCall
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
@@ -42,9 +52,13 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,28 +70,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.engine.call.CallAiState
 import com.example.engine.call.CallAiUiState
+import com.example.engine.call.ReceptionistStage
+import com.example.engine.call.ReceptionistUiState
 import com.example.telecom.CallAudioRoute
 import com.example.telecom.ManagedCallUiModel
 import com.example.telecom.NexorCallState
 import com.example.telecom.TelecomUiState
 import com.example.ui.components.CyberBadge
-import com.example.ui.components.CyberHorizontalDivider
-import com.example.ui.theme.NexorAmber
-import com.example.ui.theme.NexorCrimson
-import com.example.ui.theme.NexorNeonGreen
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun InCallScreen(
     telecomState: TelecomUiState,
@@ -95,30 +106,49 @@ fun InCallScreen(
     onActivateAi: (ManagedCallUiModel?) -> Unit,
     onStopAi: () -> Unit,
     onCloseScreen: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onRejectWithMessage: (String?, String) -> Unit = { callId, _ -> onReject(callId) },
+    onAddCall: () -> Unit = {},
+    compactMode: Boolean = false,
+    receptionistState: ReceptionistUiState = ReceptionistUiState(),
+    onNexorHandle: (String?) -> Unit = {}
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val primaryCall = telecomState.primaryCall
     val secondaryCall = telecomState.secondaryCall
 
     var showDtmfPad by remember { mutableStateOf(false) }
     var dtmfDigits by remember { mutableStateOf("") }
     var showAiBlockedDialog by remember { mutableStateOf(false) }
+    var showQuickReplySheet by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
+
+    val pulseTransition = rememberInfiniteTransition(label = "callRingPulse")
+    val ringGlowAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(animation = tween(1400), repeatMode = RepeatMode.Reverse),
+        label = "ringGlowAlpha"
+    )
 
     if (showAiBlockedDialog) {
         AlertDialog(
             onDismissRequest = { showAiBlockedDialog = false },
-            title = { Text("SIM AI Voice Blocked on Device", fontWeight = FontWeight.Bold) },
+            containerColor = PhoneColors.NavySurface,
+            title = { Text("SIM AI Voice Blocked on Device", fontWeight = FontWeight.Bold, color = PhoneColors.TextPrimary) },
             text = {
                 Text(
                     text = aiState.feasibilityReport.summaryMessage +
                         "\n\nNormal calling, mute, speaker, hold, and Bluetooth routing continue working reliably.",
                     fontSize = 13.sp,
-                    lineHeight = 19.sp
+                    lineHeight = 19.sp,
+                    color = PhoneColors.TextSecondary
                 )
             },
             confirmButton = {
-                Button(onClick = { showAiBlockedDialog = false }) {
+                Button(
+                    onClick = { showAiBlockedDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.ElectricBlue)
+                ) {
                     Text("Understood")
                 }
             }
@@ -128,7 +158,11 @@ fun InCallScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(colorScheme.background)
+            .background(
+                Brush.verticalGradient(
+                    listOf(PhoneColors.NavyBg, PhoneColors.NavyBgElevated, PhoneColors.NavyBg)
+                )
+            )
             .windowInsetsPadding(WindowInsets.safeDrawing),
         contentAlignment = Alignment.Center
     ) {
@@ -142,9 +176,9 @@ fun InCallScreen(
             ) {
                 Text(
                     text = "Call Ended",
-                    fontSize = 22.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground
+                    color = PhoneColors.TextPrimary
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -152,14 +186,16 @@ fun InCallScreen(
                         "${it.callerLabel} • ${formatDuration(it.durationSeconds)}"
                     } ?: "No active SIM call.",
                     fontSize = 14.sp,
-                    color = colorScheme.onSurfaceVariant
+                    color = PhoneColors.TextMuted
                 )
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(22.dp))
                 Button(
                     onClick = onCloseScreen,
-                    modifier = Modifier.testTag("incall_close_button")
+                    colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.ElectricBlue),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp).testTag("incall_close_button")
                 ) {
-                    Text("Close")
+                    Text("Close", fontWeight = FontWeight.Bold)
                 }
             }
             return@Box
@@ -170,54 +206,63 @@ fun InCallScreen(
                 .widthIn(max = 540.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp),
+                .padding(horizontal = 20.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top Status + Secondary Call Swap Header
+            // Top Status + SIM Badge + Secondary Call Header
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        color = if (primaryCall.isEmergency) NexorCrimson.copy(alpha = 0.2f) else colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (primaryCall.isEmergency) NexorCrimson else colorScheme.outline.copy(alpha = 0.55f)
-                        ),
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(end = 8.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        Text(
-                            text = when {
-                                primaryCall.isEmergency -> "EMERGENCY CALL"
-                                primaryCall.state == NexorCallState.RINGING -> "INCOMING SIM CALL"
-                                primaryCall.state == NexorCallState.HOLDING -> "CALL ON HOLD"
-                                primaryCall.state == NexorCallState.DIALING -> "DIALING…"
-                                primaryCall.state == NexorCallState.CONNECTING -> "CONNECTING…"
-                                primaryCall.state == NexorCallState.ACTIVE -> "ACTIVE • ${formatDuration(primaryCall.durationSeconds)}"
-                                else -> primaryCall.state.name
-                            },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (primaryCall.isEmergency) NexorCrimson else colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        Surface(
+                            color = if (primaryCall.isEmergency) PhoneColors.Red.copy(alpha = 0.22f) else PhoneColors.NavyCard,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (primaryCall.isEmergency) PhoneColors.Red else PhoneColors.BorderBright
+                            )
+                        ) {
+                            Text(
+                                text = when {
+                                    primaryCall.isEmergency -> "EMERGENCY CALL"
+                                    primaryCall.state == NexorCallState.RINGING -> "INCOMING CALL"
+                                    primaryCall.state == NexorCallState.HOLDING -> "ON HOLD"
+                                    primaryCall.state == NexorCallState.DIALING -> "Calling…"
+                                    primaryCall.state == NexorCallState.CONNECTING -> "Connecting…"
+                                    primaryCall.state == NexorCallState.ACTIVE -> "ACTIVE • ${formatDuration(primaryCall.durationSeconds)}"
+                                    else -> primaryCall.state.name
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (primaryCall.isEmergency) PhoneColors.Red else PhoneColors.AquaCyan,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                                    .testTag("incall_outgoing_status")
+                            )
+                        }
+
+                        val simBadgeText = primaryCall.simLabel?.takeIf { it.isNotBlank() } ?: "SIM 1"
+                        SimPillBadge(
+                            simLabel = simBadgeText,
+                            selected = false,
+                            modifier = Modifier.testTag("incall_sim_badge")
                         )
                     }
 
-                    // AI State Pill
                     val aiPillColor = when (aiState.state) {
-                        CallAiState.LISTENING, CallAiState.SPEAKING -> NexorNeonGreen
-                        CallAiState.PROCESSING -> NexorAmber
-                        CallAiState.ERROR, CallAiState.INTERRUPTED -> NexorCrimson
-                        else -> colorScheme.onSurfaceVariant
+                        CallAiState.LISTENING, CallAiState.SPEAKING -> PhoneColors.Green
+                        CallAiState.PROCESSING -> PhoneColors.Amber
+                        CallAiState.ERROR, CallAiState.INTERRUPTED -> PhoneColors.Red
+                        else -> PhoneColors.TextMuted
                     }
                     CyberBadge(
                         text = "AI: ${aiState.state.name}",
@@ -228,7 +273,7 @@ fun InCallScreen(
 
                 if (secondaryCall != null) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    CyberHorizontalDivider()
+                    HorizontalDivider(color = PhoneColors.Border)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -241,68 +286,61 @@ fun InCallScreen(
                                 text = "Second Call: ${secondaryCall.displayLabel}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = colorScheme.onSurface
+                                color = PhoneColors.TextPrimary
                             )
                             Text(
                                 text = secondaryCall.state.name,
                                 fontSize = 10.sp,
-                                color = colorScheme.onSurfaceVariant
+                                color = PhoneColors.TextMuted
                             )
                         }
                         OutlinedButton(
                             onClick = onSwapCalls,
-                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                            border = BorderStroke(1.dp, PhoneColors.BorderBright),
                             modifier = Modifier.testTag("incall_swap_button")
                         ) {
-                            Icon(Icons.Default.SwapCalls, contentDescription = "Swap calls", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.SwapCalls, contentDescription = "Swap calls", modifier = Modifier.size(16.dp), tint = PhoneColors.AquaCyan)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Swap", fontSize = 12.sp)
+                            Text("Swap", fontSize = 12.sp, color = PhoneColors.TextPrimary)
                         }
                     }
-                    CyberHorizontalDivider()
+                    HorizontalDivider(color = PhoneColors.Border)
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                Spacer(modifier = Modifier.height(if (compactMode || primaryCall.state == NexorCallState.RINGING) 8.dp else 18.dp))
 
-                // Caller Avatar + Identity
+                // Glowing Navy & Electric Blue Avatar Ring
+                val ringOuterSize = if (compactMode || primaryCall.state == NexorCallState.RINGING) 74.dp else 96.dp
+                val ringAvatarSize = if (compactMode || primaryCall.state == NexorCallState.RINGING) 66.dp else 84.dp
                 Box(
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(ringOuterSize)
                         .clip(CircleShape)
-                        .background(colorScheme.primary.copy(alpha = 0.16f)),
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    PhoneColors.ElectricBlue.copy(alpha = ringGlowAlpha * 0.45f),
+                                    Color.Transparent
+                                )
+                            )
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!primaryCall.contactPhotoUri.isNullOrBlank()) {
-                        AsyncImage(
-                            model = primaryCall.contactPhotoUri,
-                            contentDescription = "Caller photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        val initials = primaryCall.displayLabel
-                            .trim()
-                            .split(" ")
-                            .mapNotNull { it.firstOrNull()?.uppercaseChar() }
-                            .take(2)
-                            .joinToString("")
-                            .ifBlank { "NR" }
-                        Text(
-                            text = initials,
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colorScheme.primary
-                        )
-                    }
+                    ContactAvatarRing(
+                        name = primaryCall.displayLabel,
+                        photoUri = primaryCall.contactPhotoUri,
+                        size = ringAvatarSize,
+                        ringGlow = true
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
                     text = primaryCall.displayLabel,
-                    fontSize = 24.sp,
+                    fontSize = if (compactMode || primaryCall.state == NexorCallState.RINGING) 21.sp else 25.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colorScheme.onBackground,
+                    color = PhoneColors.TextPrimary,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.testTag("incall_caller_name")
                 )
@@ -312,321 +350,540 @@ fun InCallScreen(
                     Text(
                         text = primaryCall.phoneNumber,
                         fontSize = 15.sp,
-                        color = colorScheme.onSurfaceVariant,
+                        color = PhoneColors.TextSecondary,
                         modifier = Modifier.testTag("incall_caller_number")
                     )
                 }
 
-                if (primaryCall.state == NexorCallState.ACTIVE || primaryCall.state == NexorCallState.HOLDING) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = formatDuration(primaryCall.durationSeconds),
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = NexorNeonGreen,
-                        modifier = Modifier.testTag("incall_duration")
-                    )
+                when (primaryCall.state) {
+                    NexorCallState.ACTIVE, NexorCallState.HOLDING -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = formatDuration(primaryCall.durationSeconds),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PhoneColors.AquaCyan,
+                            modifier = Modifier.testTag("incall_duration")
+                        )
+                    }
+                    NexorCallState.DIALING, NexorCallState.CONNECTING -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Calling…",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = PhoneColors.AquaCyan
+                        )
+                    }
+                    else -> Unit
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // AI Call Assistant Status & Controls Section (Borderless, Honest Gating)
+            // Honest AI Call Assistant Card
             if (!primaryCall.isEmergency) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    CyberHorizontalDivider()
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(
-                                imageVector = if (aiState.isSupportedOnDevice) Icons.Default.Psychology else Icons.Default.Info,
-                                contentDescription = "AI Call Assistant",
-                                tint = if (aiState.isSupportedOnDevice) colorScheme.primary else NexorAmber,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "NEXOR AI Call Assistant",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.onSurface
-                                )
-                                Text(
-                                    text = aiState.statusMessage,
-                                    fontSize = 11.sp,
-                                    color = colorScheme.onSurfaceVariant,
-                                    lineHeight = 15.sp
-                                )
-                            }
-                        }
-
-                        if (!aiState.isSupportedOnDevice) {
-                            TextButton(
-                                onClick = { showAiBlockedDialog = true },
-                                modifier = Modifier.testTag("incall_ai_details_button")
-                            ) {
-                                Text("Why?", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-
-                    if (aiState.isMasterEnabled && aiState.isSupportedOnDevice) {
-                        Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    color = PhoneColors.NavyCard.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, PhoneColors.Border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            val isAiRunning = aiState.state == CallAiState.LISTENING ||
-                                aiState.state == CallAiState.PROCESSING ||
-                                aiState.state == CallAiState.SPEAKING
-
-                            Button(
-                                onClick = { onActivateAi(primaryCall) },
-                                enabled = !isAiRunning,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("incall_start_ai_button")
-                            ) {
-                                Text("Activate AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Icon(
+                                    imageVector = if (aiState.isSupportedOnDevice) Icons.Default.Psychology else Icons.Default.Info,
+                                    contentDescription = "AI Call Assistant",
+                                    tint = if (aiState.isSupportedOnDevice) PhoneColors.AquaCyan else PhoneColors.Amber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = if (receptionistState.bossDecision == "NEXOR_HANDLE") {
+                                            "NEXOR AI Receptionist • ${receptionistState.stage.name}"
+                                        } else {
+                                            "NEXOR AI Call Assistant"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PhoneColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = when {
+                                            receptionistState.stage == ReceptionistStage.SIM_BLOCKED ->
+                                                receptionistState.statusDetail
+                                            receptionistState.bossDecision == "NEXOR_HANDLE" ->
+                                                "Consent: ${receptionistState.recordingConsentStatus} • ${receptionistState.statusDetail}"
+                                            else -> aiState.statusMessage
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (receptionistState.stage == ReceptionistStage.SIM_BLOCKED) PhoneColors.Amber else PhoneColors.TextMuted,
+                                        lineHeight = 14.sp
+                                    )
+                                }
                             }
+                            if (!aiState.isSupportedOnDevice && !primaryCall.isVoipSession) {
+                                TextButton(
+                                    onClick = { showAiBlockedDialog = true },
+                                    modifier = Modifier.testTag("incall_ai_details_button")
+                                ) {
+                                    Text("Why?", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PhoneColors.AquaCyan)
+                                }
+                            }
+                        }
 
+                        if ((aiState.isMasterEnabled && aiState.isSupportedOnDevice) || primaryCall.isVoipSession) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val isAiRunning = aiState.state == CallAiState.LISTENING ||
+                                    aiState.state == CallAiState.PROCESSING ||
+                                    aiState.state == CallAiState.SPEAKING
+
+                                Button(
+                                    onClick = {
+                                        if (primaryCall.isVoipSession) onNexorHandle(primaryCall.callId)
+                                        else onActivateAi(primaryCall)
+                                    },
+                                    enabled = !isAiRunning,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.ElectricBlue),
+                                    modifier = Modifier.weight(1f).testTag("incall_start_ai_button")
+                                ) {
+                                    Text(if (primaryCall.isVoipSession) "NEXOR Handle" else "Activate AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                OutlinedButton(
+                                    onClick = onStopAi,
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PhoneColors.Red),
+                                    border = BorderStroke(1.dp, PhoneColors.Red.copy(alpha = 0.6f)),
+                                    modifier = Modifier.weight(1f).testTag("incall_stop_ai_button")
+                                ) {
+                                    Icon(Icons.Default.Stop, contentDescription = "Stop AI", modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Stop AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        } else if (aiState.state == CallAiState.ERROR) {
+                            Spacer(modifier = Modifier.height(8.dp))
                             OutlinedButton(
                                 onClick = onStopAi,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("incall_stop_ai_button")
+                                border = BorderStroke(1.dp, PhoneColors.BorderBright),
+                                modifier = Modifier.fillMaxWidth().testTag("incall_return_normal_button")
                             ) {
-                                Icon(Icons.Default.Stop, contentDescription = "Stop AI", modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Stop AI", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text("Return to Normal Call Controls", fontSize = 12.sp, color = PhoneColors.TextPrimary)
                             }
                         }
-                    } else if (aiState.state == CallAiState.ERROR) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = onStopAi,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("incall_return_normal_button")
-                        ) {
-                            Text("Return to Normal Call Controls", fontSize = 12.sp)
-                        }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    CyberHorizontalDivider()
                 }
             } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    CyberHorizontalDivider(color = NexorCrimson.copy(alpha = 0.55f))
+                Surface(
+                    color = PhoneColors.Red.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, PhoneColors.Red.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.padding(vertical = 10.dp),
+                        modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.Warning, contentDescription = null, tint = NexorCrimson)
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = PhoneColors.Red)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Emergency call detected. AI Call Assistant is permanently locked OFF.",
                             fontSize = 12.sp,
-                            color = colorScheme.onSurface
+                            color = PhoneColors.TextPrimary
                         )
                     }
-                    CyberHorizontalDivider(color = NexorCrimson.copy(alpha = 0.55f))
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Primary Controls Section
-            if (primaryCall.state == NexorCallState.RINGING) {
-                // Incoming Call Controls
-                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AudioRouteRow(
-                        telecomState = telecomState,
-                        onSelectAudioRoute = onSelectAudioRoute
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
-                    Row(
+            // Primary Controls Section by Call State
+            when (primaryCall.state) {
+                NexorCallState.RINGING -> {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Button(
-                            onClick = { onReject(primaryCall.callId) },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexorCrimson, contentColor = Color.White),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(58.dp)
-                                .testTag("incall_reject_button")
+                        AudioRouteRow(
+                            telecomState = telecomState,
+                            onSelectAudioRoute = onSelectAudioRoute
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.CallEnd, contentDescription = "Decline call")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Decline", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { onReject(primaryCall.callId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.Red, contentColor = Color.White),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1f).height(50.dp).testTag("incall_reject_button")
+                            ) {
+                                Icon(Icons.Default.CallEnd, contentDescription = "Decline call")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Decline", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Button(
+                                onClick = { onAnswer(primaryCall.callId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.Green, contentColor = PhoneColors.NavyBg),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.weight(1f).height(50.dp).testTag("incall_answer_button")
+                            ) {
+                                Icon(Icons.Default.Call, contentDescription = "Answer call myself")
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Answer", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
-
-                        Button(
-                            onClick = { onAnswer(primaryCall.callId) },
-                            colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = Color.Black),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(58.dp)
-                                .testTag("incall_answer_button")
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
                         ) {
-                            Icon(Icons.Default.Call, contentDescription = "Answer call")
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Answer", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = { onNexorHandle(primaryCall.callId) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = PhoneColors.ElectricBlue,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(40.dp).testTag("incall_nexor_handle_button")
+                            ) {
+                                Icon(Icons.Default.Psychology, contentDescription = "NEXOR handle call", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("NEXOR Handle", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { showQuickReplySheet = true },
+                                border = BorderStroke(1.dp, PhoneColors.BorderBright),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.height(40.dp).testTag("incall_quick_reply_button")
+                            ) {
+                                Icon(Icons.Default.Message, contentDescription = "Decline with message", tint = PhoneColors.AquaCyan, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Message", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PhoneColors.TextPrimary)
+                            }
                         }
                     }
                 }
-            } else {
-                // Active / Ongoing Call Controls
-                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row(
+
+                NexorCallState.DIALING, NexorCallState.CONNECTING -> {
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        CallActionTile(
-                            icon = if (telecomState.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                            label = if (telecomState.isMuted) "Unmute" else "Mute",
-                            isActive = telecomState.isMuted,
-                            enabled = true,
-                            testTag = "incall_mute_button",
-                            modifier = Modifier.weight(1f),
-                            onClick = onToggleMute
-                        )
-                        CallActionTile(
-                            icon = Icons.AutoMirrored.Filled.VolumeUp,
-                            label = "Speaker",
-                            isActive = telecomState.currentAudioRoute == CallAudioRoute.SPEAKER,
-                            enabled = true,
-                            testTag = "incall_speaker_button",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                val next = if (telecomState.currentAudioRoute == CallAudioRoute.SPEAKER) {
-                                    CallAudioRoute.EARPIECE
-                                } else {
-                                    CallAudioRoute.SPEAKER
-                                }
-                                onSelectAudioRoute(next)
-                            }
-                        )
-                        CallActionTile(
-                            icon = Icons.Default.BluetoothAudio,
-                            label = "Bluetooth",
-                            isActive = telecomState.currentAudioRoute == CallAudioRoute.BLUETOOTH,
-                            enabled = telecomState.supportedAudioRoutes.contains(CallAudioRoute.BLUETOOTH),
-                            testTag = "incall_bluetooth_button",
-                            modifier = Modifier.weight(1f),
-                            onClick = {
-                                val next = if (telecomState.currentAudioRoute == CallAudioRoute.BLUETOOTH) {
-                                    CallAudioRoute.EARPIECE
-                                } else {
-                                    CallAudioRoute.BLUETOOTH
-                                }
-                                onSelectAudioRoute(next)
-                            }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CallActionTile(
-                            icon = if (primaryCall.state == NexorCallState.HOLDING) Icons.Default.PlayArrow else Icons.Default.Pause,
-                            label = if (primaryCall.state == NexorCallState.HOLDING) "Resume" else "Hold",
-                            isActive = primaryCall.state == NexorCallState.HOLDING,
-                            enabled = primaryCall.canHold || primaryCall.state == NexorCallState.ACTIVE || primaryCall.state == NexorCallState.HOLDING,
-                            testTag = "incall_hold_button",
-                            modifier = Modifier.weight(1f),
-                            onClick = { onToggleHold(primaryCall.callId) }
-                        )
-                        CallActionTile(
-                            icon = Icons.Default.Dialpad,
-                            label = "Keypad",
-                            isActive = showDtmfPad,
-                            enabled = true,
-                            testTag = "incall_keypad_button",
-                            modifier = Modifier.weight(1f),
-                            onClick = { showDtmfPad = !showDtmfPad }
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showDtmfPad) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colorScheme.surfaceVariant)
-                                .padding(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (dtmfDigits.isNotEmpty()) {
-                                Text(
-                                    text = dtmfDigits,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = colorScheme.primary,
-                                    modifier = Modifier.padding(bottom = 8.dp)
-                                )
-                            }
-                            val rows = listOf(
-                                listOf('1', '2', '3'),
-                                listOf('4', '5', '6'),
-                                listOf('7', '8', '9'),
-                                listOf('*', '0', '#')
+                            CallActionTile(
+                                icon = if (telecomState.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                label = if (telecomState.isMuted) "Unmute" else "Mute",
+                                isActive = telecomState.isMuted,
+                                enabled = true,
+                                testTag = "incall_mute_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = onToggleMute
                             )
-                            rows.forEach { rowDigits ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    rowDigits.forEach { digit ->
-                                        OutlinedButton(
-                                            onClick = {
-                                                dtmfDigits += digit
-                                                onPlayDtmf(digit)
-                                                onStopDtmf()
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .padding(vertical = 2.dp)
-                                                .testTag("dtmf_key_$digit")
-                                        ) {
-                                            Text(digit.toString(), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            CallActionTile(
+                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                label = "Speaker",
+                                isActive = telecomState.currentAudioRoute == CallAudioRoute.SPEAKER,
+                                enabled = true,
+                                testTag = "incall_speaker_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onSelectAudioRoute(
+                                        if (telecomState.currentAudioRoute == CallAudioRoute.SPEAKER) {
+                                            CallAudioRoute.EARPIECE
+                                        } else {
+                                            CallAudioRoute.SPEAKER
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Button(
+                            onClick = { onDisconnect(primaryCall.callId) },
+                            colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.Red, contentColor = Color.White),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth().height(58.dp).testTag("incall_end_button")
+                        ) {
+                            Icon(Icons.Default.CallEnd, contentDescription = "Cancel outgoing call")
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Cancel", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        // Row 1: Mute | Keypad | Speaker
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CallActionTile(
+                                icon = if (telecomState.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                label = if (telecomState.isMuted) "Unmute" else "Mute",
+                                isActive = telecomState.isMuted,
+                                enabled = true,
+                                testTag = "incall_mute_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = onToggleMute
+                            )
+                            CallActionTile(
+                                icon = Icons.Default.Dialpad,
+                                label = "Keypad",
+                                isActive = showDtmfPad,
+                                enabled = true,
+                                testTag = "incall_keypad_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = { showDtmfPad = !showDtmfPad }
+                            )
+                            CallActionTile(
+                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                label = "Speaker",
+                                isActive = telecomState.currentAudioRoute == CallAudioRoute.SPEAKER,
+                                enabled = true,
+                                testTag = "incall_speaker_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onSelectAudioRoute(
+                                        if (telecomState.currentAudioRoute == CallAudioRoute.SPEAKER) {
+                                            CallAudioRoute.EARPIECE
+                                        } else {
+                                            CallAudioRoute.SPEAKER
+                                        }
+                                    )
+                                }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Row 2: Add Call | Hold | Bluetooth | More
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CallActionTile(
+                                icon = Icons.Default.AddIcCall,
+                                label = "Add Call",
+                                isActive = false,
+                                enabled = true,
+                                testTag = "incall_add_call_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = onAddCall
+                            )
+                            CallActionTile(
+                                icon = if (primaryCall.state == NexorCallState.HOLDING) Icons.Default.PlayArrow else Icons.Default.Pause,
+                                label = if (primaryCall.state == NexorCallState.HOLDING) "Resume" else "Hold",
+                                isActive = primaryCall.state == NexorCallState.HOLDING,
+                                enabled = primaryCall.canHold || primaryCall.state == NexorCallState.ACTIVE || primaryCall.state == NexorCallState.HOLDING,
+                                testTag = "incall_hold_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = { onToggleHold(primaryCall.callId) }
+                            )
+                            CallActionTile(
+                                icon = Icons.Default.BluetoothAudio,
+                                label = "Bluetooth",
+                                isActive = telecomState.currentAudioRoute == CallAudioRoute.BLUETOOTH,
+                                enabled = telecomState.supportedAudioRoutes.contains(CallAudioRoute.BLUETOOTH),
+                                testTag = "incall_bluetooth_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    onSelectAudioRoute(
+                                        if (telecomState.currentAudioRoute == CallAudioRoute.BLUETOOTH) {
+                                            CallAudioRoute.EARPIECE
+                                        } else {
+                                            CallAudioRoute.BLUETOOTH
+                                        }
+                                    )
+                                }
+                            )
+                            CallActionTile(
+                                icon = Icons.Default.MoreHoriz,
+                                label = "More",
+                                isActive = showMoreSheet,
+                                enabled = true,
+                                testTag = "incall_more_button",
+                                modifier = Modifier.weight(1f),
+                                onClick = { showMoreSheet = true }
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showDtmfPad) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(PhoneColors.NavyCard)
+                                    .padding(12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                if (dtmfDigits.isNotEmpty()) {
+                                    Text(
+                                        text = dtmfDigits,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = PhoneColors.AquaCyan,
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                }
+                                val rows = listOf(
+                                    listOf('1', '2', '3'),
+                                    listOf('4', '5', '6'),
+                                    listOf('7', '8', '9'),
+                                    listOf('*', '0', '#')
+                                )
+                                rows.forEach { rowDigits ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowDigits.forEach { digit ->
+                                            OutlinedButton(
+                                                onClick = {
+                                                    dtmfDigits += digit
+                                                    onPlayDtmf(digit)
+                                                    onStopDtmf()
+                                                },
+                                                border = BorderStroke(1.dp, PhoneColors.BorderBright),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .padding(vertical = 2.dp)
+                                                    .testTag("dtmf_key_$digit")
+                                            ) {
+                                                Text(digit.toString(), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = PhoneColors.TextPrimary)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
 
-                    Button(
-                        onClick = { onDisconnect(primaryCall.callId) },
-                        colors = ButtonDefaults.buttonColors(containerColor = NexorCrimson, contentColor = Color.White),
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp)
-                            .testTag("incall_end_button")
-                    ) {
-                        Icon(Icons.Default.CallEnd, contentDescription = "End call")
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("End Call", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Button(
+                            onClick = { onDisconnect(primaryCall.callId) },
+                            colors = ButtonDefaults.buttonColors(containerColor = PhoneColors.Red, contentColor = Color.White),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth().height(58.dp).testTag("incall_end_button")
+                        ) {
+                            Icon(Icons.Default.CallEnd, contentDescription = "End call")
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("End Call", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    if (showQuickReplySheet && primaryCall != null) {
+        val presets = listOf(
+            "I'll call you right back",
+            "In a meeting right now",
+            "On my way",
+            "Please text me"
+        )
+        ModalBottomSheet(
+            onDismissRequest = { showQuickReplySheet = false },
+            containerColor = PhoneColors.NavySurface,
+            contentColor = PhoneColors.TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Decline with Quick Reply",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PhoneColors.TextPrimary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presets.forEach { preset ->
+                        SuggestionChip(
+                            onClick = {
+                                showQuickReplySheet = false
+                                onRejectWithMessage(primaryCall.callId, preset)
+                            },
+                            label = { Text(preset, color = PhoneColors.TextPrimary, fontSize = 13.sp) },
+                            colors = SuggestionChipDefaults.suggestionChipColors(containerColor = PhoneColors.NavyCard),
+                            border = BorderStroke(1.dp, PhoneColors.BorderBright)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+    }
+
+    if (showMoreSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMoreSheet = false },
+            containerColor = PhoneColors.NavySurface,
+            contentColor = PhoneColors.TextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "More Call Options",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PhoneColors.TextPrimary
+                )
+                Text(
+                    text = "Audio Output Route",
+                    fontSize = 12.sp,
+                    color = PhoneColors.TextMuted
+                )
+                AudioRouteRow(
+                    telecomState = telecomState,
+                    onSelectAudioRoute = { route ->
+                        onSelectAudioRoute(route)
+                        showMoreSheet = false
+                    }
+                )
+                OutlinedButton(
+                    onClick = {
+                        showMoreSheet = false
+                        onAddCall()
+                    },
+                    border = BorderStroke(1.dp, PhoneColors.BorderBright),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Icon(Icons.Default.AddIcCall, contentDescription = null, tint = PhoneColors.AquaCyan, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Add Another Call", color = PhoneColors.TextPrimary)
+                }
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -637,7 +894,6 @@ private fun AudioRouteRow(
     telecomState: TelecomUiState,
     onSelectAudioRoute: (CallAudioRoute) -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -652,11 +908,11 @@ private fun AudioRouteRow(
         routes.forEach { (route, label, icon) ->
             val selected = telecomState.currentAudioRoute == route
             Surface(
-                color = if (selected) colorScheme.primary.copy(alpha = 0.2f) else colorScheme.surfaceVariant,
+                color = if (selected) PhoneColors.ElectricBlue.copy(alpha = 0.22f) else PhoneColors.NavyCard,
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.4f)
+                    if (selected) PhoneColors.AquaCyan else PhoneColors.Border
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -672,7 +928,7 @@ private fun AudioRouteRow(
                     Icon(
                         imageVector = icon,
                         contentDescription = label,
-                        tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        tint = if (selected) PhoneColors.AquaCyan else PhoneColors.TextMuted,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -680,7 +936,7 @@ private fun AudioRouteRow(
                         text = label,
                         fontSize = 11.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) colorScheme.primary else colorScheme.onSurface
+                        color = if (selected) PhoneColors.AquaCyan else PhoneColors.TextPrimary
                     )
                 }
             }
@@ -698,21 +954,20 @@ private fun CallActionTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     Surface(
         color = when {
-            !enabled -> colorScheme.surfaceVariant.copy(alpha = 0.35f)
-            isActive -> colorScheme.primary.copy(alpha = 0.2f)
-            else -> colorScheme.surfaceVariant
+            !enabled -> PhoneColors.NavyCard.copy(alpha = 0.35f)
+            isActive -> PhoneColors.ElectricBlue.copy(alpha = 0.25f)
+            else -> PhoneColors.NavyCard
         },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(
             1.dp,
-            if (isActive && enabled) colorScheme.primary else colorScheme.outline.copy(alpha = 0.35f)
+            if (isActive && enabled) PhoneColors.AquaCyan else PhoneColors.Border
         ),
         modifier = modifier
-            .height(64.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(66.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
@@ -725,9 +980,9 @@ private fun CallActionTile(
                 imageVector = icon,
                 contentDescription = label,
                 tint = when {
-                    !enabled -> colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                    isActive -> colorScheme.primary
-                    else -> colorScheme.onSurface
+                    !enabled -> PhoneColors.TextMuted.copy(alpha = 0.4f)
+                    isActive -> PhoneColors.AquaCyan
+                    else -> PhoneColors.TextPrimary
                 },
                 modifier = Modifier.size(22.dp)
             )
@@ -736,7 +991,7 @@ private fun CallActionTile(
                 text = label,
                 fontSize = 11.sp,
                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                color = if (!enabled) colorScheme.onSurfaceVariant.copy(alpha = 0.4f) else colorScheme.onSurface
+                color = if (!enabled) PhoneColors.TextMuted.copy(alpha = 0.4f) else PhoneColors.TextPrimary
             )
         }
     }

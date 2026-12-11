@@ -2,6 +2,7 @@ package com.example.ui.call
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -13,7 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.example.NexorApplication
-import com.example.ui.theme.MyApplicationTheme
+import com.example.data.repository.NexorSettings
 
 /**
  * Lockscreen-capable In-Call Activity displayed when NEXOR serves as Android's Default Dialer.
@@ -28,44 +29,33 @@ class InCallActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableLockscreenPresentation()
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK)
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
 
         val app = application as NexorApplication
         setContent {
-            val settings by app.preferencesRepository.settingsFlow.collectAsState(initial = com.example.data.repository.NexorSettings())
+            val settings by app.preferencesRepository.settingsFlow.collectAsState(initial = NexorSettings())
             val telecomState by app.callManager.uiState.collectAsState()
             val aiState by app.callAiAssistantController.uiState.collectAsState()
-
-            LaunchedEffect(settings.darkTheme) {
-                if (settings.darkTheme) {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    )
-                } else {
-                    enableEdgeToEdge(
-                        statusBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-                        navigationBarStyle = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                    )
-                }
-            }
+            val receptionistState by app.callReceptionistController.uiState.collectAsState()
 
             LaunchedEffect(telecomState.calls.isEmpty()) {
                 if (telecomState.calls.isEmpty() && telecomState.lastEndedSummaryCandidate != null) {
-                    // Keep brief call-ended view or close cleanly on tap
+                    // Brief ended summary stays until user taps Close
                 }
             }
 
-            MyApplicationTheme(darkTheme = settings.darkTheme) {
+            NexorPhoneTheme {
                 InCallScreen(
                     telecomState = telecomState,
                     aiState = aiState,
+                    receptionistState = receptionistState,
                     formatDuration = { secs -> app.callManager.formatDuration(secs) },
-                    onAnswer = { id -> app.callManager.answerCall(id) },
+                    onAnswer = { id -> app.callReceptionistController.onOwnerChooseAnswerMyself(id) },
+                    onNexorHandle = { id -> app.callReceptionistController.onOwnerChooseNexorHandle(id) },
                     onReject = { id ->
-                        app.callManager.rejectCall(id)
+                        app.callReceptionistController.onOwnerChooseDecline(id)
                         if (app.callManager.uiState.value.calls.size <= 1) finish()
                     },
                     onDisconnect = { id ->
@@ -83,7 +73,20 @@ class InCallActivity : ComponentActivity() {
                     onCloseScreen = {
                         app.callManager.clearLastEndedRecord()
                         finish()
-                    }
+                    },
+                    onRejectWithMessage = { id, message ->
+                        app.callManager.rejectWithMessage(id, message)
+                        if (app.callManager.uiState.value.calls.size <= 1) finish()
+                    },
+                    onAddCall = {
+                        startActivity(
+                            Intent(this@InCallActivity, DialerActivity::class.java).apply {
+                                putExtra(DialerActivity.EXTRA_INITIAL_TAB, 3)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
+                    },
+                    compactMode = settings.callDisplayMode == "COMPACT"
                 )
             }
         }

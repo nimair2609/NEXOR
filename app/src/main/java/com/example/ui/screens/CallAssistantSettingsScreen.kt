@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -87,6 +88,7 @@ import com.example.ui.viewmodel.NexorViewModel
 fun CallAssistantSettingsScreen(
     viewModel: NexorViewModel,
     onOpenCallSummaries: () -> Unit = {},
+    onOpenReceptionistDashboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -575,6 +577,25 @@ fun CallAssistantSettingsScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Clear Vault", fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Button(
+                    onClick = onOpenReceptionistDashboard,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("open_receptionist_dashboard_button")
+                ) {
+                    Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open AI Call Receptionist Dashboard", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 

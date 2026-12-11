@@ -2162,18 +2162,26 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // 5C. Universal Task Approval Policy, Capabilities & Verification Log
+            TaskControlSettingsSection(
+                viewModel = viewModel,
+                settings = settings
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
             // 6. Product & Build Identity Section
             CyberCommandCard(showBottomDivider = false) {
                 CyberSectionHeader(
                     title = "SYSTEM IDENTITY",
                     icon = Icons.Default.Info,
-                    badgeText = "v4 ROOM"
+                    badgeText = "v5 ROOM"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 TelemetryRow("Application", "NEXOR (by NR Group)")
                 TelemetryRow("Target Device", "OPPO CPH2667")
                 TelemetryRow("Package ID", "com.aistudio.nexor.nrgp")
-                TelemetryRow("Encrypted DB", "Room v4 (1->2->3->4)")
+                TelemetryRow("Encrypted DB", "Room v5 (1->2->3->4->5)")
                 TelemetryRow("Search & AI", "Multi-Provider + Keyless HTTPS", NexorNeonGreen)
             }
 

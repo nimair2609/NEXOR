@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -98,6 +99,7 @@ import com.example.ui.screens.DeviceDiagnosticsScreen
 import com.example.ui.screens.MemoryManagerScreen
 import com.example.ui.screens.PhoneControlsScreen
 import com.example.ui.screens.PrivacyDashboardScreen
+import com.example.ui.screens.ReceptionistDashboardScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VoiceAuthScreen
 import com.example.ui.screens.WhatsAppHubScreen
@@ -111,6 +113,7 @@ enum class NexorTab(val label: String, val subtitle: String, val icon: ImageVect
     ASSISTANT("NEXOR", "Voice & AI Assistant", Icons.Default.RecordVoiceOver),
     SETTINGS("Settings", "AI Brain, ElevenLabs Voice, Theme", Icons.Default.Settings),
     PHONE_CALLS("Phone & Calls", "Default Dialer & Call Assistant", Icons.Default.PhoneInTalk),
+    RECEPTIONIST("AI Receptionist", "Call Screening, VoIP & Notes", Icons.Default.SupportAgent),
     CONTROLS("Phone Controls", "Apps, Flashlight, Volume, Alarms", Icons.Default.PhoneAndroid),
     WHATSAPP("WhatsApp & Alerts", "Messages & Notification Reader", Icons.AutoMirrored.Filled.Chat),
     MEMORY("Memory Vault", "Encrypted Personal Preferences", Icons.Default.Psychology),
@@ -156,6 +159,7 @@ class MainActivity : ComponentActivity() {
             MyApplicationTheme(darkTheme = settings.darkTheme) {
                 MainAppContent(
                     viewModel = viewModel,
+                    openReceptionistOnLaunch = intent?.getBooleanExtra("extra_open_receptionist_dashboard", false) == true,
                     onStartVoiceService = { startVoiceBackgroundService() }
                 )
             }
@@ -202,9 +206,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainAppContent(
     viewModel: NexorViewModel,
+    openReceptionistOnLaunch: Boolean = false,
     onStartVoiceService: () -> Unit
 ) {
-    var selectedTab by remember { mutableStateOf(NexorTab.ASSISTANT) }
+    var selectedTab by remember {
+        mutableStateOf(if (openReceptionistOnLaunch) NexorTab.RECEPTIONIST else NexorTab.ASSISTANT)
+    }
+    LaunchedEffect(openReceptionistOnLaunch) {
+        if (openReceptionistOnLaunch) {
+            selectedTab = NexorTab.RECEPTIONIST
+        }
+    }
     var showPrivacyDashboard by remember { mutableStateOf(false) }
     var showCallSummaryVault by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
@@ -356,8 +368,13 @@ fun MainAppContent(
                                     )
                                     NexorTab.PHONE_CALLS -> CallAssistantSettingsScreen(
                                         viewModel = viewModel,
-                                        onOpenCallSummaries = { showCallSummaryVault = true }
+                                        onOpenCallSummaries = { showCallSummaryVault = true },
+                                        onOpenReceptionistDashboard = {
+                                            showCallSummaryVault = false
+                                            selectedTab = NexorTab.RECEPTIONIST
+                                        }
                                     )
+                                    NexorTab.RECEPTIONIST -> ReceptionistDashboardScreen(viewModel = viewModel)
                                     NexorTab.SETTINGS -> SettingsScreen(
                                         viewModel = viewModel,
                                         onOpenPrivacyDashboard = { showPrivacyDashboard = true },
@@ -471,6 +488,7 @@ fun MainAppContent(
                     val menuTargets = listOf(
                         NexorTab.SETTINGS,
                         NexorTab.PHONE_CALLS,
+                        NexorTab.RECEPTIONIST,
                         NexorTab.CONTROLS,
                         NexorTab.WHATSAPP,
                         NexorTab.MEMORY,

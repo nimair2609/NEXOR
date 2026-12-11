@@ -15,6 +15,7 @@ import android.telecom.CallAudioState
 import android.telecom.CallEndpoint
 import android.telecom.DisconnectCause
 import android.telecom.PhoneAccount
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.telephony.PhoneNumberUtils
@@ -76,7 +77,10 @@ data class ManagedCallUiModel(
     val durationSeconds: Long = 0L,
     val canHold: Boolean = false,
     val canSeparate: Boolean = false,
-    val disconnectCauseLabel: String? = null
+    val disconnectCauseLabel: String? = null,
+    val simLabel: String? = null,
+    val isVoipSession: Boolean = false,
+    val callTransportLabel: String = "SIM"
 )
 
 data class TelecomUiState(
@@ -99,7 +103,9 @@ data class EndedCallRecord(
     val isEmergency: Boolean,
     val durationSeconds: Long,
     val disconnectCauseLabel: String?,
-    val endedAtTimestampMs: Long = System.currentTimeMillis()
+    val endedAtTimestampMs: Long = System.currentTimeMillis(),
+    val isVoipSession: Boolean = false,
+    val callTransportLabel: String = "SIM"
 )
 
 /**
@@ -251,6 +257,66 @@ class CallManager(
         publishState()
     }
 
+    /**
+     * Registers a local or SIP-bridged self-managed VoIP incoming call that carries app-owned
+     * two-way audio for the NEXOR AI Call Receptionist pipeline.
+     */
+    fun startSelfManagedVoipReceptionistCall(
+        callerName: String?,
+        phoneNumber: String,
+        isIncoming: Boolean = true
+    ): ManagedCallUiModel {
+        val callId = "voip_${UUID.randomUUID().toString().take(10)}"
+        val resolvedName = callerName?.takeIf { it.isNotBlank() }
+        val resolvedNumber = phoneNumber.trim()
+        val display = resolvedName ?: resolvedNumber.ifBlank { "Unknown VoIP Caller" }
+
+        val delegate = object : CallSessionDelegate {
+            override fun answer() {
+                updateManagedCallState(callId, NexorCallState.ACTIVE)
+            }
+
+            override fun reject(reason: String?) {
+                updateManagedCallState(callId, NexorCallState.DISCONNECTED, reason ?: "Declined")
+                unregisterCallById(callId)
+            }
+
+            override fun disconnect() {
+                updateManagedCallState(callId, NexorCallState.DISCONNECTED, "Ended")
+                unregisterCallById(callId)
+            }
+
+            override fun hold() {
+                updateManagedCallState(callId, NexorCallState.HOLDING)
+            }
+
+            override fun unhold() {
+                updateManagedCallState(callId, NexorCallState.ACTIVE)
+            }
+
+            override fun playDtmfTone(digit: Char) {}
+            override fun stopDtmfTone() {}
+        }
+
+        val model = ManagedCallUiModel(
+            callId = callId,
+            callerName = resolvedName,
+            phoneNumber = resolvedNumber,
+            displayLabel = display,
+            contactPhotoUri = null,
+            state = if (isIncoming) NexorCallState.RINGING else NexorCallState.ACTIVE,
+            isIncoming = isIncoming,
+            isEmergency = false,
+            connectedAtElapsedMs = if (isIncoming) null else elapsedRealtimeProvider(),
+            canHold = true,
+            simLabel = "VoIP/SIP",
+            isVoipSession = true,
+            callTransportLabel = "VOIP_SIP"
+        )
+        registerManagedCall(callId, delegate, model)
+        return model
+    }
+
     fun updateManagedCallState(
         callId: String,
         newState: NexorCallState,
@@ -298,7 +364,9 @@ class CallManager(
                 isIncoming = m.isIncoming,
                 isEmergency = m.isEmergency,
                 durationSeconds = finalDuration,
-                disconnectCauseLabel = m.disconnectCauseLabel
+                disconnectCauseLabel = m.disconnectCauseLabel,
+                isVoipSession = m.isVoipSession,
+                callTransportLabel = m.callTransportLabel
             )
             noCallsRemaining = activeEntries.isEmpty()
         }
@@ -428,6 +496,28 @@ class CallManager(
         }
     }
 
+    fun rejectWithMessage(
+        callId: String? = _uiState.value.primaryCall?.callId,
+        message: String
+    ): Boolean {
+        val cleanMessage = message.trim()
+        if (cleanMessage.isBlank()) return rejectCall(callId)
+        val entry = findEntry(callId) ?: return false
+        return try {
+            val androidCall = entry.androidCall
+            if (androidCall != null) {
+                androidCall.reject(true, cleanMessage)
+            } else {
+                entry.delegate.reject(cleanMessage)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(tag, "rejectWithMessage failed", e)
+            recordError("Failed to decline with message: ${e.localizedMessage}")
+            false
+        }
+    }
+
     fun disconnectCall(callId: String? = _uiState.value.primaryCall?.callId): Boolean {
         val entry = findEntry(callId) ?: return false
         return try {
@@ -521,7 +611,11 @@ class CallManager(
      * Places an outgoing call using TelecomManager.placeCall when NEXOR is Default Dialer,
      * which Android docs mandate so emergency calls route safely through the platform stack.
      */
-    fun placeOutgoingCall(rawNumber: String): Pair<Boolean, String> {
+    @JvmOverloads
+    fun placeOutgoingCall(
+        rawNumber: String,
+        accountHandle: PhoneAccountHandle? = null
+    ): Pair<Boolean, String> {
         val clean = rawNumber.trim()
         if (clean.isBlank()) return Pair(false, "Please enter a phone number.")
         val uri = Uri.fromParts("tel", clean, null)
@@ -546,7 +640,12 @@ class CallManager(
         }
 
         return try {
-            telecomManager.placeCall(uri, android.os.Bundle())
+            val extras = android.os.Bundle().apply {
+                if (accountHandle != null) {
+                    putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, accountHandle)
+                }
+            }
+            telecomManager.placeCall(uri, extras)
             Pair(true, "Placing call to $clean.")
         } catch (se: SecurityException) {
             Pair(false, "Missing CALL_PHONE permission: ${se.localizedMessage}")
@@ -659,6 +758,18 @@ class CallManager(
             0L
         }
 
+        val isSelfManagedVoip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            details?.hasProperty(Call.Details.PROPERTY_SELF_MANAGED) == true ||
+                handleUri?.scheme.equals("sip", ignoreCase = true)
+        } else {
+            handleUri?.scheme.equals("sip", ignoreCase = true)
+        }
+        val simLabel = if (isSelfManagedVoip) {
+            "VoIP/SIP"
+        } else {
+            resolveSimLabel(details?.accountHandle, previousModel?.simLabel)
+        }
+
         return ManagedCallUiModel(
             callId = callId,
             callerName = callerDisplayName,
@@ -672,8 +783,27 @@ class CallManager(
             durationSeconds = durationSeconds,
             canHold = canHold,
             canSeparate = canSeparate,
-            disconnectCauseLabel = causeLabel
+            disconnectCauseLabel = causeLabel,
+            simLabel = simLabel,
+            isVoipSession = isSelfManagedVoip || previousModel?.isVoipSession == true,
+            callTransportLabel = if (isSelfManagedVoip) "VOIP_SIP" else "SIM"
         )
+    }
+
+    private fun resolveSimLabel(handle: PhoneAccountHandle?, fallback: String?): String? {
+        if (handle == null) return fallback
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return fallback ?: "SIM 1"
+        }
+        return try {
+            val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            val label = telecomManager?.getPhoneAccount(handle)?.label?.toString()?.takeIf { it.isNotBlank() }
+            label ?: fallback ?: "SIM 1"
+        } catch (_: SecurityException) {
+            fallback ?: "SIM 1"
+        } catch (_: Exception) {
+            fallback ?: "SIM 1"
+        }
     }
 
     @SuppressLint("Range")

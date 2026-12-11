@@ -27,6 +27,9 @@ import com.example.data.model.PendingConfirmationAction
 import com.example.data.model.PermissionPromptRequest
 import com.example.data.repository.NexorSettings
 import com.example.engine.call.CallAiUiState
+import com.example.engine.call.ReceptionistUiState
+import com.example.engine.call.SipAccountConfig
+import com.example.engine.call.VoipBridgeStatus
 import com.example.engine.voice.SpeakerVerifier
 import com.example.service.NexorAccessibilityService
 import com.example.service.NexorVoiceService
@@ -37,6 +40,8 @@ import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.control.WhatsAppNotificationCache
 import com.example.engine.control.WhatsAppReplyTone
 import com.example.engine.control.WhatsAppSenderGroup
+import com.example.engine.task.TaskHistoryRecord
+import com.example.engine.task.TaskProgress
 import com.example.engine.voice.ElevenLabsTtsEngine
 import com.example.security.NexorPermissionEngine
 import com.example.security.PermissionSnapshot
@@ -134,6 +139,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val backupMgr = app.backupManager
     private val privacyAuditRepo = app.privacyAuditRepository
     private val callSummaryRepo = app.callSummaryRepository
+    private val taskHistoryRepo = app.taskHistoryRepository
     private val dialerRoleManager = app.dialerRoleManager
     private val callManager = app.callManager
     private val callAiController = app.callAiAssistantController
@@ -153,8 +159,16 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     val assistantStatus: StateFlow<AssistantStatus> = orchestrator.assistantStatus
     val audioWaveRms: StateFlow<Float> = orchestrator.audioWaveRms
+    val taskProgress: StateFlow<TaskProgress?> = orchestrator.taskProgress
     val telecomUiState: StateFlow<TelecomUiState> = callManager.uiState
     val callAiUiState: StateFlow<CallAiUiState> = callAiController.uiState
+    val receptionistState: StateFlow<ReceptionistUiState> = app.callReceptionistController.uiState
+    val voipBridgeStatus: StateFlow<VoipBridgeStatus> = app.voipReceptionistAudioBridge.bridgeStatus
+    val registeredCapabilitiesCount: Int
+        get() = orchestrator.capabilityRegistry.getAll().size
+
+    val recentTaskHistory: StateFlow<List<TaskHistoryRecord>> = taskHistoryRepo.recentTasksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val recentMessages: StateFlow<List<ChatMessageEntity>> = chatRepo.recentMessages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -357,6 +371,17 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelPendingAction() {
         orchestrator.cancelPendingAction()
+    }
+
+    fun cancelActiveTask() {
+        orchestrator.cancelActiveTask()
+    }
+
+    fun clearTaskHistory() {
+        viewModelScope.launch {
+            taskHistoryRepo.clearAll()
+            privacyAuditRepo.logEvent("TASK_HISTORY_CLEARED", "User cleared encrypted task execution history.")
+        }
     }
 
     fun onAudioPermissionGranted() {
@@ -1539,6 +1564,50 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun placeOutgoingCall(rawNumber: String): Pair<Boolean, String> = callManager.placeOutgoingCall(rawNumber)
 
+    fun updateAskBeforeAnsweringCalls(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateApprovalPolicyPreferences(askBeforeAnsweringCalls = enabled) }
+    }
+
+    fun updateAskBeforeMakingCalls(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateApprovalPolicyPreferences(askBeforeMakingCalls = enabled) }
+    }
+
+    fun updateConfirmMediumRiskSettings(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateApprovalPolicyPreferences(confirmMediumRiskSettings = enabled) }
+    }
+
+    fun updateConfirmCalendarWrites(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateApprovalPolicyPreferences(confirmCalendarWrites = enabled) }
+    }
+
+    fun updateAllowAccessibilityUiActions(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updateApprovalPolicyPreferences(allowAccessibilityUiActions = enabled) }
+    }
+
+    fun updateDefaultSimSlot(slot: String) {
+        viewModelScope.launch { prefsRepo.updatePhoneSettings(defaultSimSlot = slot) }
+    }
+
+    fun updateCallDisplayMode(mode: String) {
+        viewModelScope.launch { prefsRepo.updatePhoneSettings(callDisplayMode = mode) }
+    }
+
+    fun updateContactDisplayMode(mode: String) {
+        viewModelScope.launch { prefsRepo.updatePhoneSettings(contactDisplayMode = mode) }
+    }
+
+    fun updateKeepCallHistory(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updatePhoneSettings(keepCallHistory = enabled) }
+    }
+
+    fun updateShowMissedCalls(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updatePhoneSettings(showMissedCalls = enabled) }
+    }
+
+    fun updateVibrateOnCall(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.updatePhoneSettings(vibrateOnCall = enabled) }
+    }
+
     fun updateAiCallAssistantEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.updateAiCallAssistantEnabled(enabled)
@@ -1603,6 +1672,127 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             callSummaryRepo.clearAll()
             privacyAuditRepo.logEvent("CALL_SUMMARIES_CLEARED", "User deleted all local encrypted call summaries.")
+        }
+    }
+
+    // ==========================================
+    // AI Call Receptionist & VoIP/SIP Controls
+    // ==========================================
+
+    private val _sipTestStatus = MutableStateFlow<String?>(null)
+    val sipTestStatus: StateFlow<String?> = _sipTestStatus.asStateFlow()
+
+    fun launchVoipReceptionistSession(callerName: String, phoneNumber: String) {
+        app.callReceptionistController.launchVoipReceptionistIncomingSession(
+            callerName = callerName.trim(),
+            phoneNumber = phoneNumber.trim()
+        )
+    }
+
+    fun receptionistAnswerMyself(callId: String? = null) {
+        app.callReceptionistController.onOwnerChooseAnswerMyself(callId)
+    }
+
+    fun receptionistNexorHandle(callId: String? = null) {
+        app.callReceptionistController.onOwnerChooseNexorHandle(callId)
+    }
+
+    fun receptionistDecline(callId: String? = null) {
+        app.callReceptionistController.onOwnerChooseDecline(callId)
+    }
+
+    fun receptionistSubmitCallerSpeech(utterance: String) {
+        app.callReceptionistController.onCallerSpeechTurn(utterance)
+    }
+
+    fun receptionistEndCurrentCall() {
+        val activeId = app.callReceptionistController.uiState.value.activeCallId
+        val disconnected = callManager.disconnectCall(activeId)
+        if (!disconnected) {
+            app.callReceptionistController.endCallAndPrepareBossReport()
+        }
+    }
+
+    fun receptionistBossReportDecision(readAloud: Boolean) {
+        app.callReceptionistController.onBossReportDecision(readAloud)
+    }
+
+    fun playCallSummaryAloud(record: CallSummaryEntity) {
+        app.callReceptionistController.playSavedNoteAloud(record)
+    }
+
+    fun stopSpeakingCallNote() {
+        app.callReceptionistController.stopSpeakingNote()
+    }
+
+    fun resetReceptionistIdle() {
+        app.callReceptionistController.resetToIdle()
+    }
+
+    fun updateCallSummaryNote(
+        id: Long,
+        callerLabel: String,
+        reasonForCalling: String,
+        summaryText: String,
+        followUpActions: String,
+        datesAndDeadlines: String,
+        urgency: String,
+        notesText: String
+    ) {
+        viewModelScope.launch {
+            callSummaryRepo.updateCallSummaryNote(
+                id = id,
+                callerLabel = callerLabel,
+                reasonForCalling = reasonForCalling,
+                summaryText = summaryText,
+                followUpActions = followUpActions,
+                datesAndDeadlines = datesAndDeadlines,
+                urgency = urgency,
+                notesText = notesText
+            )
+            privacyAuditRepo.logEvent("RECEPTIONIST_NOTE_EDITED", "Boss edited call note #$id.")
+        }
+    }
+
+    fun wipeCallRecordTranscript(id: Long) {
+        viewModelScope.launch {
+            callSummaryRepo.wipeTranscriptForRecord(id)
+            privacyAuditRepo.logEvent("TRANSCRIPT_WIPED", "Boss wiped transcript for call note #$id.")
+        }
+    }
+
+    fun updateReceptionistConfig(
+        ownerName: String? = null,
+        voiceAnnouncementEnabled: Boolean? = null,
+        voipSipEnabled: Boolean? = null,
+        voipSipServer: String? = null,
+        voipSipUsername: String? = null,
+        voipSipPassword: String? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateReceptionistConfig(
+                ownerName = ownerName,
+                voiceAnnouncementEnabled = voiceAnnouncementEnabled,
+                voipSipEnabled = voipSipEnabled,
+                voipSipServer = voipSipServer,
+                voipSipUsername = voipSipUsername,
+                voipSipPassword = voipSipPassword
+            )
+        }
+    }
+
+    fun testSipReachability(server: String, port: Int, username: String, password: String) {
+        _sipTestStatus.value = "Probing SIP server…"
+        viewModelScope.launch(Dispatchers.IO) {
+            val (_, msg) = app.voipReceptionistAudioBridge.probeSipServerReachability(
+                SipAccountConfig(
+                    server = server,
+                    port = port,
+                    username = username,
+                    password = password
+                )
+            )
+            _sipTestStatus.value = msg
         }
     }
 

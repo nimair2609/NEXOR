@@ -12,6 +12,7 @@ import com.example.data.local.dao.MemoryDao
 import com.example.data.local.dao.NoteDao
 import com.example.data.local.dao.NotificationDao
 import com.example.data.local.dao.PrivacyAuditDao
+import com.example.data.local.dao.TaskHistoryDao
 import com.example.data.local.dao.VoiceProfileDao
 import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
@@ -19,6 +20,8 @@ import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
+import com.example.data.local.entity.TaskHistoryEntity
+import com.example.data.local.entity.TaskStepAuditEntity
 import com.example.data.local.entity.VoiceProfileEntity
 import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.CoroutineScope
@@ -33,9 +36,11 @@ import kotlinx.coroutines.launch
         NotificationRecordEntity::class,
         VoiceProfileEntity::class,
         PrivacyAuditEntity::class,
-        CallSummaryEntity::class
+        CallSummaryEntity::class,
+        TaskHistoryEntity::class,
+        TaskStepAuditEntity::class
     ],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class NexorDatabase : RoomDatabase() {
@@ -46,6 +51,7 @@ abstract class NexorDatabase : RoomDatabase() {
     abstract fun voiceProfileDao(): VoiceProfileDao
     abstract fun privacyAuditDao(): PrivacyAuditDao
     abstract fun callSummaryDao(): CallSummaryDao
+    abstract fun taskHistoryDao(): TaskHistoryDao
 
     companion object {
         @Volatile
@@ -105,6 +111,61 @@ abstract class NexorDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `task_history` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `planId` TEXT NOT NULL,
+                        `requestText` TEXT NOT NULL,
+                        `detectedLanguage` TEXT NOT NULL DEFAULT 'AUTO',
+                        `executionState` TEXT NOT NULL,
+                        `overallSuccess` INTEGER NOT NULL DEFAULT 0,
+                        `summaryMessage` TEXT NOT NULL,
+                        `stepCount` INTEGER NOT NULL DEFAULT 0,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `completedAtMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `task_step_audit` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `planId` TEXT NOT NULL,
+                        `stepId` TEXT NOT NULL,
+                        `capabilityId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `verificationStatus` TEXT NOT NULL,
+                        `message` TEXT NOT NULL,
+                        `evidence` TEXT NOT NULL DEFAULT '',
+                        `attempts` INTEGER NOT NULL DEFAULT 1,
+                        `durationMs` INTEGER NOT NULL DEFAULT 0,
+                        `timestampMs` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `callTransport` TEXT NOT NULL DEFAULT 'SIM'")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `reasonForCalling` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `discussionPoints` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `callerRequests` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `datesAndDeadlines` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `commitmentsMade` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `followUpActions` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `urgency` TEXT NOT NULL DEFAULT 'MEDIUM'")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `recordingConsentStatus` TEXT NOT NULL DEFAULT 'NOT_ASKED'")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `encryptedTranscript` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `bossDecision` TEXT NOT NULL DEFAULT 'UNSET'")
+                db.execSQL("ALTER TABLE `call_summaries` ADD COLUMN `linkedCallLogId` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getDatabase(context: Context): NexorDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -112,7 +173,7 @@ abstract class NexorDatabase : RoomDatabase() {
                     NexorDatabase::class.java,
                     "nexor_secure_local.db"
                 )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .addCallback(object : Callback() {
                     override fun onCreate(db: SupportSQLiteDatabase) {
                         super.onCreate(db)

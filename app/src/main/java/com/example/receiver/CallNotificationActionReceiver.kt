@@ -13,8 +13,10 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_ANSWER_CALL = "com.aistudio.nexor.nrgp.ACTION_ANSWER_CALL"
+        const val ACTION_NEXOR_HANDLE_CALL = "com.aistudio.nexor.nrgp.ACTION_NEXOR_HANDLE_CALL"
         const val ACTION_REJECT_CALL = "com.aistudio.nexor.nrgp.ACTION_REJECT_CALL"
         const val ACTION_END_CALL = "com.aistudio.nexor.nrgp.ACTION_END_CALL"
+        const val ACTION_READ_RECEPTIONIST_NOTE = "com.aistudio.nexor.nrgp.ACTION_READ_RECEPTIONIST_NOTE"
         const val EXTRA_CALL_ID = "extra_call_id"
     }
 
@@ -23,15 +25,23 @@ class CallNotificationActionReceiver : BroadcastReceiver() {
         val callId = intent.getStringExtra(EXTRA_CALL_ID)
 
         when (intent.action) {
-            ACTION_ANSWER_CALL -> app.callManager.answerCall(callId)
+            ACTION_ANSWER_CALL -> {
+                app.callReceptionistController.onOwnerChooseAnswerMyself(callId)
+            }
+            ACTION_NEXOR_HANDLE_CALL -> {
+                app.callReceptionistController.onOwnerChooseNexorHandle(callId)
+            }
             ACTION_REJECT_CALL -> {
-                app.callManager.rejectCall(callId)
+                app.callReceptionistController.onOwnerChooseDecline(callId)
                 CallNotificationManager(context).cancelCallNotification()
             }
             ACTION_END_CALL -> {
                 app.callManager.disconnectCall(callId)
                 app.callAiAssistantController.stopAi()
                 CallNotificationManager(context).cancelCallNotification()
+            }
+            ACTION_READ_RECEPTIONIST_NOTE -> {
+                app.callReceptionistController.onBossReportDecision(readAloud = true)
             }
         }
     }

@@ -122,11 +122,14 @@ class NexorInCallService : InCallService() {
         callCallbacks[call] = callback
         call.registerCallback(callback)
 
-        // Safely notify AI controller of emergency status; never throws or blocks call UI
+        // Safely notify AI & Receptionist controllers; never throws or blocks call UI
         try {
             val primary = app.callManager.uiState.value.primaryCall
             if (primary != null) {
                 app.callAiAssistantController.onCallAttached(primary)
+                if (primary.isIncoming && primary.state == NexorCallState.RINGING) {
+                    app.callReceptionistController.onIncomingCallDetected(primary)
+                }
             }
         } catch (e: Exception) {
             Log.w(tag, "AI call attachment skipped cleanly: ${e.message}")
