@@ -15,12 +15,18 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.NexorApplication
+import com.example.alarm.AlarmScheduleResult
+import com.example.alarm.NaturalTimeParser
 import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
+import com.example.data.local.entity.ScheduledReminderEntity
 import com.example.data.local.entity.VoiceProfileEntity
+import com.example.media.LocalAudioTrack
+import com.example.media.MusicPlaybackUiState
+import com.example.media.NexorMusicLibrary
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
@@ -140,6 +146,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     private val privacyAuditRepo = app.privacyAuditRepository
     private val callSummaryRepo = app.callSummaryRepository
     private val taskHistoryRepo = app.taskHistoryRepository
+    private val alarmReminderRepo = app.alarmReminderRepository
+    private val alarmScheduler = app.nexorAlarmScheduler
+    private val musicController = app.musicPlayerController
     private val dialerRoleManager = app.dialerRoleManager
     private val callManager = app.callManager
     private val callAiController = app.callAiAssistantController
@@ -164,6 +173,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     val callAiUiState: StateFlow<CallAiUiState> = callAiController.uiState
     val receptionistState: StateFlow<ReceptionistUiState> = app.callReceptionistController.uiState
     val voipBridgeStatus: StateFlow<VoipBridgeStatus> = app.voipReceptionistAudioBridge.bridgeStatus
+    val musicUiState: StateFlow<MusicPlaybackUiState> = musicController.uiState
+    val scheduledReminders: StateFlow<List<ScheduledReminderEntity>> = alarmReminderRepo.allRemindersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val registeredCapabilitiesCount: Int
         get() = orchestrator.capabilityRegistry.getAll().size
 
@@ -1796,6 +1808,144 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // ==========================================
+    // Real-Time Notification Assistant Controls
+    // ==========================================
+
+    fun updateNotificationAssistantSettings(
+        approvedPackagesCsv: String? = null,
+        realTimeVoiceAnnounce: Boolean? = null,
+        readOnLockscreen: Boolean? = null,
+        respectDnd: Boolean? = null,
+        confirmSensitiveReplies: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            prefsRepo.updateNotificationAssistantSettings(
+                approvedPackagesCsv = approvedPackagesCsv,
+                realTimeVoiceAnnounce = realTimeVoiceAnnounce,
+                readOnLockscreen = readOnLockscreen,
+                respectDnd = respectDnd,
+                confirmSensitiveReplies = confirmSensitiveReplies
+            )
+            privacyAuditRepo.logEvent(
+                "NOTIF_ASSISTANT_SETTINGS",
+                "Updated real-time notification assistant privacy/app settings."
+            )
+        }
+    }
+
+    // ==========================================
+    // Local Music Player Controls (Media3 ExoPlayer)
+    // ==========================================
+
+    private val _musicActionMessage = MutableStateFlow<String?>(null)
+    val musicActionMessage: StateFlow<String?> = _musicActionMessage.asStateFlow()
+
+    fun refreshMusicLibrary() {
+        viewModelScope.launch {
+            musicController.refreshLibrary()
+            refreshDiagnostics()
+        }
+    }
+
+    fun addPickedAudioUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            val count = musicController.addPickedAudioUris(uris)
+            _musicActionMessage.value = if (count > 0) {
+                "Loaded $count audio file${if (count == 1) "" else "s"} into NEXOR Music Player."
+            } else {
+                "Selected audio files are already in your NEXOR queue."
+            }
+        }
+    }
+
+    fun playMusicByQuery(query: String) {
+        viewModelScope.launch {
+            val (_, msg) = musicController.playByQuery(query)
+            _musicActionMessage.value = msg
+        }
+    }
+
+    fun playMusicTrack(track: LocalAudioTrack) {
+        viewModelScope.launch {
+            val (_, msg) = musicController.playTrack(track)
+            _musicActionMessage.value = msg
+        }
+    }
+
+    fun controlMusic(command: String) {
+        val (_, msg) = musicController.controlPlayback(command)
+        _musicActionMessage.value = msg
+    }
+
+    fun clearMusicActionMessage() {
+        _musicActionMessage.value = null
+    }
+
+    // ==========================================
+    // Persistent Alarms & Reminders Engine
+    // ==========================================
+
+    private val _alarmActionStatus = MutableStateFlow<String?>(null)
+    val alarmActionStatus: StateFlow<String?> = _alarmActionStatus.asStateFlow()
+
+    fun createAlarmOrReminder(
+        title: String,
+        kind: String,
+        triggerAtMillis: Long,
+        repeatDaysCsv: String = ""
+    ) {
+        viewModelScope.launch {
+            val created = alarmReminderRepo.create(
+                title = title,
+                kind = kind,
+                triggerAtMillis = triggerAtMillis,
+                repeatDaysCsv = repeatDaysCsv
+            )
+            val scheduleResult: AlarmScheduleResult = alarmScheduler.schedule(created)
+            _alarmActionStatus.value = scheduleResult.message
+            privacyAuditRepo.logEvent(
+                "ALARM_REMINDER_CREATED",
+                "Created ${created.kind} '${created.title}' at ${NaturalTimeParser.formatTimestamp(created.triggerAtMillis)} (exact=${scheduleResult.exactAlarmUsed})."
+            )
+        }
+    }
+
+    fun toggleReminder(item: ScheduledReminderEntity, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = alarmReminderRepo.setEnabled(item.id, enabled) ?: return@launch
+            if (enabled) {
+                val res = alarmScheduler.schedule(updated)
+                _alarmActionStatus.value = res.message
+            } else {
+                alarmScheduler.cancel(updated)
+                _alarmActionStatus.value = "Disabled ${updated.kind.lowercase()} \"${updated.title}\"."
+            }
+        }
+    }
+
+    fun snoozeReminder(id: Long, snoozeMinutes: Int = 10) {
+        viewModelScope.launch {
+            val newTrigger = System.currentTimeMillis() + snoozeMinutes * 60_000L
+            val snoozed = alarmReminderRepo.markSnoozed(id, newTrigger) ?: return@launch
+            val res = alarmScheduler.schedule(snoozed)
+            _alarmActionStatus.value = "Snoozed \"${snoozed.title}\" for $snoozeMinutes minutes. ${res.message}"
+        }
+    }
+
+    fun deleteReminder(item: ScheduledReminderEntity) {
+        viewModelScope.launch {
+            alarmScheduler.cancel(item)
+            alarmReminderRepo.deleteById(item.id)
+            _alarmActionStatus.value = "Deleted ${item.kind.lowercase()} \"${item.title}\"."
+        }
+    }
+
+    fun clearAlarmActionStatus() {
+        _alarmActionStatus.value = null
+    }
+
     fun wipeAllLocalData() {
         viewModelScope.launch {
             chatRepo.clearHistory()
@@ -1803,6 +1953,8 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             noteRepo.clearAll()
             memoryRepo.clearAll()
             callSummaryRepo.clearAll()
+            alarmReminderRepo.getAllSnapshot().forEach { alarmScheduler.cancel(it) }
+            alarmReminderRepo.clearAll()
             voiceRepo.resetProfile()
             prefsRepo.updateVoiceAuthEnabled(false)
             prefsRepo.updateAiCallAssistantEnabled(false)
@@ -1811,7 +1963,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             enrollmentCentroidSamples.clear()
             enrollmentEnergySamples.clear()
             _enrollmentState.value = EnrollmentState(statusMessage = "Profile reset. Tap to enroll voice.")
-            privacyAuditRepo.logEvent("FULL_DATA_WIPE", "User wiped all local chat, notifications, notes, memories, call summaries, voice profile, and keys.")
+            privacyAuditRepo.logEvent("FULL_DATA_WIPE", "User wiped all local chat, notifications, notes, memories, call summaries, alarms/reminders, voice profile, and keys.")
         }
     }
 }

@@ -187,8 +187,9 @@ class WhatsAppController(
 
     /**
      * Dispatches via Android notification RemoteInput inline reply if a live StatusBarNotification
-     * action exists; otherwise opens WhatsApp with the approved draft text for manual send.
-     * Never claims end-to-end delivery beyond what Android confirms locally.
+     * action exists; attaches PendingIntent.OnFinished for OS-level verification.
+     * For WhatsApp without an inline handle, opens WhatsApp with the approved draft text.
+     * Never claims end-to-end network delivery beyond what Android confirms locally.
      */
     fun sendConfirmedMessage(draft: WhatsAppMessageDraft): Pair<Boolean, String> {
         val outcome = dispatchConfirmedMessage(draft)
@@ -196,7 +197,8 @@ class WhatsAppController(
     }
 
     fun dispatchConfirmedMessage(draft: WhatsAppMessageDraft): WhatsAppDispatchOutcome {
-        val thread = WhatsAppNotificationCache.findBestThreadForSender(draft.recipient)
+        val thread = WhatsAppNotificationCache.findByKey(draft.notificationKey)
+            ?: WhatsAppNotificationCache.findBestThreadForSender(draft.recipient)
         val remoteAction = thread?.remoteInputAction
         val remoteInputs = remoteAction?.remoteInputs
         val pendingIntent = remoteAction?.actionIntent
@@ -209,15 +211,37 @@ class WhatsAppController(
                     resultsBundle.putCharSequence(remoteInput.resultKey, draft.text)
                 }
                 RemoteInput.addResultsToIntent(remoteInputs, fillIntent, resultsBundle)
-                pendingIntent.send(context, 0, fillIntent)
+                var callbackCode: Int? = null
+                val onFinished = android.app.PendingIntent.OnFinished { _, _, resultCode, _, _ ->
+                    callbackCode = resultCode
+                }
+                pendingIntent.send(context, 0, fillIntent, onFinished, null)
+                val targetApp = thread.appName.ifBlank { "WhatsApp" }
+                val verifyDetail = if (callbackCode != null) {
+                    "Android confirmed quick-reply PendingIntent completion (code $callbackCode)."
+                } else {
+                    "$targetApp handles final background delivery."
+                }
                 return WhatsAppDispatchOutcome(
                     dispatched = true,
                     usedInlineRemoteInput = true,
-                    summary = "Boss, I dispatched your reply to ${draft.recipient} through WhatsApp's notification quick-reply action. (WhatsApp handles final network delivery.)"
+                    summary = "Boss, I dispatched your reply to ${draft.recipient} through $targetApp's notification quick-reply action. $verifyDetail"
                 )
+            } catch (ce: android.app.PendingIntent.CanceledException) {
+                Log.w(TAG, "RemoteInput PendingIntent expired/canceled: ${ce.message}")
             } catch (e: Exception) {
-                Log.w(TAG, "RemoteInput inline reply dispatch failed; falling back to WhatsApp intent: ${e.message}")
+                Log.w(TAG, "RemoteInput inline reply dispatch failed: ${e.message}")
             }
+        }
+
+        // If the target thread belongs to a non-WhatsApp app that has no RemoteInput reply action,
+        // explain the Android limitation honestly instead of hijacking into WhatsApp.
+        if (thread != null && thread.packageName != "com.whatsapp" && thread.packageName != "com.whatsapp.w4b") {
+            return WhatsAppDispatchOutcome(
+                dispatched = false,
+                usedInlineRemoteInput = false,
+                summary = "Boss, ${thread.appName} does not support direct background replies on this notification from ${thread.sender}."
+            )
         }
 
         val pm = context.packageManager

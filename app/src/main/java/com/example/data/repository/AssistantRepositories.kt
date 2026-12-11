@@ -4,11 +4,13 @@ import com.example.data.local.dao.CallSummaryDao
 import com.example.data.local.dao.ChatDao
 import com.example.data.local.dao.NotificationDao
 import com.example.data.local.dao.PrivacyAuditDao
+import com.example.data.local.dao.ScheduledReminderDao
 import com.example.data.local.dao.VoiceProfileDao
 import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
+import com.example.data.local.entity.ScheduledReminderEntity
 import com.example.data.local.entity.VoiceProfileEntity
 import com.example.security.NexorCryptoManager
 import kotlinx.coroutines.flow.Flow
@@ -337,4 +339,102 @@ class CallSummaryRepository(
 private fun NexorCryptoManager.decryptOrEncryptClean(crypto: NexorCryptoManager, plain: String): String =
     crypto.encrypt(plain.trim())
 
+class AlarmReminderRepository(
+    private val dao: ScheduledReminderDao,
+    private val cryptoManager: NexorCryptoManager = NexorCryptoManager()
+) {
+    private fun ScheduledReminderEntity.decrypted(): ScheduledReminderEntity =
+        copy(title = cryptoManager.decrypt(title))
 
+    val allRemindersFlow: Flow<List<ScheduledReminderEntity>> = dao.getAllFlow().map { list ->
+        list.map { it.decrypted() }
+    }
+
+    suspend fun getAllSnapshot(): List<ScheduledReminderEntity> =
+        dao.getAllSnapshot().map { it.decrypted() }
+
+    suspend fun getEnabledUpcoming(minTimeMs: Long = System.currentTimeMillis() - 60_000L): List<ScheduledReminderEntity> =
+        dao.getEnabledUpcoming(minTimeMs).map { it.decrypted() }
+
+    suspend fun getById(id: Long): ScheduledReminderEntity? =
+        dao.getById(id)?.decrypted()
+
+    suspend fun create(
+        title: String,
+        kind: String,
+        triggerAtMillis: Long,
+        repeatDaysCsv: String = ""
+    ): ScheduledReminderEntity {
+        val cleanTitle = title.trim().ifBlank {
+            if (kind == "ALARM") "NEXOR Alarm" else "NEXOR Reminder"
+        }
+        val requestCode = ((System.currentTimeMillis() % Int.MAX_VALUE).toInt()).coerceAtLeast(10_000)
+        val rawEntity = ScheduledReminderEntity(
+            title = cryptoManager.encrypt(cleanTitle),
+            kind = if (kind.uppercase() == "ALARM") "ALARM" else "REMINDER",
+            triggerAtMillis = triggerAtMillis,
+            repeatDaysCsv = repeatDaysCsv.trim(),
+            isEnabled = true,
+            isSnoozed = false,
+            isFired = false,
+            timezoneId = java.util.TimeZone.getDefault().id,
+            requestCode = requestCode
+        )
+        val insertedId = dao.insert(rawEntity)
+        val finalReqCode = (insertedId.toInt() + 30_000).coerceAtLeast(10_000)
+        val updatedRaw = rawEntity.copy(id = insertedId, requestCode = finalReqCode)
+        dao.update(updatedRaw)
+        return updatedRaw.copy(title = cleanTitle)
+    }
+
+    suspend fun setEnabled(id: Long, enabled: Boolean): ScheduledReminderEntity? {
+        val existingRaw = dao.getById(id) ?: return null
+        val updated = existingRaw.copy(
+            isEnabled = enabled,
+            isFired = if (enabled) false else existingRaw.isFired,
+            isSnoozed = if (!enabled) false else existingRaw.isSnoozed
+        )
+        dao.update(updated)
+        return updated.decrypted()
+    }
+
+    suspend fun markSnoozed(id: Long, newTriggerAtMillis: Long): ScheduledReminderEntity? {
+        val existingRaw = dao.getById(id) ?: return null
+        val updated = existingRaw.copy(
+            triggerAtMillis = newTriggerAtMillis,
+            isEnabled = true,
+            isSnoozed = true,
+            isFired = false
+        )
+        dao.update(updated)
+        return updated.decrypted()
+    }
+
+    suspend fun markFired(id: Long, nextRepeatTriggerAtMillis: Long? = null): ScheduledReminderEntity? {
+        val existingRaw = dao.getById(id) ?: return null
+        val updated = if (nextRepeatTriggerAtMillis != null && existingRaw.repeatDaysCsv.isNotBlank()) {
+            existingRaw.copy(
+                triggerAtMillis = nextRepeatTriggerAtMillis,
+                isEnabled = true,
+                isSnoozed = false,
+                isFired = false
+            )
+        } else {
+            existingRaw.copy(
+                isEnabled = false,
+                isSnoozed = false,
+                isFired = true
+            )
+        }
+        dao.update(updated)
+        return updated.decrypted()
+    }
+
+    suspend fun deleteById(id: Long) {
+        dao.deleteById(id)
+    }
+
+    suspend fun clearAll() {
+        dao.clearAll()
+    }
+}

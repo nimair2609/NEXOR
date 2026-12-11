@@ -1,5 +1,6 @@
 package com.example.engine.adapter
 
+import android.content.Context
 import com.example.data.repository.NotificationRepository
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
@@ -13,7 +14,8 @@ import com.example.engine.task.VerificationOutcome
 class MessagingNotificationAdapter(
     private val phoneControl: PhoneControlEngine,
     private val whatsAppController: WhatsAppController,
-    private val notificationRepository: NotificationRepository? = null
+    private val notificationRepository: NotificationRepository? = null,
+    private val androidContext: Context? = null
 ) : ExecutionAdapter {
 
     override val adapterName: String = "MessagingNotificationAdapter"
@@ -34,7 +36,10 @@ class MessagingNotificationAdapter(
                     )
                 }
                 val tone = WhatsAppReplyTone.fromString(params["tone"])
-                val draft = whatsAppController.prepareDraft(recipient, text, tone)
+                val notifKey = params["notificationKey"]?.trim()?.takeIf { it.isNotBlank() }
+                val draft = whatsAppController.prepareDraft(recipient, text, tone).let {
+                    if (notifKey != null) it.copy(notificationKey = notifKey) else it
+                }
                 val outcome = whatsAppController.dispatchConfirmedMessage(draft)
                 AdapterExecutionOutput(
                     dispatched = outcome.dispatched,
@@ -43,6 +48,40 @@ class MessagingNotificationAdapter(
                     outputData = mapOf(
                         "recipient" to draft.recipient,
                         "usedInlineRemoteInput" to outcome.usedInlineRemoteInput.toString()
+                    )
+                )
+            }
+
+            "notifications.reply_active" -> {
+                val activeCtx = com.example.engine.control.NotificationAssistantEngine.activeContext.value
+                val recipient = (params["recipient"] ?: params["sender"] ?: activeCtx?.sender).orEmpty().trim()
+                val text = (params["message"] ?: params["text"]).orEmpty().trim()
+                val notifKey = (params["notificationKey"] ?: activeCtx?.notificationKey)?.trim()
+                if (recipient.isBlank() || text.isBlank()) {
+                    return AdapterExecutionOutput(
+                        dispatched = false,
+                        message = "Boss, tell me who to reply to and what message to send."
+                    )
+                }
+                val appCtx = androidContext
+                    ?: return AdapterExecutionOutput(
+                        dispatched = false,
+                        message = "Boss, notification reply context is unavailable right now."
+                    )
+                val result = com.example.engine.control.NotificationAssistantEngine.dispatchRemoteInputReply(
+                    context = appCtx,
+                    notificationKey = notifKey,
+                    senderQuery = recipient,
+                    replyText = text
+                )
+                AdapterExecutionOutput(
+                    dispatched = result.sent,
+                    isManualHandoff = false,
+                    message = result.summary,
+                    outputData = mapOf(
+                        "recipient" to recipient,
+                        "usedInlineRemoteInput" to result.supportsDirectReply.toString(),
+                        "verifiedCallback" to result.verifiedByPendingIntentCallback.toString()
                     )
                 )
             }

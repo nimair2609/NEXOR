@@ -22,16 +22,30 @@ class NexorBootReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context?, intent: Intent?) {
-        if (context == null || intent?.action != Intent.ACTION_BOOT_COMPLETED) return
-
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            Log.d(TAG, "RECORD_AUDIO not granted on boot; skipping service start.")
-            return
-        }
+        val action = intent?.action ?: return
+        if (context == null) return
+        val supported = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED
+        )
+        if (action !in supported) return
 
         val app = context.applicationContext as? NexorApplication ?: return
+        val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                // Always reschedule persisted exact alarms & reminders regardless of RECORD_AUDIO grant
+                val rescheduled = app.nexorAlarmScheduler.rescheduleAllEnabled(app.alarmReminderRepository)
+                Log.d(TAG, "Rescheduled $rescheduled enabled alarm/reminder(s) on $action.")
+
+                if (action != Intent.ACTION_BOOT_COMPLETED) return@launch
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    Log.d(TAG, "RECORD_AUDIO not granted on boot; skipping voice service start.")
+                    return@launch
+                }
+
                 val settings = app.preferencesRepository.settingsFlow.first()
                 if (!settings.wakeWordEnabled || settings.emergencyMicMute) return@launch
 
@@ -51,7 +65,7 @@ class NexorBootReceiver : BroadcastReceiver() {
                 }
 
                 val serviceIntent = Intent(context, NexorVoiceService::class.java).apply {
-                    action = NexorVoiceService.ACTION_START
+                    this.action = NexorVoiceService.ACTION_START
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(serviceIntent)
@@ -59,7 +73,9 @@ class NexorBootReceiver : BroadcastReceiver() {
                     context.startService(serviceIntent)
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to handle NexorVoiceService on boot", e)
+                Log.w(TAG, "Failed to handle $action in NexorBootReceiver", e)
+            } finally {
+                pendingResult.finish()
             }
         }
     }

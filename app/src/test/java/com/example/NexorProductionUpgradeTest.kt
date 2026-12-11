@@ -281,7 +281,8 @@ class NexorProductionUpgradeTest {
                 NexorDatabase.MIGRATION_2_3,
                 NexorDatabase.MIGRATION_3_4,
                 NexorDatabase.MIGRATION_4_5,
-                NexorDatabase.MIGRATION_5_6
+                NexorDatabase.MIGRATION_5_6,
+                NexorDatabase.MIGRATION_6_7
             )
             .allowMainThreadQueries()
             .build()

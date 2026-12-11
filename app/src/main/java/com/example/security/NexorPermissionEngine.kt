@@ -3,6 +3,7 @@ package com.example.security
 import android.Manifest
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
 import android.content.Context
@@ -59,7 +60,9 @@ data class PermissionSnapshot(
     val isCameraGranted: Boolean = false,
     val isReadPhoneStateGranted: Boolean = false,
     val isAnswerPhoneCallsGranted: Boolean = false,
-    val isBatteryOptimizedIgnored: Boolean = false
+    val isBatteryOptimizedIgnored: Boolean = false,
+    val isExactAlarmsGranted: Boolean = false,
+    val isMediaAudioGranted: Boolean = false
 ) {
     fun itemFor(id: String): PermissionAuditItem? = items.firstOrNull { it.id == id }
 }
@@ -81,6 +84,8 @@ object NexorPermissionEngine {
     const val PERM_READ_PHONE_STATE = "read_phone_state"
     const val PERM_ANSWER_PHONE_CALLS = "answer_phone_calls"
     const val PERM_BATTERY_EXEMPTION = "battery_optimization"
+    const val PERM_EXACT_ALARMS = "exact_alarms"
+    const val PERM_MEDIA_AUDIO = "read_media_audio"
 
     private const val OPSTR_ACCESS_RESTRICTED_SETTINGS = "android:access_restricted_settings"
     private val TRUSTED_STORE_INSTALLERS = setOf(
@@ -216,6 +221,28 @@ object NexorPermissionEngine {
         }
         val batteryState = if (batteryIgnored) PermissionState.GRANTED else PermissionState.NOT_GRANTED
 
+        val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val exactAlarmsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                alarmManager?.canScheduleExactAlarms() == true
+            } catch (_: Exception) {
+                false
+            }
+        } else {
+            true
+        }
+        val exactAlarmsState = if (exactAlarmsGranted) PermissionState.GRANTED else PermissionState.NOT_GRANTED
+
+        val mediaAudioEval = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            evalRuntimePermission(appContext, pm, userManager, Manifest.permission.READ_MEDIA_AUDIO)
+        } else {
+            RuntimeEval(
+                PermissionState.GRANTED,
+                null,
+                "Audio picker supported without broad storage permission below Android 13"
+            )
+        }
+
         val items = listOf(
             PermissionAuditItem(
                 id = PERM_DEFAULT_DIALER,
@@ -324,6 +351,31 @@ object NexorPermissionEngine {
                     "Optimized by OS/ColorOS — tap Open Settings to allow background activity"
                 },
                 lastVerifiedTimestampMs = nowMs
+            ),
+            PermissionAuditItem(
+                id = PERM_EXACT_ALARMS,
+                title = "Exact Alarms & Reminders (SCHEDULE_EXACT_ALARM)",
+                purpose = "Fires scheduled alarms and reminders on the exact minute even in Doze mode.",
+                state = exactAlarmsState,
+                diagnosticDetail = if (exactAlarmsGranted) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        "Granted — canScheduleExactAlarms() = true"
+                    } else {
+                        "Auto-granted below Android 12"
+                    }
+                } else {
+                    "Not granted — tap Open Settings to allow Alarms & Reminders for NEXOR"
+                },
+                lastVerifiedTimestampMs = nowMs
+            ),
+            PermissionAuditItem(
+                id = PERM_MEDIA_AUDIO,
+                title = "Music & Local Audio (READ_MEDIA_AUDIO)",
+                purpose = "Indexes on-device audio tracks in MediaStore so ExoPlayer can play local music by title or artist.",
+                state = mediaAudioEval.state,
+                restrictedReason = mediaAudioEval.restrictedReason,
+                diagnosticDetail = mediaAudioEval.detail,
+                lastVerifiedTimestampMs = nowMs
             )
         )
 
@@ -350,7 +402,9 @@ object NexorPermissionEngine {
             isCameraGranted = cameraEval.state == PermissionState.GRANTED,
             isReadPhoneStateGranted = phoneStateEval.state == PermissionState.GRANTED,
             isAnswerPhoneCallsGranted = answerCallsEval.state == PermissionState.GRANTED,
-            isBatteryOptimizedIgnored = batteryIgnored
+            isBatteryOptimizedIgnored = batteryIgnored,
+            isExactAlarmsGranted = exactAlarmsGranted,
+            isMediaAudioGranted = mediaAudioEval.state == PermissionState.GRANTED
         )
     }
 
@@ -503,6 +557,18 @@ object NexorPermissionEngine {
         return createAppInfoSettingsIntent(context)
     }
 
+    fun createExactAlarmSettingsIntent(context: Context): Intent {
+        val pm = context.packageManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(pm) != null) return intent
+        }
+        return createAppInfoSettingsIntent(context)
+    }
+
     fun createSettingsIntentForItem(
         context: Context,
         itemId: String,
@@ -513,6 +579,7 @@ object NexorPermissionEngine {
             PERM_NOTIFICATION_LISTENER -> createNotificationListenerSettingsIntent(context)
             PERM_ACCESSIBILITY -> createAccessibilitySettingsIntent(context)
             PERM_BATTERY_EXEMPTION -> createBatteryOptimizationIntent(context)
+            PERM_EXACT_ALARMS -> createExactAlarmSettingsIntent(context)
             else -> createAppInfoSettingsIntent(context)
         }
     }

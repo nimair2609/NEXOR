@@ -12,6 +12,7 @@ import com.example.data.local.entity.MemoryEntity
 import com.example.data.local.entity.NoteEntity
 import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
+import com.example.data.local.entity.ScheduledReminderEntity
 import com.example.data.local.entity.TaskHistoryEntity
 import com.example.data.local.entity.TaskStepAuditEntity
 import com.example.data.local.entity.VoiceProfileEntity
@@ -200,4 +201,29 @@ interface TaskHistoryDao {
     suspend fun clearAllTasks()
 }
 
+@Dao
+interface ScheduledReminderDao {
+    @Query("SELECT * FROM scheduled_reminders ORDER BY isEnabled DESC, triggerAtMillis ASC")
+    fun getAllFlow(): Flow<List<ScheduledReminderEntity>>
 
+    @Query("SELECT * FROM scheduled_reminders ORDER BY isEnabled DESC, triggerAtMillis ASC")
+    suspend fun getAllSnapshot(): List<ScheduledReminderEntity>
+
+    @Query("SELECT * FROM scheduled_reminders WHERE isEnabled = 1 AND triggerAtMillis >= :minTimeMs ORDER BY triggerAtMillis ASC")
+    suspend fun getEnabledUpcoming(minTimeMs: Long): List<ScheduledReminderEntity>
+
+    @Query("SELECT * FROM scheduled_reminders WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): ScheduledReminderEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entity: ScheduledReminderEntity): Long
+
+    @Update
+    suspend fun update(entity: ScheduledReminderEntity)
+
+    @Query("DELETE FROM scheduled_reminders WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM scheduled_reminders")
+    suspend fun clearAll()
+}

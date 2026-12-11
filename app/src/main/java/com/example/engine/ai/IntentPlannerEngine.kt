@@ -1,5 +1,7 @@
 package com.example.engine.ai
 
+import com.example.alarm.NaturalTimeParser
+import com.example.alarm.TimeParseResult
 import com.example.data.local.entity.MemoryEntity
 import com.example.data.repository.MemoryRepository
 import com.example.engine.control.WhatsAppReplyTone
@@ -198,6 +200,9 @@ class IntentPlannerEngine(
                 }
             }
         }
+
+        // 3b. Persistent Alarms & Reminders (EN / Hindi / Hinglish + ambiguity clarification)
+        planAlarmOrReminderDecision(clean, lower, lang)?.let { return it }
 
         // 4. Single-step new / expanded universal phone operator clauses
         val singleStep = parseSingleClauseToStep(
@@ -522,6 +527,124 @@ class IntentPlannerEngine(
         }
 
         return null
+    }
+
+    private fun planAlarmOrReminderDecision(
+        clean: String,
+        lower: String,
+        lang: String
+    ): PlannerDecision? {
+        if (lower.contains("show alarm") || lower.contains("list alarm") || lower.contains("my alarms") ||
+            lower.contains("alarm dikhao") || lower.contains("alarms batao")
+        ) {
+            return PlannerDecision.PlanReady(
+                singleStepPlan(clean, lang, "List scheduled alarms", "alarm.list", "List alarms")
+            )
+        }
+        if (lower.contains("cancel alarm") || lower.contains("delete alarm") || lower.contains("turn off alarm") ||
+            lower.contains("alarm band") || lower.contains("alarm hatao")
+        ) {
+            val query = clean.replace(Regex("^(?:cancel|delete|remove|turn\\s+off)\\s+(?:the\\s+)?(?:my\\s+)?alarms?\\s*", RegexOption.IGNORE_CASE), "").trim()
+            return PlannerDecision.PlanReady(
+                singleStepPlan(clean, lang, "Cancel alarm", "alarm.cancel", "Cancel alarm", mapOf("query" to query))
+            )
+        }
+        if (lower.contains("snooze alarm") || lower.contains("alarm snooze")) {
+            return PlannerDecision.PlanReady(
+                singleStepPlan(clean, lang, "Snooze alarm 10 minutes", "alarm.snooze", "Snooze alarm", mapOf("minutes" to "10"))
+            )
+        }
+        if (lower.contains("list reminder") || lower.contains("show reminder") || lower.contains("my reminders") ||
+            lower.contains("reminder dikhao") || lower.contains("reminders batao")
+        ) {
+            return PlannerDecision.PlanReady(
+                singleStepPlan(clean, lang, "List scheduled reminders", "reminder.list", "List reminders")
+            )
+        }
+        if (lower.startsWith("delete reminder") || lower.startsWith("cancel reminder") || lower.startsWith("remove reminder")) {
+            val q = clean.replace(Regex("^(?:delete|cancel|remove)\\s+(?:the\\s+)?(?:my\\s+)?reminders?\\s*", RegexOption.IGNORE_CASE), "").trim()
+            return PlannerDecision.PlanReady(
+                singleStepPlan(clean, lang, "Delete reminder", "reminder.delete", "Delete reminder", mapOf("query" to q))
+            )
+        }
+
+        val isAlarmReq = (lower.contains("set") || lower.contains("lagao") || lower.contains("wake me") || lower.contains("uthana")) &&
+            (lower.contains("alarm") || lower.contains("wake me"))
+        if (isAlarmReq) {
+            return when (val parsed = NaturalTimeParser.parse(clean, isAlarm = true)) {
+                is TimeParseResult.Parsed -> PlannerDecision.PlanReady(
+                    singleStepPlan(
+                        clean,
+                        lang,
+                        "Set alarm for ${parsed.exactTimeDescription}",
+                        "alarm.set",
+                        "Set alarm (${parsed.exactTimeDescription})",
+                        mapOf(
+                            "hour" to parsed.hour24.toString(),
+                            "minute" to parsed.minute.toString(),
+                            "triggerAtMillis" to parsed.triggerAtMillis.toString(),
+                            "repeatDaysCsv" to parsed.repeatDaysCsv,
+                            "timeHint" to clean,
+                            "label" to "NEXOR Alarm"
+                        )
+                    )
+                )
+                is TimeParseResult.NeedsClarification -> PlannerDecision.ClarificationNeeded(
+                    request = TaskClarificationRequest(
+                        question = parsed.question,
+                        slotName = parsed.slotName,
+                        targetStepId = "ALARM::$clean"
+                    ),
+                    speechResponse = parsed.question
+                )
+                TimeParseResult.Unparsed -> null
+            }
+        }
+
+        val isReminderReq = lower.startsWith("remind me") || lower.contains("yaad dila") ||
+            lower.startsWith("set a reminder") || lower.startsWith("create a reminder") ||
+            lower.startsWith("set reminder")
+        if (isReminderReq) {
+            val title = extractReminderTitle(clean)
+            return when (val parsed = NaturalTimeParser.parse(clean, isAlarm = false)) {
+                is TimeParseResult.Parsed -> PlannerDecision.PlanReady(
+                    singleStepPlan(
+                        clean,
+                        lang,
+                        "Schedule reminder \"$title\"",
+                        "reminder.create",
+                        "Reminder: $title",
+                        mapOf(
+                            "title" to title,
+                            "timeHint" to clean,
+                            "triggerAtMillis" to parsed.triggerAtMillis.toString(),
+                            "repeatDaysCsv" to parsed.repeatDaysCsv
+                        )
+                    )
+                )
+                is TimeParseResult.NeedsClarification -> PlannerDecision.ClarificationNeeded(
+                    request = TaskClarificationRequest(
+                        question = parsed.question,
+                        slotName = parsed.slotName,
+                        targetStepId = "REMINDER::$title"
+                    ),
+                    speechResponse = parsed.question
+                )
+                TimeParseResult.Unparsed -> null
+            }
+        }
+        return null
+    }
+
+    private fun extractReminderTitle(raw: String): String {
+        return raw
+            .replace(Regex("^(?:please\\s+)?(?:remind\\s+me\\s+to|set\\s+(?:a\\s+)?reminder\\s+(?:to|for)|create\\s+(?:a\\s+)?reminder\\s+(?:to|for))\\s*", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:in|after)\\s+\\d{1,3}\\s*(?:mins?|minutes?|hrs?|hours?|secs?|seconds?).*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:tomorrow|kal|tonight|today|aaj)\\b.*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+(?:at|for)\\s+\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)?\\b.*$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*(?:yaad\\s+dilana|yaad\\s+dila\\s+dena)\\s*$", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { "NEXOR Reminder" }
     }
 
     private fun parseAlarmHourMinute(lower: String): Pair<Int, Int>? {

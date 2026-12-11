@@ -5,9 +5,13 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.alarm.NaturalTimeParser
+import com.example.alarm.NexorAlarmScheduler
+import com.example.alarm.TimeParseResult
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
+import com.example.data.repository.AlarmReminderRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NexorPreferencesRepository
@@ -29,9 +33,11 @@ import com.example.data.model.ProactivePromptItem
 import com.example.engine.adapter.CapabilityCatalog
 import com.example.engine.companion.EmotionalMentorEngine
 import com.example.engine.companion.ProactiveCompanionEngine
+import com.example.engine.control.NotificationAssistantEngine
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.control.WhatsAppController
 import com.example.engine.control.WhatsAppMessageDraft
+import com.example.engine.control.WhatsAppNotificationCache
 import com.example.engine.control.WhatsAppReplyAssistant
 import com.example.engine.control.WhatsAppReplyTone
 import com.example.engine.control.action.ActionEngines
@@ -48,6 +54,7 @@ import com.example.engine.task.TaskHistoryRepository
 import com.example.engine.task.TaskPlan
 import com.example.engine.task.TaskProgress
 import com.example.engine.task.TaskResult
+import com.example.engine.task.TaskStep
 import com.example.data.repository.NexorSettings
 import com.example.engine.voice.AudioFeatures
 import com.example.engine.voice.ElevenLabsTtsEngine
@@ -56,6 +63,7 @@ import com.example.engine.voice.SpeakerVerifier
 import com.example.engine.voice.SpeechRecognitionManager
 import com.example.engine.voice.TextToSpeechManager
 import com.example.engine.voice.WakeWordDetector
+import com.example.media.MusicPlayerController
 import com.example.security.NexorCryptoManager
 import com.example.telecom.CallManager
 import kotlinx.coroutines.CancellationException
@@ -84,7 +92,10 @@ class NexorOrchestrator(
     val internetSearchEngine: InternetSearchEngine = InternetSearchEngine(),
     private val privacyAuditRepository: PrivacyAuditRepository? = null,
     private val taskHistoryRepository: TaskHistoryRepository? = null,
-    private val callManager: CallManager? = null
+    private val callManager: CallManager? = null,
+    private val musicPlayerController: MusicPlayerController? = null,
+    private val alarmReminderRepository: AlarmReminderRepository? = null,
+    private val nexorAlarmScheduler: NexorAlarmScheduler? = null
 ) {
     private val TAG = "NexorOrchestrator"
 
@@ -121,7 +132,10 @@ class NexorOrchestrator(
             notificationRepository = notificationRepository,
             internetSearchEngine = internetSearchEngine,
             preferencesRepository = preferencesRepository,
-            callManager = callManager
+            callManager = callManager,
+            musicPlayerController = musicPlayerController,
+            alarmReminderRepository = alarmReminderRepository,
+            nexorAlarmScheduler = nexorAlarmScheduler
         )
     }
     val approvalEngine = ApprovalEngine()
@@ -188,6 +202,15 @@ class NexorOrchestrator(
     @Volatile
     private var pendingWakeWordVerification: Boolean = false
 
+    @Volatile
+    private var isInCallMode: Boolean = false
+
+    @Volatile
+    private var receptionistListenIntercept: ((String) -> Unit)? = null
+
+    @Volatile
+    private var pendingBusyModeOffer: Boolean = false
+
     private fun hasRecordAudioPermission(): Boolean {
         return ContextCompat.checkSelfPermission(
             context,
@@ -241,6 +264,17 @@ class NexorOrchestrator(
                     Log.d(TAG, "Ignoring final recognition result for stale session $sessId")
                     return@SpeechRecognitionManager
                 }
+                val intercept = receptionistListenIntercept
+                if (intercept != null) {
+                    receptionistListenIntercept = null
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.IDLE,
+                        isMicActive = false,
+                        statusMessage = "Call turn captured"
+                    )
+                    intercept(text)
+                    return@SpeechRecognitionManager
+                }
                 if (_assistantStatus.value.visualState == AssistantVisualState.SPEAKING || isAnyTtsSpeaking()) {
                     Log.d(TAG, "Ignoring final recognition result during active SPEAKING state to prevent echo")
                     return@SpeechRecognitionManager
@@ -250,6 +284,16 @@ class NexorOrchestrator(
             onError = { _, errorMsg, sessId ->
                 _audioWaveRms.value = 0f
                 if (sessId != currentSessionId) return@SpeechRecognitionManager
+                val intercept = receptionistListenIntercept
+                if (intercept != null) {
+                    receptionistListenIntercept = null
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.IDLE,
+                        isMicActive = false
+                    )
+                    intercept("")
+                    return@SpeechRecognitionManager
+                }
                 val wasWakeVerify = pendingWakeWordVerification
                 pendingWakeWordVerification = false
                 Log.w(TAG, "SpeechRecognizer reported error: $errorMsg for session $sessId (wakeVerify=$wasWakeVerify)")
@@ -318,6 +362,47 @@ class NexorOrchestrator(
                 liteRtLmEngine.initialize(existing)
             }
         }
+
+        // Module 4: Pause WakeWordDetector cleanly when Telecom/VoIP calls are active
+        scope.launch {
+            callManager?.uiState?.collect { callUi ->
+                val inCall = callUi.primaryCall != null || callUi.calls.isNotEmpty()
+                val wasInCall = isInCallMode
+                isInCallMode = inCall
+                if (inCall && !wasInCall) {
+                    waitingTransitionJob?.cancel()
+                    pauseWakeWordListening()
+                    speechRecognizer?.stopListening()
+                    _assistantStatus.value = _assistantStatus.value.copy(
+                        visualState = AssistantVisualState.IDLE,
+                        isMicActive = false,
+                        statusMessage = "Call active • Wake-word paused"
+                    )
+                } else if (!inCall && wasInCall) {
+                    resumeWakeWordListening()
+                }
+            }
+        }
+
+        // Module 1: Real-time Notification Voice Announcement Flow
+        scope.launch {
+            NotificationAssistantEngine.incomingEvents.collect { event ->
+                val settings = preferencesRepository.settingsFlow.first()
+                val decision = NotificationAssistantEngine.evaluateAnnouncementPolicy(context, event, settings)
+                if (!decision.shouldAnnounce) return@collect
+                if (isInCallMode || isAnyTtsSpeaking() ||
+                    _assistantStatus.value.visualState == AssistantVisualState.LISTENING ||
+                    _assistantStatus.value.visualState == AssistantVisualState.SPEAKING
+                ) {
+                    return@collect
+                }
+                contextManager.recordWhatsAppThread(
+                    sender = event.sender,
+                    incomingContext = "${event.appName}: ${event.messageText}"
+                )
+                speakAndDisplayResponse(decision.announcementText, "NOTIFICATION_ANNOUNCE")
+            }
+        }
     }
 
     private fun handleWakeWordTrigger(phrase: String, features: AudioFeatures) {
@@ -349,7 +434,7 @@ class NexorOrchestrator(
             }
 
             waitingTransitionJob?.cancel()
-            pauseWakeWordListening()
+            wakeWordDetector?.stopListeningAndAwaitRelease()
             ttsManager?.stop()
             elevenLabsTts.stop()
             sarvamTts.stop()
@@ -389,7 +474,7 @@ class NexorOrchestrator(
             if (settings.emergencyMicMute) return@launch
 
             waitingTransitionJob?.cancel()
-            pauseWakeWordListening()
+            wakeWordDetector?.stopListeningAndAwaitRelease()
             ttsManager?.stop()
             elevenLabsTts.stop()
             sarvamTts.stop()
@@ -403,6 +488,41 @@ class NexorOrchestrator(
                 isTtsPaused = false,
                 ttsPlaybackState = "IDLE",
                 statusMessage = "Listening…",
+                currentSessionId = newSession
+            )
+            speechRecognizer?.startListening(newSession, resolveSttLanguage(settings))
+        }
+    }
+
+    /**
+     * One-shot SpeechRecognizer turn dedicated to CallReceptionistController for two-way VoIP turns.
+     */
+    fun listenOnceForReceptionist(onResult: (String) -> Unit) {
+        scope.launch(Dispatchers.Main) {
+            if (!hasRecordAudioPermission()) {
+                onResult("")
+                return@launch
+            }
+            val settings = preferencesRepository.settingsFlow.first()
+            if (settings.emergencyMicMute) {
+                onResult("")
+                return@launch
+            }
+            waitingTransitionJob?.cancel()
+            wakeWordDetector?.stopListeningAndAwaitRelease()
+            ttsManager?.stop()
+            elevenLabsTts.stop()
+            sarvamTts.stop()
+            pendingWakeWordVerification = false
+            receptionistListenIntercept = onResult
+            val newSession = nextSessionId()
+            _assistantStatus.value = _assistantStatus.value.copy(
+                visualState = AssistantVisualState.LISTENING,
+                isMicActive = true,
+                isTtsSpeaking = false,
+                isTtsPaused = false,
+                ttsPlaybackState = "IDLE",
+                statusMessage = "Listening for caller response…",
                 currentSessionId = newSession
             )
             speechRecognizer?.startListening(newSession, resolveSttLanguage(settings))
@@ -680,6 +800,11 @@ class NexorOrchestrator(
                 return@launch
             }
 
+            // 1b-3. Contextual Real-Time Notification Voice Actions & Multi-turn "I'm busy" workflow
+            if (handleNotificationVoiceOrBusyFlow(cleanCommand, settings)) {
+                return@launch
+            }
+
             // 1c. Resolve short-term contextual references ("that app", "call him", "reply to him")
             var resolvedCommand = contextManager.resolveReferences(cleanCommand)
             val lowerResolved = resolvedCommand.lowercase(Locale.ROOT)
@@ -696,6 +821,19 @@ class NexorOrchestrator(
             val memories = memoryRepository.getMemoriesSnapshot()
             when (val plannerDecision = intentPlanner.planOffline(resolvedCommand, memories)) {
                 is PlannerDecision.ClarificationNeeded -> {
+                    val tag = plannerDecision.request.targetStepId.orEmpty()
+                    if (tag.startsWith("ALARM::") || tag.startsWith("REMINDER::")) {
+                        val kind = tag.substringBefore("::")
+                        val title = tag.substringAfter("::")
+                        contextManager.setClarification(
+                            PendingClarification.AlarmOrReminderTime(
+                                kind = kind,
+                                title = title,
+                                originalUtterance = cleanCommand,
+                                slotName = plannerDecision.request.slotName
+                            )
+                        )
+                    }
                     _assistantStatus.value = _assistantStatus.value.copy(
                         lastInferenceLatencyMs = System.currentTimeMillis() - startTime,
                         lastActionId = "TASK_CLARIFICATION",
@@ -1323,7 +1461,218 @@ class NexorOrchestrator(
                 }
                 return true
             }
+
+            is PendingClarification.AlarmOrReminderTime -> {
+                if (contextManager.classifyYesNo(userReply) == ClarificationDecision.NEGATIVE) {
+                    contextManager.clearClarification()
+                    speakAndDisplayResponse("Cancelled that ${clarification.kind.lowercase()}, Boss.", "CANCELLED")
+                    return true
+                }
+                val combinedPrompt = "${clarification.originalUtterance} ${userReply.trim()}".trim()
+                val parsed = NaturalTimeParser.parse(combinedPrompt, isAlarm = clarification.kind == "ALARM")
+                    .let { if (it is TimeParseResult.Parsed) it else NaturalTimeParser.parse(userReply, isAlarm = clarification.kind == "ALARM") }
+                if (parsed is TimeParseResult.Parsed) {
+                    contextManager.clearClarification()
+                    val capId = if (clarification.kind == "ALARM") "alarm.set" else "reminder.create"
+                    val title = if (clarification.kind == "ALARM") "NEXOR Alarm" else clarification.title
+                    val plan = TaskPlan(
+                        originalRequest = combinedPrompt,
+                        detectedLanguage = intentPlanner.detectLanguage(combinedPrompt),
+                        summary = "${if (clarification.kind == "ALARM") "Set alarm" else "Create reminder"} for ${parsed.exactTimeDescription}",
+                        steps = listOf(
+                            TaskStep(
+                                stepId = "step_1",
+                                capabilityId = capId,
+                                title = title,
+                                inputParams = mapOf(
+                                    "title" to title,
+                                    "label" to title,
+                                    "hour" to parsed.hour24.toString(),
+                                    "minute" to parsed.minute.toString(),
+                                    "triggerAtMillis" to parsed.triggerAtMillis.toString(),
+                                    "repeatDaysCsv" to parsed.repeatDaysCsv,
+                                    "timeHint" to combinedPrompt
+                                )
+                            )
+                        )
+                    )
+                    executePlanAndPublish(plan, settings, System.currentTimeMillis())
+                    return true
+                }
+                contextManager.clearClarification()
+                return false
+            }
         }
+    }
+
+    private suspend fun handleNotificationVoiceOrBusyFlow(
+        cleanCommand: String,
+        settings: NexorSettings
+    ): Boolean {
+        val lower = cleanCommand.lowercase(Locale.ROOT).trim()
+
+        // 1. Follow-up to "You have unread messages — would you like me to handle your messages?"
+        if (pendingBusyModeOffer) {
+            pendingBusyModeOffer = false
+            return when (contextManager.classifyYesNo(cleanCommand)) {
+                ClarificationDecision.AFFIRMATIVE -> {
+                    val liveThreads = WhatsAppNotificationCache.getAllThreads()
+                    val firstThread = liveThreads.firstOrNull()
+                    if (firstThread != null) {
+                        val preview = firstThread.messages.lastOrNull()?.text.orEmpty()
+                        NotificationAssistantEngine.publishIncomingEvent(
+                            com.example.engine.control.IncomingNotificationEvent(
+                                notificationKey = firstThread.notificationKey,
+                                packageName = firstThread.packageName,
+                                appName = firstThread.appName,
+                                sender = firstThread.sender,
+                                conversationTitle = firstThread.conversationTitle,
+                                messageText = preview,
+                                postTime = firstThread.latestTimestamp,
+                                isWhatsApp = firstThread.packageName in setOf("com.whatsapp", "com.whatsapp.w4b"),
+                                isUpdate = false,
+                                canInlineReply = firstThread.canInlineReply
+                            )
+                        )
+                        contextManager.recordWhatsAppThread(sender = firstThread.sender, incomingContext = preview)
+                        speakAndDisplayResponse(
+                            "Boss, newest message is from ${firstThread.sender} on ${firstThread.appName}: \"$preview\". Would you like me to reply that you're busy?",
+                            "NOTIFICATION_READ"
+                        )
+                    } else {
+                        val unreadDb = notificationRepository.getUnreadWhatsAppNotifications()
+                        val newest = unreadDb.firstOrNull()
+                        if (newest != null) {
+                            contextManager.recordWhatsAppThread(sender = newest.senderOrTitle, incomingContext = newest.messageContent)
+                            speakAndDisplayResponse(
+                                "Boss, ${newest.appName} message from ${newest.senderOrTitle}: \"${newest.messageContent}\". Would you like me to reply?",
+                                "NOTIFICATION_READ"
+                            )
+                        } else {
+                            speakAndDisplayResponse("Boss, you have no unread notifications right now.", "NOTIFICATION_READ")
+                        }
+                    }
+                    true
+                }
+                ClarificationDecision.NEGATIVE -> {
+                    speakAndDisplayResponse("Got it, Boss. I'll leave your messages untouched.", "BUSY_MODE_DECLINED")
+                    true
+                }
+                ClarificationDecision.ALTERNATIVE -> false
+            }
+        }
+
+        // 2. Multi-turn "I'm busy" notification triage workflow
+        val isPureBusyStatus = lower in setOf(
+            "i'm busy", "im busy", "i am busy", "i'm busy right now", "im busy right now", "i am busy right now", "busy right now"
+        )
+        if (isPureBusyStatus) {
+            val liveCount = WhatsAppNotificationCache.getAllThreads().size
+            val dbUnreadCount = notificationRepository.getUnreadWhatsAppCount()
+            val totalUnread = maxOf(liveCount, dbUnreadCount)
+            if (totalUnread > 0) {
+                pendingBusyModeOffer = true
+                speakAndDisplayResponse(
+                    "Got it, Boss. You have $totalUnread unread message(s) — would you like me to handle your messages?",
+                    "BUSY_MODE_OFFER"
+                )
+                return true
+            }
+        }
+
+        // 3. Contextual follow-ups for an active announced notification
+        val activeNotif = NotificationAssistantEngine.activeContext.value ?: return false
+
+        if (lower.contains("don't disturb") || lower.contains("dont disturb") || lower.contains("do not disturb") ||
+            lower.contains("pause notifications") || lower.contains("stop announcing")
+        ) {
+            preferencesRepository.updateNotificationAssistantSettings(realTimeVoiceAnnounce = false)
+            NotificationAssistantEngine.clearActiveContext()
+            speakAndDisplayResponse(
+                "Okay Boss, I've paused real-time notification announcements. You can turn them back on anytime in Notification Settings.",
+                "NOTIFICATIONS_PAUSED"
+            )
+            return true
+        }
+
+        if (lower in setOf("ignore", "ignore it", "dismiss", "skip", "skip it", "chhodo", "rehne do", "leave it")) {
+            NotificationAssistantEngine.clearActiveContext()
+            speakAndDisplayResponse("Ignored the notification from ${activeNotif.sender}, Boss.", "NOTIFICATION_IGNORED")
+            return true
+        }
+
+        if (lower in setOf("read it", "read that", "read message", "padho", "sunao", "what did they say", "what does it say")) {
+            if (activeNotif.packageName in setOf("com.whatsapp", "com.whatsapp.w4b")) {
+                whatsAppController.markSenderNotificationsRead(activeNotif.sender)
+            }
+            contextManager.recordWhatsAppThread(sender = activeNotif.sender, incomingContext = activeNotif.messageText)
+            speakAndDisplayResponse(
+                "${activeNotif.appName} message from ${activeNotif.sender}: \"${activeNotif.messageText}\". Would you like me to reply?",
+                "NOTIFICATION_READ"
+            )
+            return true
+        }
+
+        if (lower in setOf("reply", "reply to it", "reply to him", "reply to her", "jawab do", "reply karo")) {
+            NotificationAssistantEngine.markAwaitingReplyBody(true)
+            speakAndDisplayResponse(
+                "What should I reply to ${activeNotif.sender} on ${activeNotif.appName}, Boss?",
+                "NOTIFICATION_REPLY_PROMPT"
+            )
+            return true
+        }
+
+        val replyBody: String? = when {
+            activeNotif.awaitingReplyBody -> cleanCommand
+            lower.contains("reply that ") -> cleanCommand.substringAfter("reply that ", "").trim()
+            lower.contains("reply ") && (lower.contains("busy") || lower.contains("later") || lower.contains("call")) ->
+                cleanCommand.replace(Regex("^.*\\breply\\s+(?:that\\s+)?", RegexOption.IGNORE_CASE), "").trim()
+            lower.startsWith("tell him ") -> cleanCommand.removePrefix("tell him ").removePrefix("Tell him ").trim()
+            lower.startsWith("tell her ") -> cleanCommand.removePrefix("tell her ").removePrefix("Tell her ").trim()
+            lower.startsWith("say ") -> cleanCommand.removePrefix("say ").removePrefix("Say ").trim()
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+
+        if (replyBody != null) {
+            NotificationAssistantEngine.setPendingReplyDraft(replyBody)
+            if (settings.confirmSensitiveReplies) {
+                val plan = TaskPlan(
+                    originalRequest = cleanCommand,
+                    detectedLanguage = intentPlanner.detectLanguage(cleanCommand),
+                    summary = "Reply to ${activeNotif.sender} on ${activeNotif.appName}",
+                    steps = listOf(
+                        TaskStep(
+                            stepId = "step_reply",
+                            capabilityId = "notifications.reply_active",
+                            title = "Reply to ${activeNotif.sender}: \"$replyBody\"",
+                            inputParams = mapOf(
+                                "recipient" to activeNotif.sender,
+                                "message" to replyBody,
+                                "notificationKey" to activeNotif.notificationKey
+                            ),
+                            isExternallyVisibleSideEffect = true
+                        )
+                    )
+                )
+                executePlanAndPublish(plan, settings, System.currentTimeMillis())
+            } else {
+                val outcome = NotificationAssistantEngine.dispatchRemoteInputReply(
+                    context = context,
+                    notificationKey = activeNotif.notificationKey,
+                    senderQuery = activeNotif.sender,
+                    replyText = replyBody
+                )
+                NotificationAssistantEngine.clearActiveContext()
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    lastActionId = "notifications.reply_active",
+                    lastActionStatus = if (outcome.sent) "EXECUTED" else "FAILED"
+                )
+                speakAndDisplayResponse(outcome.summary, "NOTIFICATION_REPLY_SENT")
+            }
+            return true
+        }
+
+        return false
     }
 
     private fun createGeminiToolExecutor(): GeminiToolExecutor {
@@ -2202,6 +2551,17 @@ class NexorOrchestrator(
     private fun handleSpeakingFinished() {
         waitingTransitionJob?.cancel()
         waitingTransitionJob = scope.launch(Dispatchers.Main) {
+            if (isInCallMode) {
+                _assistantStatus.value = _assistantStatus.value.copy(
+                    visualState = AssistantVisualState.IDLE,
+                    isTtsSpeaking = false,
+                    isTtsPaused = false,
+                    ttsPlaybackState = "IDLE",
+                    isMicActive = false,
+                    statusMessage = "Call active • Assistant paused"
+                )
+                return@launch
+            }
             val settings = preferencesRepository.settingsFlow.first()
 
             _assistantStatus.value = _assistantStatus.value.copy(
@@ -2213,9 +2573,10 @@ class NexorOrchestrator(
                 statusMessage = if (settings.continuousConversationEnabled) "Waiting for speech…" else "Ready"
             )
 
-            if (settings.continuousConversationEnabled && !settings.emergencyMicMute) {
+            if (settings.continuousConversationEnabled && !settings.emergencyMicMute && !isInCallMode) {
                 delay(550)
-                if (_assistantStatus.value.visualState == AssistantVisualState.WAITING && !settings.emergencyMicMute) {
+                if (_assistantStatus.value.visualState == AssistantVisualState.WAITING && !settings.emergencyMicMute && !isInCallMode) {
+                    wakeWordDetector?.stopListeningAndAwaitRelease()
                     pendingWakeWordVerification = false
                     val newSession = nextSessionId()
                     _assistantStatus.value = _assistantStatus.value.copy(
@@ -2257,7 +2618,7 @@ class NexorOrchestrator(
 
     private fun startWakeWordListening(sensitivity: Float) {
         scope.launch {
-            if (!hasRecordAudioPermission() || isEnrollingVoice) return@launch
+            if (!hasRecordAudioPermission() || isEnrollingVoice || isInCallMode) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
                 if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
@@ -2274,7 +2635,7 @@ class NexorOrchestrator(
 
     private fun resumeWakeWordListening() {
         scope.launch {
-            if (!hasRecordAudioPermission() || isEnrollingVoice) return@launch
+            if (!hasRecordAudioPermission() || isEnrollingVoice || isInCallMode) return@launch
             val settings = preferencesRepository.settingsFlow.first()
             if (!settings.emergencyMicMute && settings.wakeWordEnabled) {
                 if (isAnyTtsSpeaking() || _assistantStatus.value.visualState == AssistantVisualState.SPEAKING) {
@@ -2288,8 +2649,10 @@ class NexorOrchestrator(
     fun shutdown() {
         activeCommandJob?.cancel()
         waitingTransitionJob?.cancel()
+        receptionistListenIntercept = null
         speechRecognizer?.destroy()
         wakeWordDetector?.stopListening()
+        musicPlayerController?.release()
         elevenLabsTts.stop()
         sarvamTts.stop()
         ttsManager?.shutdown()

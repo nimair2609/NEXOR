@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -13,6 +16,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -38,7 +43,25 @@ class SpeechRecognitionManager(
     @Volatile
     private var resultDispatchedForSession: Long = 0L
 
+    @Volatile
+    private var latestPartialText: String = ""
+
+    @Volatile
+    private var currentLanguagePref: String = "en-IN"
+
+    @Volatile
+    private var currentPreferOnDevice: Boolean = false
+
+    @Volatile
+    private var retriedTransientErrorForSession: Boolean = false
+
     private var usingOnDeviceRecognizer = false
+    private var readyWatchdogJob: Job? = null
+    private var sessionWatchdogJob: Job? = null
+
+    private val audioManager: AudioManager? =
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var focusRequest: AudioFocusRequest? = null
 
     init {
         initRecognizer(preferOnDevice = false)
@@ -74,16 +97,110 @@ class SpeechRecognitionManager(
         }
     }
 
+    private fun requestMicAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(true)
+                    .build()
+                focusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioFocus request warning: ${e.message}")
+        }
+    }
+
+    private fun abandonMicAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun startWatchdogs(sessionId: Long) {
+        readyWatchdogJob?.cancel()
+        sessionWatchdogJob?.cancel()
+
+        readyWatchdogJob = scope.launch(Dispatchers.Main) {
+            delay(3800L)
+            if (activeSessionId == sessionId && resultDispatchedForSession != sessionId) {
+                Log.w(TAG, "SpeechRecognizer ready timeout for session $sessionId")
+                handleInternalTimeout(sessionId, "Microphone engine did not become ready in time")
+            }
+        }
+
+        sessionWatchdogJob = scope.launch(Dispatchers.Main) {
+            delay(15_000L)
+            if (activeSessionId == sessionId && resultDispatchedForSession != sessionId) {
+                Log.w(TAG, "SpeechRecognizer session watchdog elapsed for session $sessionId")
+                val recoveredPartial = latestPartialText.trim()
+                if (recoveredPartial.isNotBlank()) {
+                    _isListening.set(false)
+                    resultDispatchedForSession = sessionId
+                    activeSessionId = 0L
+                    abandonMicAudioFocus()
+                    try {
+                        speechRecognizer?.stopListening()
+                    } catch (_: Exception) {
+                    }
+                    onFinalResult(recoveredPartial, sessionId)
+                } else {
+                    handleInternalTimeout(sessionId, "Voice input timed out waiting for speech")
+                }
+            }
+        }
+    }
+
+    private fun cancelWatchdogs() {
+        readyWatchdogJob?.cancel()
+        readyWatchdogJob = null
+        sessionWatchdogJob?.cancel()
+        sessionWatchdogJob = null
+    }
+
+    private fun handleInternalTimeout(sessionId: Long, message: String) {
+        if (activeSessionId != sessionId) return
+        _isListening.set(false)
+        activeSessionId = 0L
+        cancelWatchdogs()
+        abandonMicAudioFocus()
+        try {
+            speechRecognizer?.cancel()
+        } catch (_: Exception) {
+        }
+        onError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT, message, sessionId)
+    }
+
     private fun createListener(): RecognitionListener {
         return object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 val current = activeSessionId
                 if (current == 0L) return
+                readyWatchdogJob?.cancel()
                 _isListening.set(true)
                 scope.launch(Dispatchers.Main) { onReadyForSpeech(current) }
             }
 
             override fun onBeginningOfSpeech() {
+                readyWatchdogJob?.cancel()
                 _isListening.set(true)
             }
 
@@ -101,8 +218,54 @@ class SpeechRecognitionManager(
             override fun onError(error: Int) {
                 val current = activeSessionId
                 _isListening.set(false)
+                cancelWatchdogs()
                 if (current == 0L) {
+                    abandonMicAudioFocus()
                     Log.d(TAG, "Ignoring recognition error $error for stale/inactive session")
+                    return
+                }
+
+                // Recover from transient HAL / busy errors once by resetting recognizer + short backoff
+                val isTransientBusyOrAudio =
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                        error == SpeechRecognizer.ERROR_AUDIO
+                if (isTransientBusyOrAudio && !retriedTransientErrorForSession) {
+                    retriedTransientErrorForSession = true
+                    Log.w(TAG, "Transient SpeechRecognizer error ($error) on session $current; retrying once cleanly")
+                    scope.launch(Dispatchers.Main) {
+                        try {
+                            speechRecognizer?.cancel()
+                            initRecognizer(preferOnDevice = currentPreferOnDevice)
+                            delay(220L)
+                            if (activeSessionId == current) {
+                                startRecognizerInternal(
+                                    sessionId = current,
+                                    languagePreference = currentLanguagePref,
+                                    preferOnDevice = currentPreferOnDevice
+                                )
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Retry failed on session $current: ${e.message}")
+                            activeSessionId = 0L
+                            abandonMicAudioFocus()
+                            onError(error, "Recognition retry failed", current)
+                        }
+                    }
+                    return
+                }
+
+                // If Android emitted NO_MATCH/TIMEOUT while partial text was already captured, preserve it
+                val partialFallback = latestPartialText.trim()
+                if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                    partialFallback.length >= 2 &&
+                    resultDispatchedForSession != current
+                ) {
+                    resultDispatchedForSession = current
+                    activeSessionId = 0L
+                    abandonMicAudioFocus()
+                    scope.launch(Dispatchers.Main) {
+                        onFinalResult(partialFallback, current)
+                    }
                     return
                 }
 
@@ -120,12 +283,15 @@ class SpeechRecognitionManager(
                 }
                 Log.w(TAG, "SpeechRecognizer error for session $current: $msg")
                 activeSessionId = 0L
+                abandonMicAudioFocus()
                 scope.launch(Dispatchers.Main) { onError(error, msg, current) }
             }
 
             override fun onResults(results: Bundle?) {
                 val current = activeSessionId
                 _isListening.set(false)
+                cancelWatchdogs()
+                abandonMicAudioFocus()
                 if (current == 0L || resultDispatchedForSession == current) {
                     Log.d(TAG, "Ignoring results for stale or already dispatched session $current")
                     return
@@ -135,7 +301,8 @@ class SpeechRecognitionManager(
                 activeSessionId = 0L
 
                 val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                val recognizedText = matches?.firstOrNull() ?: ""
+                val recognizedText = matches?.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: latestPartialText.trim()
                 Log.d(TAG, "Recognized speech for session $current: \"$recognizedText\"")
                 scope.launch(Dispatchers.Main) {
                     onFinalResult(recognizedText, current)
@@ -149,6 +316,7 @@ class SpeechRecognitionManager(
                 val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 val partial = matches?.firstOrNull() ?: ""
                 if (partial.isNotBlank()) {
+                    latestPartialText = partial
                     scope.launch(Dispatchers.Main) {
                         onPartialResult(partial, current)
                     }
@@ -174,7 +342,20 @@ class SpeechRecognitionManager(
 
         activeSessionId = sessionId
         resultDispatchedForSession = 0L
+        latestPartialText = ""
+        currentLanguagePref = languagePreference
+        currentPreferOnDevice = preferOnDevice
+        retriedTransientErrorForSession = false
 
+        requestMicAudioFocus()
+        startRecognizerInternal(sessionId, languagePreference, preferOnDevice)
+    }
+
+    private fun startRecognizerInternal(
+        sessionId: Long,
+        languagePreference: String,
+        preferOnDevice: Boolean
+    ) {
         val wantsOnDevice = preferOnDevice && isOnDeviceRecognitionSupported()
         if (speechRecognizer == null || wantsOnDevice != usingOnDeviceRecognizer) {
             initRecognizer(wantsOnDevice)
@@ -197,23 +378,30 @@ class SpeechRecognitionManager(
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
             putExtra("android.speech.extra.EXTRA_ADDITIONAL_LANGUAGES", extraLanguages)
         }
 
         try {
             speechRecognizer?.startListening(intent)
             _isListening.set(true)
+            startWatchdogs(sessionId)
             Log.d(TAG, "SpeechRecognizer started (lang=$resolvedPrimary, onDevice=$usingOnDeviceRecognizer, session=$sessionId)")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start listening for session $sessionId", e)
             _isListening.set(false)
             activeSessionId = 0L
+            cancelWatchdogs()
+            abandonMicAudioFocus()
             onError(-1, e.message ?: "Failed to start listening", sessionId)
         }
     }
 
     fun stopListening() {
         activeSessionId = 0L
+        cancelWatchdogs()
+        abandonMicAudioFocus()
         if (_isListening.getAndSet(false)) {
             try {
                 speechRecognizer?.stopListening()
@@ -226,6 +414,8 @@ class SpeechRecognitionManager(
 
     fun cancel() {
         activeSessionId = 0L
+        cancelWatchdogs()
+        abandonMicAudioFocus()
         _isListening.set(false)
         try {
             speechRecognizer?.cancel()

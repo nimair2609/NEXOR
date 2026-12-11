@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -30,12 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
@@ -103,6 +108,12 @@ fun DeviceDiagnosticsScreen(
     val modelState by viewModel.modelImportState.collectAsState()
     var showFullTrace by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    val runtimePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.verifyPermissionsNow("Device Diagnostics Runtime Grant")
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -593,7 +604,7 @@ fun DeviceDiagnosticsScreen(
             description = micItem?.restrictedReason ?: "Required for offline \"Hey NR\" wake-word and voice recognition.",
             state = micItem?.state ?: if (diagnostics.hasMicPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
             icon = Icons.Default.Mic,
-            onFixClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) }
+            onFixClick = { runtimePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -612,7 +623,13 @@ fun DeviceDiagnosticsScreen(
             description = "Resolves contact names locally and prepares confirmed phone calls.",
             state = contactsAndCallState,
             icon = Icons.Default.Call,
-            onFixClick = { context.startActivity(viewModel.createAppInfoSettingsIntent()) }
+            onFixClick = {
+                if (contactsState != PermissionState.GRANTED) {
+                    runtimePermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                } else {
+                    context.startActivity(viewModel.createAppInfoSettingsIntent())
+                }
+            }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -626,6 +643,56 @@ fun DeviceDiagnosticsScreen(
             state = notifItem?.state ?: diagnostics.notificationListenerPermissionState,
             icon = Icons.Default.Notifications,
             onFixClick = { context.startActivity(viewModel.createNotificationListenerSettingsIntent()) }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val postNotifItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_POST_NOTIFICATIONS)
+        DiagnosticCheckItem(
+            title = "Notification Permission (Android 13+)",
+            description = postNotifItem?.diagnosticDetail ?: "Allows persistent alarms, reminders, call controls, and foreground voice status.",
+            state = postNotifItem?.state ?: if (diagnostics.hasNotificationPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            icon = Icons.Default.Notifications,
+            modifier = Modifier.testTag("diag_post_notifications_card"),
+            onFixClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runtimePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    context.startActivity(viewModel.createAppInfoSettingsIntent())
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val exactAlarmItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_EXACT_ALARMS)
+        DiagnosticCheckItem(
+            title = "Exact Alarms & Reminders",
+            description = exactAlarmItem?.diagnosticDetail ?: "Fires scheduled alarms and reminders on the exact minute even in Doze mode.",
+            state = exactAlarmItem?.state ?: if (permissionSnapshot.isExactAlarmsGranted) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            icon = Icons.Default.Alarm,
+            modifier = Modifier.testTag("diag_exact_alarms_card"),
+            onFixClick = {
+                context.startActivity(viewModel.createPermissionSettingsIntent(NexorPermissionEngine.PERM_EXACT_ALARMS))
+            }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val mediaAudioItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_MEDIA_AUDIO)
+        DiagnosticCheckItem(
+            title = "Music & Local Audio Access",
+            description = mediaAudioItem?.diagnosticDetail ?: "Indexes on-device tracks in MediaStore so NEXOR Music Player can play local songs.",
+            state = mediaAudioItem?.state ?: if (permissionSnapshot.isMediaAudioGranted) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            icon = Icons.Default.LibraryMusic,
+            modifier = Modifier.testTag("diag_media_audio_card"),
+            onFixClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runtimePermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
+                } else {
+                    context.startActivity(viewModel.createAppInfoSettingsIntent())
+                }
+            }
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -753,6 +820,7 @@ private fun DiagnosticCheckItem(
     description: String,
     state: PermissionState,
     icon: ImageVector,
+    modifier: Modifier = Modifier,
     onFixClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -762,7 +830,7 @@ private fun DiagnosticCheckItem(
         PermissionState.NOT_GRANTED -> NexorAmber
         PermissionState.RESTRICTED_OR_UNAVAILABLE -> NexorCrimson
     }
-    CyberCommandCard(isHighlighted = isGranted, accentColor = statusColor) {
+    CyberCommandCard(isHighlighted = isGranted, accentColor = statusColor, modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

@@ -132,4 +132,18 @@ data class TaskStepAuditEntity(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
-
+@Entity(tableName = "scheduled_reminders")
+data class ScheduledReminderEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0,
+    val title: String, // Encrypted via NexorCryptoManager
+    val kind: String = "REMINDER", // ALARM or REMINDER
+    val triggerAtMillis: Long,
+    val repeatDaysCsv: String = "", // "" or e.g. "DAILY", "WEEKDAYS", "1,2,3"
+    val isEnabled: Boolean = true,
+    val isSnoozed: Boolean = false,
+    val isFired: Boolean = false,
+    val timezoneId: String = java.util.TimeZone.getDefault().id,
+    val requestCode: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis()
+)

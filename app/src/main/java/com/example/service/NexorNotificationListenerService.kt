@@ -15,8 +15,12 @@ import android.service.notification.StatusBarNotification
 import android.text.TextUtils
 import android.util.Log
 import com.example.NexorApplication
+import com.example.data.repository.NexorSettings
 import com.example.engine.control.CachedWhatsAppMsg
 import com.example.engine.control.CachedWhatsAppThread
+import com.example.engine.control.IncomingNotificationEvent
+import com.example.engine.control.NotificationAssistantEngine
+import com.example.engine.control.SensitiveNotificationClassifier
 import com.example.engine.control.WhatsAppNotificationCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,14 +31,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.util.regex.Pattern
 
 class NexorNotificationListenerService : NotificationListenerService() {
     private val tag = "NexorNotifListener"
     private val serviceJob = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.IO + serviceJob)
-
-    private val otpPattern = Pattern.compile("\\b\\d{4,8}\\b")
 
     companion object {
         private const val TAG = "NexorNotifListener"
@@ -122,25 +123,52 @@ class NexorNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
-        WhatsAppNotificationCache.removeByKey(sbn?.key)
+        val removedKey = sbn?.key
+        WhatsAppNotificationCache.removeByKey(removedKey)
+        if (!removedKey.isNullOrBlank() &&
+            NotificationAssistantEngine.activeContext.value?.notificationKey == removedKey
+        ) {
+            NotificationAssistantEngine.clearActiveContext()
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
+        scope.launch {
+            val app = application as? NexorApplication ?: return@launch
+            val settings = app.preferencesRepository.settingsFlow.first()
+            ingestStatusBarNotification(sbn, settings, app)
+        }
+    }
 
-        val pkgName = sbn.packageName ?: return
-        if (pkgName == packageName) return
-        val notification = sbn.notification ?: return
+    /**
+     * Synchronously parses, sensitivity-filters, deduplicates, caches, persists, and emits
+     * [IncomingNotificationEvent] for WhatsApp and user-approved applications.
+     * Callable directly from Robolectric JVM tests with synthetic [StatusBarNotification] payloads.
+     */
+    internal suspend fun ingestStatusBarNotification(
+        sbn: StatusBarNotification,
+        settings: NexorSettings,
+        appOverride: NexorApplication? = application as? NexorApplication,
+        appLabelOverride: String? = null
+    ): IncomingNotificationEvent? {
+        val pkgName = sbn.packageName ?: return null
+        if (pkgName == packageName) return null
+        val notification = sbn.notification ?: return null
         val flags = notification.flags
         if ((flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
             (flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
         ) {
-            return
+            return null
         }
 
         val isWhatsApp = pkgName == "com.whatsapp" || pkgName == "com.whatsapp.w4b"
-        val extras = notification.extras ?: return
+        if (!NotificationAssistantEngine.isPackageApproved(pkgName, settings)) {
+            return null
+        }
+
+        val extras = notification.extras ?: return null
 
         // Avoid ingesting synthetic WhatsApp group summary banners ("3 messages from 2 chats")
         // when Android also delivers the individual child conversation notifications.
@@ -151,7 +179,7 @@ class NexorNotificationListenerService : NotificationListenerService() {
                 summaryText.contains("messages from", ignoreCase = true) ||
                 summaryText.contains("new messages", ignoreCase = true)
             ) {
-                return
+                return null
             }
         }
 
@@ -170,7 +198,15 @@ class NexorNotificationListenerService : NotificationListenerService() {
             else -> rawText
         }
 
-        if (rawTitle.isBlank() && primaryText.isBlank() && messagingMessages.isEmpty()) return
+        if (rawTitle.isBlank() && primaryText.isBlank() && messagingMessages.isEmpty()) return null
+
+        // Enforce strict privacy filtering BEFORE caching, DB write, or voice announcement
+        if (settings.filterOtpNotifications &&
+            SensitiveNotificationClassifier.isSensitive(rawTitle, primaryText, pkgName)
+        ) {
+            Log.d(tag, "Sensitive OTP/banking notification blocked before cache/DB/TTS for $pkgName.")
+            return null
+        }
 
         val normalizedSender = WhatsAppNotificationCache.normalizeSenderName(
             convTitle.ifBlank { rawTitle }
@@ -186,85 +222,99 @@ class NexorNotificationListenerService : NotificationListenerService() {
             ?: if (inlineBitmap != null) "PHOTO" else null
         val accessibleUri = messagingMessages.lastOrNull { !it.mediaUriString.isNullOrBlank() }?.mediaUriString
 
-        if (isWhatsApp) {
-            val cachedMsgs = if (messagingMessages.isNotEmpty()) {
-                messagingMessages
-            } else {
-                listOf(
-                    CachedWhatsAppMsg(
-                        sender = normalizedSender,
-                        text = primaryText,
-                        timestamp = sbn.postTime,
-                        mediaType = latestMsgMediaType,
-                        hasInlineBitmap = inlineBitmap != null
-                    )
-                )
-            }
-            WhatsAppNotificationCache.putThread(
-                thread = CachedWhatsAppThread(
-                    notificationKey = sbn.key ?: "${pkgName}_${normalizedSender}_${sbn.id}",
+        val appLabel = appLabelOverride ?: resolveAppLabel(pkgName)
+        val notificationKey = sbn.key ?: "${pkgName}_${normalizedSender}_${sbn.id}"
+
+        val cachedMsgs = if (messagingMessages.isNotEmpty()) {
+            messagingMessages
+        } else {
+            listOf(
+                CachedWhatsAppMsg(
                     sender = normalizedSender,
-                    conversationTitle = convTitle.ifBlank { rawTitle },
-                    isGroup = isGroup,
-                    messages = cachedMsgs,
-                    remoteInputAction = remoteInputAction,
-                    hasMedia = latestMsgMediaType != null,
+                    text = primaryText,
+                    timestamp = sbn.postTime,
                     mediaType = latestMsgMediaType,
-                    accessibleMediaUriString = accessibleUri,
-                    hasInlineBitmap = inlineBitmap != null,
-                    latestTimestamp = sbn.postTime
-                ),
-                inlineBitmap = inlineBitmap
+                    hasInlineBitmap = inlineBitmap != null
+                )
             )
         }
 
-        scope.launch {
-            val app = application as? NexorApplication ?: return@launch
-            val settings = app.preferencesRepository.settingsFlow.first()
+        val thread = CachedWhatsAppThread(
+            notificationKey = notificationKey,
+            sender = normalizedSender,
+            conversationTitle = convTitle.ifBlank { rawTitle },
+            isGroup = isGroup,
+            messages = cachedMsgs,
+            remoteInputAction = remoteInputAction,
+            hasMedia = latestMsgMediaType != null,
+            mediaType = latestMsgMediaType,
+            accessibleMediaUriString = accessibleUri,
+            hasInlineBitmap = inlineBitmap != null,
+            latestTimestamp = sbn.postTime,
+            packageName = pkgName,
+            appName = appLabel
+        )
 
-            if (isWhatsApp && !settings.readWhatsAppNotifications) {
-                return@launch
-            }
+        val ingestionStatus = WhatsAppNotificationCache.putThreadWithStatus(
+            thread = thread,
+            inlineBitmap = inlineBitmap
+        )
+        if (ingestionStatus == WhatsAppNotificationCache.IngestionStatus.DUPLICATE_IGNORED) {
+            Log.d(tag, "Duplicate notification ignored ($appLabel / $normalizedSender).")
+            return null
+        }
 
-            if (settings.filterOtpNotifications) {
-                val combined = "$rawTitle $primaryText".lowercase()
-                if (combined.contains("otp") ||
-                    combined.contains("verification code") ||
-                    combined.contains("bank") ||
-                    otpPattern.matcher(primaryText).find()
-                ) {
-                    Log.d(tag, "Sensitive OTP/bank notification filtered out for privacy.")
-                    return@launch
-                }
-            }
-
-            val pm = packageManager
-            val appLabel = try {
-                val appInfo = pm.getApplicationInfo(pkgName, 0)
-                pm.getApplicationLabel(appInfo).toString()
-            } catch (_: Exception) {
-                pkgName
-            }
-
-            val storedTitle = if (isWhatsApp) normalizedSender else rawTitle
-            val storedText = if (isWhatsApp && messagingMessages.isNotEmpty()) {
-                val latest = messagingMessages.last()
-                if (latest.mediaType != null && !latest.text.contains("photo", ignoreCase = true)) {
-                    "[${latest.mediaType}] ${latest.text}".trim()
-                } else {
-                    latest.text
-                }
+        val storedTitle = if (isWhatsApp) normalizedSender else rawTitle.ifBlank { normalizedSender }
+        val storedText = if (messagingMessages.isNotEmpty()) {
+            val latest = messagingMessages.last()
+            if (latest.mediaType != null && !latest.text.contains("photo", ignoreCase = true)) {
+                "[${latest.mediaType}] ${latest.text}".trim()
             } else {
-                primaryText
+                latest.text
             }
+        } else {
+            primaryText
+        }
 
-            app.notificationRepository.recordNotification(
-                packageName = pkgName,
-                appName = appLabel,
-                title = storedTitle,
-                text = storedText,
-                isWhatsApp = isWhatsApp
-            )
+        appOverride?.notificationRepository?.recordNotification(
+            packageName = pkgName,
+            appName = appLabel,
+            title = storedTitle,
+            text = storedText,
+            isWhatsApp = isWhatsApp
+        )
+
+        val event = IncomingNotificationEvent(
+            notificationKey = notificationKey,
+            packageName = pkgName,
+            appName = appLabel,
+            sender = normalizedSender,
+            conversationTitle = convTitle.ifBlank { rawTitle },
+            messageText = storedText,
+            postTime = sbn.postTime,
+            isWhatsApp = isWhatsApp,
+            isUpdate = ingestionStatus == WhatsAppNotificationCache.IngestionStatus.UPDATED,
+            canInlineReply = thread.canInlineReply
+        )
+        NotificationAssistantEngine.publishIncomingEvent(event)
+        return event
+    }
+
+    private fun resolveAppLabel(pkgName: String): String {
+        val known = when (pkgName) {
+            "com.whatsapp", "com.whatsapp.w4b" -> "WhatsApp"
+            "com.google.android.apps.messaging" -> "Messages"
+            "org.telegram.messenger" -> "Telegram"
+            "com.Slack" -> "Slack"
+            "com.google.android.gm" -> "Gmail"
+            else -> null
+        }
+        return try {
+            val pm = packageManager
+            val appInfo = pm.getApplicationInfo(pkgName, 0)
+            pm.getApplicationLabel(appInfo).toString().ifBlank { known ?: pkgName }
+        } catch (_: Exception) {
+            known ?: pkgName
         }
     }
 

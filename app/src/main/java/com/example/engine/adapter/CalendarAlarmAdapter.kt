@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
+import com.example.alarm.NaturalTimeParser
+import com.example.alarm.NexorAlarmScheduler
+import com.example.alarm.TimeParseResult
+import com.example.data.repository.AlarmReminderRepository
 import com.example.data.repository.NoteRepository
 import com.example.engine.control.PhoneControlEngine
 import com.example.engine.task.AdapterExecutionOutput
@@ -21,7 +25,9 @@ import java.util.TimeZone
 class CalendarAlarmAdapter(
     private val context: Context,
     private val phoneControl: PhoneControlEngine,
-    private val noteRepository: NoteRepository
+    private val noteRepository: NoteRepository,
+    private val alarmReminderRepository: AlarmReminderRepository? = null,
+    private val nexorAlarmScheduler: NexorAlarmScheduler? = null
 ) : ExecutionAdapter {
 
     override val adapterName: String = "CalendarAlarmAdapter"
@@ -35,11 +41,16 @@ class CalendarAlarmAdapter(
             "calendar.get_agenda" -> {
                 val dayHint = (params["dayHint"] ?: params["day_hint"] ?: "TODAY").uppercase()
                 val items = noteRepository.getNotesSnapshot()
+                val upcoming = alarmReminderRepository?.getEnabledUpcoming().orEmpty()
                 val (ok, msg) = phoneControl.getAgendaSummary(dayHint, items)
+                val extra = if (upcoming.isNotEmpty()) {
+                    " Plus ${upcoming.size} active NEXOR reminder(s): " +
+                        upcoming.take(3).joinToString("; ") { "${it.title} (${NaturalTimeParser.formatTimestamp(it.triggerAtMillis)})" }
+                } else ""
                 AdapterExecutionOutput(
                     dispatched = ok,
-                    message = msg,
-                    outputData = mapOf("dayHint" to dayHint, "agenda" to msg),
+                    message = msg + extra,
+                    outputData = mapOf("dayHint" to dayHint, "agenda" to (msg + extra)),
                     alreadyVerifiedStatus = if (ok) TaskVerificationStatus.VERIFIED_SUCCESS else TaskVerificationStatus.BLOCKED_PERMISSION
                 )
             }
@@ -53,31 +64,32 @@ class CalendarAlarmAdapter(
                 )
             }
 
-            "calendar.create_event", "calendar.create_reminder" -> executeCreateCalendarOrReminder(params)
+            "calendar.create_event" -> executeCreateCalendarOrReminder(params)
 
-            "alarm.set" -> {
-                val hour = params["hour"]?.toIntOrNull()
-                val minute = params["minute"]?.toIntOrNull() ?: 0
-                val label = params["label"]?.takeIf { it.isNotBlank() } ?: "NEXOR Alarm"
-                if (hour == null || hour !in 0..23 || minute !in 0..59) {
-                    return AdapterExecutionOutput(
-                        dispatched = false,
-                        message = "Please provide a valid time (hour and minute) for the alarm, Boss."
-                    )
-                }
-                val (ok, msg) = phoneControl.setAlarm(hour, minute, label)
-                AdapterExecutionOutput(
-                    dispatched = ok,
-                    isManualHandoff = ok,
-                    message = if (ok) "Opened your Clock app to set an alarm for %02d:%02d ($label), Boss.".format(hour, minute) else msg,
-                    outputData = mapOf("hour" to hour.toString(), "minute" to minute.toString())
-                )
-            }
+            "calendar.create_reminder", "reminder.create" -> executePersistentReminder(params)
+
+            "reminder.list" -> executeListScheduled(kindFilter = "REMINDER")
+
+            "reminder.delete" -> executeCancelOrDeleteScheduled(params, kindFilter = "REMINDER", deleteRow = true)
+
+            "alarm.set" -> executePersistentAlarm(params)
+
+            "alarm.list" -> executeListScheduled(kindFilter = "ALARM")
 
             "alarm.show" -> {
+                if (alarmReminderRepository != null) {
+                    val alarms = alarmReminderRepository.getAllSnapshot().filter { it.kind == "ALARM" }
+                    if (alarms.isNotEmpty()) {
+                        return executeListScheduled(kindFilter = "ALARM")
+                    }
+                }
                 val (ok, msg) = phoneControl.showAlarms()
                 AdapterExecutionOutput(dispatched = ok, isManualHandoff = ok, message = msg)
             }
+
+            "alarm.cancel" -> executeCancelOrDeleteScheduled(params, kindFilter = "ALARM", deleteRow = false)
+
+            "alarm.snooze" -> executeSnoozeAlarm(params)
 
             "alarm.set_timer" -> {
                 val seconds = params["seconds"]?.toIntOrNull()
@@ -98,6 +110,205 @@ class CalendarAlarmAdapter(
         }
     }
 
+    private suspend fun executePersistentAlarm(params: Map<String, String>): AdapterExecutionOutput {
+        val label = params["label"]?.takeIf { it.isNotBlank() } ?: "NEXOR Alarm"
+        val repeatDays = params["repeatDaysCsv"].orEmpty()
+        var triggerAtMs = params["triggerAtMillis"]?.toLongOrNull()
+        var hour = params["hour"]?.toIntOrNull()
+        var minute = params["minute"]?.toIntOrNull() ?: 0
+
+        if (triggerAtMs == null) {
+            val timeHint = params["timeHint"].orEmpty()
+            if (timeHint.isNotBlank()) {
+                val parsed = NaturalTimeParser.parse(timeHint, isAlarm = true)
+                if (parsed is TimeParseResult.Parsed) {
+                    triggerAtMs = parsed.triggerAtMillis
+                    hour = parsed.hour24
+                    minute = parsed.minute
+                }
+            }
+        }
+        if (triggerAtMs == null && hour != null && hour in 0..23 && minute in 0..59) {
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, hour)
+                set(Calendar.MINUTE, minute)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
+            }
+            triggerAtMs = cal.timeInMillis
+        }
+
+        if (triggerAtMs == null) {
+            return AdapterExecutionOutput(
+                dispatched = false,
+                message = "Please provide a valid time (hour and minute) for the alarm, Boss."
+            )
+        }
+
+        if (alarmReminderRepository != null && nexorAlarmScheduler != null) {
+            val saved = alarmReminderRepository.create(
+                title = label,
+                kind = "ALARM",
+                triggerAtMillis = triggerAtMs,
+                repeatDaysCsv = repeatDays
+            )
+            val schedRes = nexorAlarmScheduler.schedule(saved)
+            // Also mirror to system Clock UI when user wants Clock visibility, if hour known, without failing if absent
+            if (hour != null && minute in 0..59 && params["mirrorSystemClock"] == "true") {
+                phoneControl.setAlarm(hour, minute, label)
+            }
+            return AdapterExecutionOutput(
+                dispatched = schedRes.scheduled,
+                message = schedRes.message,
+                outputData = mapOf(
+                    "reminderId" to saved.id.toString(),
+                    "triggerAtMillis" to saved.triggerAtMillis.toString(),
+                    "exactAlarmUsed" to schedRes.exactAlarmUsed.toString()
+                ),
+                alreadyVerifiedStatus = if (schedRes.scheduled) TaskVerificationStatus.VERIFIED_SUCCESS else TaskVerificationStatus.VERIFIED_FAILED
+            )
+        }
+
+        if (hour == null || hour !in 0..23 || minute !in 0..59) {
+            return AdapterExecutionOutput(dispatched = false, message = "Please provide a valid time (hour and minute) for the alarm, Boss.")
+        }
+        val (ok, msg) = phoneControl.setAlarm(hour, minute, label)
+        return AdapterExecutionOutput(
+            dispatched = ok,
+            isManualHandoff = ok,
+            message = if (ok) "Opened your Clock app to set an alarm for %02d:%02d ($label), Boss.".format(hour, minute) else msg,
+            outputData = mapOf("hour" to hour.toString(), "minute" to minute.toString())
+        )
+    }
+
+    private suspend fun executePersistentReminder(params: Map<String, String>): AdapterExecutionOutput {
+        val title = (params["title"] ?: params["content"]).orEmpty().trim()
+        if (title.isBlank()) {
+            return AdapterExecutionOutput(dispatched = false, message = "Reminder title cannot be empty, Boss.")
+        }
+        val timeHint = (params["timeHint"] ?: params["time_hint"] ?: params["description"]).orEmpty().trim()
+        val repeatDays = params["repeatDaysCsv"].orEmpty()
+        var triggerAtMs = params["triggerAtMillis"]?.toLongOrNull()
+
+        if (triggerAtMs == null && timeHint.isNotBlank()) {
+            val parsed = NaturalTimeParser.parse(timeHint, isAlarm = false)
+            if (parsed is TimeParseResult.Parsed) {
+                triggerAtMs = parsed.triggerAtMillis
+            }
+        }
+        if (triggerAtMs == null) {
+            triggerAtMs = parseApproximateStartMillis(timeHint)
+        }
+
+        if (alarmReminderRepository != null && nexorAlarmScheduler != null && triggerAtMs != null) {
+            val saved = alarmReminderRepository.create(
+                title = title,
+                kind = "REMINDER",
+                triggerAtMillis = triggerAtMs,
+                repeatDaysCsv = repeatDays
+            )
+            val schedRes = nexorAlarmScheduler.schedule(saved)
+            return AdapterExecutionOutput(
+                dispatched = schedRes.scheduled,
+                message = schedRes.message,
+                outputData = mapOf(
+                    "reminderId" to saved.id.toString(),
+                    "triggerAtMillis" to saved.triggerAtMillis.toString(),
+                    "exactAlarmUsed" to schedRes.exactAlarmUsed.toString()
+                ),
+                alreadyVerifiedStatus = if (schedRes.scheduled) TaskVerificationStatus.VERIFIED_SUCCESS else TaskVerificationStatus.VERIFIED_FAILED
+            )
+        }
+
+        return executeCreateCalendarOrReminder(params)
+    }
+
+    private suspend fun executeListScheduled(kindFilter: String): AdapterExecutionOutput {
+        val repo = alarmReminderRepository ?: return AdapterExecutionOutput(
+            dispatched = false,
+            message = "Persistent reminder storage is unavailable."
+        )
+        val items = repo.getAllSnapshot().filter { it.kind == kindFilter }
+        val labelPlural = if (kindFilter == "ALARM") "alarms" else "reminders"
+        if (items.isEmpty()) {
+            return AdapterExecutionOutput(
+                dispatched = true,
+                message = "Boss, you have no saved $labelPlural right now.",
+                alreadyVerifiedStatus = TaskVerificationStatus.VERIFIED_SUCCESS
+            )
+        }
+        val active = items.filter { it.isEnabled }
+        val formatted = (active.ifEmpty { items }).take(5).joinToString("; ") { item ->
+            val state = if (item.isEnabled) "Active" else "Off"
+            "${item.title} at ${NaturalTimeParser.formatTimestamp(item.triggerAtMillis)} ($state)"
+        }
+        return AdapterExecutionOutput(
+            dispatched = true,
+            message = "Boss, you have ${active.size} active $labelPlural (${items.size} total): $formatted.",
+            outputData = mapOf("count" to items.size.toString()),
+            alreadyVerifiedStatus = TaskVerificationStatus.VERIFIED_SUCCESS
+        )
+    }
+
+    private suspend fun executeCancelOrDeleteScheduled(
+        params: Map<String, String>,
+        kindFilter: String,
+        deleteRow: Boolean
+    ): AdapterExecutionOutput {
+        val repo = alarmReminderRepository ?: return AdapterExecutionOutput(
+            dispatched = false,
+            message = "Persistent reminder storage is unavailable."
+        )
+        val idParam = params["id"]?.toLongOrNull()
+        val query = (params["query"] ?: params["title"] ?: params["label"]).orEmpty().trim().lowercase()
+        val candidates = repo.getAllSnapshot().filter { it.kind == kindFilter }
+        val target = when {
+            idParam != null -> candidates.firstOrNull { it.id == idParam }
+            query.isNotBlank() -> candidates.firstOrNull { it.title.lowercase().contains(query) }
+            else -> candidates.firstOrNull { it.isEnabled } ?: candidates.firstOrNull()
+        } ?: return AdapterExecutionOutput(
+            dispatched = false,
+            message = "Boss, I couldn't find any matching ${kindFilter.lowercase()} to cancel."
+        )
+
+        nexorAlarmScheduler?.cancel(target)
+        if (deleteRow) {
+            repo.deleteById(target.id)
+        } else {
+            repo.setEnabled(target.id, false)
+        }
+        return AdapterExecutionOutput(
+            dispatched = true,
+            message = "${if (deleteRow) "Deleted" else "Cancelled"} ${kindFilter.lowercase()} \"${target.title}\", Boss.",
+            outputData = mapOf("reminderId" to target.id.toString()),
+            alreadyVerifiedStatus = TaskVerificationStatus.VERIFIED_SUCCESS
+        )
+    }
+
+    private suspend fun executeSnoozeAlarm(params: Map<String, String>): AdapterExecutionOutput {
+        val repo = alarmReminderRepository ?: return AdapterExecutionOutput(
+            dispatched = false,
+            message = "Persistent alarm storage is unavailable."
+        )
+        val minutes = params["minutes"]?.toLongOrNull()?.coerceIn(1L, 60L) ?: 10L
+        val target = repo.getAllSnapshot().firstOrNull { it.kind == "ALARM" && (it.isEnabled || it.isFired) }
+            ?: return AdapterExecutionOutput(
+                dispatched = false,
+                message = "Boss, there is no active alarm to snooze."
+            )
+        val newTrigger = System.currentTimeMillis() + minutes * 60_000L
+        val snoozed = repo.markSnoozed(target.id, newTrigger)
+            ?: return AdapterExecutionOutput(dispatched = false, message = "Could not snooze alarm.")
+        nexorAlarmScheduler?.schedule(snoozed)
+        return AdapterExecutionOutput(
+            dispatched = true,
+            message = "Snoozed alarm \"${snoozed.title}\" for $minutes minutes (${NaturalTimeParser.formatTimestamp(newTrigger)}), Boss.",
+            outputData = mapOf("reminderId" to snoozed.id.toString()),
+            alreadyVerifiedStatus = TaskVerificationStatus.VERIFIED_SUCCESS
+        )
+    }
+
     override suspend fun verify(
         capabilityId: String,
         params: Map<String, String>,
@@ -108,6 +319,13 @@ class CalendarAlarmAdapter(
             return VerificationOutcome(
                 status = if (output.missingPermission != null) TaskVerificationStatus.BLOCKED_PERMISSION else TaskVerificationStatus.VERIFIED_FAILED,
                 evidence = output.message
+            )
+        }
+        output.alreadyVerifiedStatus?.let { verified ->
+            return VerificationOutcome(
+                status = verified,
+                evidence = output.message,
+                userFacingSummary = output.message
             )
         }
 

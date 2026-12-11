@@ -1,7 +1,9 @@
 package com.example
 
 import android.app.Application
+import com.example.alarm.NexorAlarmScheduler
 import com.example.data.local.NexorDatabase
+import com.example.data.repository.AlarmReminderRepository
 import com.example.data.repository.BackupManager
 import com.example.data.repository.CallSummaryRepository
 import com.example.data.repository.ChatRepository
@@ -19,6 +21,7 @@ import com.example.engine.call.CellularAudioFeasibilityEvaluator
 import com.example.engine.call.VoipReceptionistAudioBridge
 import com.example.engine.search.InternetSearchEngine
 import com.example.engine.task.TaskHistoryRepository
+import com.example.media.MusicPlayerController
 import com.example.security.NexorCryptoManager
 import com.example.telecom.CallManager
 import com.example.telecom.CallNotificationManager
@@ -44,6 +47,9 @@ class NexorApplication : Application() {
     val privacyAuditRepository by lazy { PrivacyAuditRepository(database.privacyAuditDao()) }
     val callSummaryRepository by lazy { CallSummaryRepository(database.callSummaryDao(), cryptoManager) }
     val taskHistoryRepository by lazy { TaskHistoryRepository(database.taskHistoryDao(), cryptoManager) }
+    val alarmReminderRepository by lazy { AlarmReminderRepository(database.scheduledReminderDao(), cryptoManager) }
+    val nexorAlarmScheduler by lazy { NexorAlarmScheduler(this) }
+    val musicPlayerController by lazy { MusicPlayerController(this, applicationScope) }
     val liteRtLmEngine by lazy { LiteRtLmEngine(this) }
     val internetSearchEngine by lazy { InternetSearchEngine() }
 
@@ -78,7 +84,10 @@ class NexorApplication : Application() {
             internetSearchEngine = internetSearchEngine,
             privacyAuditRepository = privacyAuditRepository,
             taskHistoryRepository = taskHistoryRepository,
-            callManager = callManager
+            callManager = callManager,
+            musicPlayerController = musicPlayerController,
+            alarmReminderRepository = alarmReminderRepository,
+            nexorAlarmScheduler = nexorAlarmScheduler
         )
     }
 
@@ -94,7 +103,8 @@ class NexorApplication : Application() {
             multiProviderAiEngine = orchestrator.multiProviderAiEngine,
             privacyAuditRepository = privacyAuditRepository,
             callNotificationManager = callNotificationManager,
-            ttsProvider = { orchestrator.ttsManager }
+            ttsProvider = { orchestrator.ttsManager },
+            voiceListenCallback = { onResult -> orchestrator.listenOnceForReceptionist(onResult) }
         )
     }
 

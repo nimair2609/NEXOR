@@ -256,6 +256,30 @@ class WakeWordDetector(
         }
     }
 
+    /**
+     * Stops wake-word AudioRecord capture and waits for the worker coroutine to exit and release
+     * the hardware mic handle before handing ownership to SpeechRecognizer.
+     */
+    suspend fun stopListeningAndAwaitRelease(timeoutMs: Long = 350L): Boolean {
+        val jobToJoin: Job?
+        val wasRunning: Boolean
+        synchronized(lock) {
+            wasRunning = isRunning.get()
+            jobToJoin = detectionJob
+            stopListeningInternal()
+        }
+        if (jobToJoin != null) {
+            kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+                jobToJoin.join()
+            }
+        }
+        if (wasRunning) {
+            // Brief HAL settle buffer after AudioRecord.release()
+            kotlinx.coroutines.delay(90L)
+        }
+        return wasRunning
+    }
+
     private fun stopListeningInternal() {
         isRunning.set(false)
         detectionJob?.cancel()

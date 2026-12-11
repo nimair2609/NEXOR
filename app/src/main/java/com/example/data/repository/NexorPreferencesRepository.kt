@@ -91,8 +91,26 @@ data class NexorSettings(
     val voipSipEnabled: Boolean = false,
     val voipSipServer: String = "",
     val voipSipUsername: String = "",
-    val voipSipPassword: String = ""
-)
+    val voipSipPassword: String = "",
+    // Real-Time Notification Assistant (Module 1) Privacy & Approved Apps
+    val approvedNotificationPackagesCsv: String = DEFAULT_APPROVED_NOTIFICATION_PACKAGES,
+    val realTimeNotificationVoiceAnnounce: Boolean = true,
+    val readNotificationsOnLockscreen: Boolean = false,
+    val respectDndForNotifications: Boolean = true,
+    val confirmSensitiveReplies: Boolean = true
+) {
+    val approvedNotificationPackages: Set<String>
+        get() = approvedNotificationPackagesCsv
+            .split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+    companion object {
+        const val DEFAULT_APPROVED_NOTIFICATION_PACKAGES =
+            "com.whatsapp,com.whatsapp.w4b,com.google.android.apps.messaging,org.telegram.messenger,com.Slack,com.google.android.gm"
+    }
+}
 
 class NexorPreferencesRepository(
     private val context: Context,
@@ -174,6 +192,11 @@ class NexorPreferencesRepository(
         val VOIP_SIP_SERVER = stringPreferencesKey("voip_sip_server")
         val VOIP_SIP_USERNAME = stringPreferencesKey("voip_sip_username")
         val VOIP_SIP_PASSWORD = stringPreferencesKey("voip_sip_password")
+        val APPROVED_NOTIF_PACKAGES = stringPreferencesKey("approved_notif_packages")
+        val REALTIME_NOTIF_VOICE_ANNOUNCE = booleanPreferencesKey("realtime_notif_voice_announce")
+        val READ_NOTIF_ON_LOCKSCREEN = booleanPreferencesKey("read_notif_on_lockscreen")
+        val RESPECT_DND_FOR_NOTIF = booleanPreferencesKey("respect_dnd_for_notif")
+        val CONFIRM_SENSITIVE_REPLIES = booleanPreferencesKey("confirm_sensitive_replies")
     }
 
     val settingsFlow: Flow<NexorSettings> = context.dataStore.data.map { prefs ->
@@ -285,7 +308,14 @@ class NexorPreferencesRepository(
             voipSipEnabled = prefs[Keys.VOIP_SIP_ENABLED] ?: false,
             voipSipServer = prefs[Keys.VOIP_SIP_SERVER] ?: "",
             voipSipUsername = prefs[Keys.VOIP_SIP_USERNAME] ?: "",
-            voipSipPassword = cryptoManager.decrypt(prefs[Keys.VOIP_SIP_PASSWORD] ?: "")
+            voipSipPassword = cryptoManager.decrypt(prefs[Keys.VOIP_SIP_PASSWORD] ?: ""),
+            approvedNotificationPackagesCsv = (prefs[Keys.APPROVED_NOTIF_PACKAGES]
+                ?: NexorSettings.DEFAULT_APPROVED_NOTIFICATION_PACKAGES)
+                .ifBlank { NexorSettings.DEFAULT_APPROVED_NOTIFICATION_PACKAGES },
+            realTimeNotificationVoiceAnnounce = prefs[Keys.REALTIME_NOTIF_VOICE_ANNOUNCE] ?: true,
+            readNotificationsOnLockscreen = prefs[Keys.READ_NOTIF_ON_LOCKSCREEN] ?: false,
+            respectDndForNotifications = prefs[Keys.RESPECT_DND_FOR_NOTIF] ?: true,
+            confirmSensitiveReplies = prefs[Keys.CONFIRM_SENSITIVE_REPLIES] ?: true
         )
     }
 
@@ -601,6 +631,25 @@ class NexorPreferencesRepository(
                 val trimmed = it.trim()
                 prefs[Keys.VOIP_SIP_PASSWORD] = if (trimmed.isEmpty()) "" else cryptoManager.encrypt(trimmed)
             }
+        }
+    }
+
+    suspend fun updateNotificationAssistantSettings(
+        approvedPackagesCsv: String? = null,
+        realTimeVoiceAnnounce: Boolean? = null,
+        readOnLockscreen: Boolean? = null,
+        respectDnd: Boolean? = null,
+        confirmSensitiveReplies: Boolean? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            approvedPackagesCsv?.let {
+                prefs[Keys.APPROVED_NOTIF_PACKAGES] = it.trim()
+                    .ifBlank { NexorSettings.DEFAULT_APPROVED_NOTIFICATION_PACKAGES }
+            }
+            realTimeVoiceAnnounce?.let { prefs[Keys.REALTIME_NOTIF_VOICE_ANNOUNCE] = it }
+            readOnLockscreen?.let { prefs[Keys.READ_NOTIF_ON_LOCKSCREEN] = it }
+            respectDnd?.let { prefs[Keys.RESPECT_DND_FOR_NOTIF] = it }
+            confirmSensitiveReplies?.let { prefs[Keys.CONFIRM_SENSITIVE_REPLIES] = it }
         }
     }
 

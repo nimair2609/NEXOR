@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,14 +35,17 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +84,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WhatsAppHubScreen(
     viewModel: NexorViewModel,
@@ -251,6 +257,91 @@ fun WhatsAppHubScreen(
                                     Text("App Info (⋮)", fontSize = 12.sp, softWrap = false)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            item {
+                val approvedPkgs = settings.approvedNotificationPackages
+                val supportedApps = listOf(
+                    "com.whatsapp" to "WhatsApp",
+                    "com.whatsapp.w4b" to "WA Business",
+                    "com.google.android.apps.messaging" to "Messages",
+                    "org.telegram.messenger" to "Telegram",
+                    "com.Slack" to "Slack",
+                    "com.google.android.gm" to "Gmail"
+                )
+                CyberCommandCard(modifier = Modifier.testTag("notification_assistant_settings_card")) {
+                    CyberSectionHeader(
+                        title = "REAL-TIME NOTIFICATION ASSISTANT",
+                        icon = Icons.Default.Security,
+                        badgeText = if (settings.realTimeNotificationVoiceAnnounce) "VOICE ACTIVE" else "SILENT",
+                        badgeColor = if (settings.realTimeNotificationVoiceAnnounce) NexorNeonGreen else NexorAmber
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    NotificationSettingToggleRow(
+                        label = "Announce incoming messages aloud",
+                        checked = settings.realTimeNotificationVoiceAnnounce,
+                        testTag = "switch_realtime_notif_voice",
+                        onCheckedChange = { viewModel.updateNotificationAssistantSettings(realTimeVoiceAnnounce = it) }
+                    )
+                    NotificationSettingToggleRow(
+                        label = "Allow announcements on lock screen",
+                        checked = settings.readNotificationsOnLockscreen,
+                        testTag = "switch_notif_lockscreen",
+                        onCheckedChange = { viewModel.updateNotificationAssistantSettings(readOnLockscreen = it) }
+                    )
+                    NotificationSettingToggleRow(
+                        label = "Respect Do Not Disturb (DND)",
+                        checked = settings.respectDndForNotifications,
+                        testTag = "switch_notif_respect_dnd",
+                        onCheckedChange = { viewModel.updateNotificationAssistantSettings(respectDnd = it) }
+                    )
+                    NotificationSettingToggleRow(
+                        label = "Confirm before sending sensitive replies",
+                        checked = settings.confirmSensitiveReplies,
+                        testTag = "switch_confirm_sensitive_replies",
+                        onCheckedChange = { viewModel.updateNotificationAssistantSettings(confirmSensitiveReplies = it) }
+                    )
+                    NotificationSettingToggleRow(
+                        label = "Filter OTP & banking alerts from voice/log",
+                        checked = settings.filterOtpNotifications,
+                        testTag = "switch_filter_otp_alerts",
+                        onCheckedChange = { viewModel.updateFilterOtp(it) }
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Approved Notification Apps",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        supportedApps.forEach { (pkg, label) ->
+                            val selected = approvedPkgs.contains(pkg)
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val next = approvedPkgs.toMutableSet()
+                                    if (selected && next.size > 1) {
+                                        next.remove(pkg)
+                                    } else {
+                                        next.add(pkg)
+                                    }
+                                    viewModel.updateNotificationAssistantSettings(
+                                        approvedPackagesCsv = next.joinToString(",")
+                                    )
+                                },
+                                label = { Text(label, fontSize = 11.sp) },
+                                modifier = Modifier.testTag("approved_app_chip_${label.lowercase().replace(" ", "_")}")
+                            )
                         }
                     }
                 }
@@ -577,6 +668,35 @@ fun WhatsAppHubScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NotificationSettingToggleRow(
+    label: String,
+    checked: Boolean,
+    testTag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
     }
 }
 

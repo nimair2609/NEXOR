@@ -11,11 +11,14 @@ import com.example.engine.task.ExecutionAdapter
 import com.example.engine.task.TaskExecutionContext
 import com.example.engine.task.TaskVerificationStatus
 import com.example.engine.task.VerificationOutcome
+import com.example.media.MusicPlayerController
+import com.example.media.NexorMusicLibrary
 import kotlin.math.roundToInt
 
 class MediaSystemAdapter(
     private val context: Context,
-    private val phoneControl: PhoneControlEngine
+    private val phoneControl: PhoneControlEngine,
+    private val musicPlayerController: MusicPlayerController? = null
 ) : ExecutionAdapter {
 
     override val adapterName: String = "MediaSystemAdapter"
@@ -28,27 +31,66 @@ class MediaSystemAdapter(
         return when (capabilityId) {
             "media.play_music" -> {
                 val query = params["query"].orEmpty().trim()
-                val (ok, msg) = phoneControl.playMusic(query)
-                val handoff = msg.contains("Opened search", ignoreCase = true) ||
-                    msg.contains("Tap a track", ignoreCase = true) ||
-                    msg.contains("browser", ignoreCase = true) ||
-                    msg.contains("Sent playback request", ignoreCase = true)
-                AdapterExecutionOutput(
-                    dispatched = ok,
-                    isManualHandoff = handoff,
-                    message = msg,
-                    outputData = mapOf("query" to query)
-                )
+                if (musicPlayerController != null) {
+                    if (!NexorMusicLibrary.hasAudioLibraryPermission(this.context) &&
+                        musicPlayerController.uiState.value.libraryTracks.isEmpty()
+                    ) {
+                        return AdapterExecutionOutput(
+                            dispatched = false,
+                            missingPermission = NexorMusicLibrary.requiredAudioPermission(),
+                            message = "Boss, Music & Audio permission is needed to play local songs. Grant access in Permission & Privacy Center or the Music Player card."
+                        )
+                    }
+                    val (ok, msg) = musicPlayerController.playByQuery(query)
+                    val track = musicPlayerController.uiState.value.currentTrack
+                    AdapterExecutionOutput(
+                        dispatched = ok,
+                        message = msg,
+                        outputData = buildMap {
+                            put("query", query)
+                            if (track != null) {
+                                put("trackTitle", track.title)
+                                put("artist", track.artist)
+                            }
+                        },
+                        alreadyVerifiedStatus = if (ok) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                    )
+                } else {
+                    val (ok, msg) = phoneControl.playMusic(query)
+                    val handoff = msg.contains("Opened search", ignoreCase = true) ||
+                        msg.contains("Tap a track", ignoreCase = true) ||
+                        msg.contains("browser", ignoreCase = true) ||
+                        msg.contains("Sent playback request", ignoreCase = true)
+                    AdapterExecutionOutput(
+                        dispatched = ok,
+                        isManualHandoff = handoff,
+                        message = msg,
+                        outputData = mapOf("query" to query)
+                    )
+                }
             }
 
             "media.control" -> {
                 val cmd = params["command"] ?: "PLAY_PAUSE"
-                val (ok, msg) = phoneControl.controlMediaPlayback(cmd)
-                AdapterExecutionOutput(
-                    dispatched = ok,
-                    message = msg,
-                    outputData = mapOf("command" to cmd)
-                )
+                if (musicPlayerController != null &&
+                    (musicPlayerController.uiState.value.queue.isNotEmpty() ||
+                        musicPlayerController.uiState.value.isConnectedToSession)
+                ) {
+                    val (ok, msg) = musicPlayerController.controlPlayback(cmd)
+                    AdapterExecutionOutput(
+                        dispatched = ok,
+                        message = msg,
+                        outputData = mapOf("command" to cmd),
+                        alreadyVerifiedStatus = if (ok) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                    )
+                } else {
+                    val (ok, msg) = phoneControl.controlMediaPlayback(cmd)
+                    AdapterExecutionOutput(
+                        dispatched = ok,
+                        message = msg,
+                        outputData = mapOf("command" to cmd)
+                    )
+                }
             }
 
             "system.volume" -> executeVolume(params)
@@ -114,8 +156,15 @@ class MediaSystemAdapter(
     ): VerificationOutcome {
         if (!output.dispatched) {
             return VerificationOutcome(
-                status = TaskVerificationStatus.VERIFIED_FAILED,
+                status = if (output.missingPermission != null) TaskVerificationStatus.BLOCKED_PERMISSION else TaskVerificationStatus.VERIFIED_FAILED,
                 evidence = output.message
+            )
+        }
+        output.alreadyVerifiedStatus?.let { verified ->
+            return VerificationOutcome(
+                status = verified,
+                evidence = output.message,
+                userFacingSummary = output.message
             )
         }
 
@@ -141,7 +190,7 @@ class MediaSystemAdapter(
                 val cmd = params["command"]?.uppercase().orEmpty()
                 val playing = audioManager?.isMusicActive
                 VerificationOutcome(
-                    status = if (playing != null) TaskVerificationStatus.UNVERIFIED else TaskVerificationStatus.UNVERIFIED,
+                    status = TaskVerificationStatus.UNVERIFIED,
                     evidence = "Dispatched media key $cmd (AudioManager.isMusicActive=$playing)."
                 )
             }

@@ -364,8 +364,14 @@ class CallReceptionistController(
                     ttsManager = ttsProvider(),
                     text = ack,
                     onDone = {
-                        _uiState.value = _uiState.value.copy(isAiSpeaking = false, isAiListening = true)
-                        callAiController.transitionTo(CallAiState.LISTENING, "Listening (no transcript retained)…")
+                        val now = _uiState.value
+                        if (now.stage == ReceptionistStage.CONVERSING) {
+                            _uiState.value = now.copy(isAiSpeaking = false, isAiListening = true)
+                            callAiController.transitionTo(CallAiState.LISTENING, "Listening (no transcript retained)…")
+                            voiceListenCallback?.invoke { callerReply ->
+                                onCallerSpeechTurn(callerReply)
+                            }
+                        }
                     }
                 )
                 return
@@ -385,8 +391,14 @@ class CallReceptionistController(
                     ttsManager = ttsProvider(),
                     text = ack,
                     onDone = {
-                        _uiState.value = _uiState.value.copy(isAiSpeaking = false, isAiListening = true)
-                        callAiController.transitionTo(CallAiState.LISTENING, "Listening to caller…")
+                        val now = _uiState.value
+                        if (now.stage == ReceptionistStage.CONVERSING) {
+                            _uiState.value = now.copy(isAiSpeaking = false, isAiListening = true)
+                            callAiController.transitionTo(CallAiState.LISTENING, "Listening to caller…")
+                            voiceListenCallback?.invoke { callerReply ->
+                                onCallerSpeechTurn(callerReply)
+                            }
+                        }
                     }
                 )
                 return
@@ -443,6 +455,9 @@ class CallReceptionistController(
                     if (nowState.stage == ReceptionistStage.CONVERSING) {
                         _uiState.value = nowState.copy(isAiSpeaking = false, isAiListening = true)
                         callAiController.transitionTo(CallAiState.LISTENING, "Listening to caller…")
+                        voiceListenCallback?.invoke { callerReply ->
+                            onCallerSpeechTurn(callerReply)
+                        }
                     }
                 }
             )

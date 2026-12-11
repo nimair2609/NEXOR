@@ -2,11 +2,13 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,23 +30,30 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Snooze
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.Wifi
@@ -52,11 +61,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,9 +85,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.alarm.NaturalTimeParser
+import com.example.alarm.TimeParseResult
+import com.example.security.NexorPermissionEngine
+import com.example.ui.components.CyberBadge
+import com.example.ui.components.CyberCommandCard
 import com.example.ui.components.CyberHorizontalDivider
 import com.example.ui.components.CyberSectionHeader
+import com.example.ui.components.cyberOutlinedTextFieldColors
 import com.example.ui.theme.NexorAmber
+import com.example.ui.theme.NexorCrimson
 import com.example.ui.theme.NexorEmerald
 import com.example.ui.theme.NexorNeonGreen
 import com.example.ui.viewmodel.NexorViewModel
@@ -86,9 +106,37 @@ fun PhoneControlsScreen(
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
+    val musicUiState by viewModel.musicUiState.collectAsState()
+    val scheduledReminders by viewModel.scheduledReminders.collectAsState()
+    val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
+    val musicActionMessage by viewModel.musicActionMessage.collectAsState()
+    val alarmActionStatus by viewModel.alarmActionStatus.collectAsState()
+
     var pendingFlashCommand by remember { mutableStateOf<String?>(null) }
     var showCameraRationale by remember { mutableStateOf(false) }
     var showCalendarRationale by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var scheduleKind by remember { mutableStateOf("ALARM") }
+    var scheduleTitle by remember { mutableStateOf("") }
+    var scheduleTimeText by remember { mutableStateOf("") }
+    var scheduleParseError by remember { mutableStateOf<String?>(null) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.refreshMusicLibrary()
+        if (!granted) {
+            Toast.makeText(context, "Audio permission denied. You can still use Pick Audio.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val pickAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.addPickedAudioUris(uris)
+        }
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -158,6 +206,80 @@ fun PhoneControlsScreen(
                     viewModel.submitTextCommand("What's on my calendar today?")
                 }) {
                     Text("Tasks Only")
+                }
+            }
+        )
+    }
+
+    if (showScheduleDialog) {
+        val tfColors = cyberOutlinedTextFieldColors()
+        AlertDialog(
+            onDismissRequest = { showScheduleDialog = false },
+            title = { Text(if (scheduleKind == "ALARM") "Schedule NEXOR Alarm" else "Schedule NEXOR Reminder") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = scheduleTitle,
+                        onValueChange = { scheduleTitle = it },
+                        label = { Text(if (scheduleKind == "ALARM") "Alarm Label" else "Reminder Title") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth().testTag("schedule_title_input")
+                    )
+                    OutlinedTextField(
+                        value = scheduleTimeText,
+                        onValueChange = {
+                            scheduleTimeText = it
+                            scheduleParseError = null
+                        },
+                        label = { Text("When (e.g. 6:30 AM, in 15 mins, kal subah 7 baje)") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth().testTag("schedule_time_input")
+                    )
+                    if (scheduleParseError != null) {
+                        Text(
+                            text = scheduleParseError.orEmpty(),
+                            fontSize = 11.sp,
+                            color = NexorAmber
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (val parsed = NaturalTimeParser.parse(scheduleTimeText, isAlarm = scheduleKind == "ALARM")) {
+                            is TimeParseResult.Parsed -> {
+                                viewModel.createAlarmOrReminder(
+                                    title = scheduleTitle.ifBlank {
+                                        if (scheduleKind == "ALARM") "NEXOR Alarm" else "NEXOR Reminder"
+                                    },
+                                    kind = scheduleKind,
+                                    triggerAtMillis = parsed.triggerAtMillis,
+                                    repeatDaysCsv = parsed.repeatDaysCsv
+                                )
+                                showScheduleDialog = false
+                                scheduleTitle = ""
+                                scheduleTimeText = ""
+                                scheduleParseError = null
+                            }
+                            is TimeParseResult.NeedsClarification -> {
+                                scheduleParseError = parsed.question
+                            }
+                            TimeParseResult.Unparsed -> {
+                                scheduleParseError = "Please enter a clear time like '7:00 AM' or 'in 20 minutes'."
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_schedule_dialog_button")
+                ) {
+                    Text("Save & Schedule")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScheduleDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )
@@ -496,34 +618,338 @@ fun PhoneControlsScreen(
         CyberHorizontalDivider()
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Alarms & Timers
-        CyberSectionHeader(
-            title = "ALARMS & TIMERS",
-            icon = Icons.Default.Alarm
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // NEXOR Local Music Player (Media3 ExoPlayer)
+        CyberCommandCard(
+            isHighlighted = musicUiState.isPlaying,
+            accentColor = if (musicUiState.isPlaying) NexorNeonGreen else colorScheme.primary,
+            modifier = Modifier.testTag("local_music_player_card")
         ) {
-            OutlinedButton(
-                onClick = { viewModel.submitTextCommand("Set alarm for 6 AM") },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f).testTag("set_alarm_shortcut")
+            CyberSectionHeader(
+                title = "NEXOR LOCAL MUSIC PLAYER",
+                icon = Icons.Default.LibraryMusic,
+                badgeText = if (musicUiState.isPlaying) "PLAYING" else "${musicUiState.libraryTracks.size} TRACKS",
+                badgeColor = if (musicUiState.isPlaying) NexorNeonGreen else colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val curTrack = musicUiState.currentTrack
+            Text(
+                text = curTrack?.let { "${it.title} — ${it.artist}" } ?: "No track active",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (curTrack != null) colorScheme.primary else colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = musicActionMessage ?: musicUiState.statusNote,
+                fontSize = 11.sp,
+                color = colorScheme.onSurfaceVariant,
+                lineHeight = 15.sp
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Alarm 6:00 AM")
+                if (!musicUiState.hasMediaPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    OutlinedButton(
+                        onClick = { audioPermissionLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO) },
+                        border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("grant_audio_access_button")
+                    ) {
+                        Text("Grant Audio", fontSize = 11.sp, softWrap = false)
+                    }
+                }
+                OutlinedButton(
+                    onClick = { pickAudioLauncher.launch(arrayOf("audio/*")) },
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("pick_audio_files_button")
+                ) {
+                    Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Pick Audio", fontSize = 11.sp, softWrap = false)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.refreshMusicLibrary() },
+                    border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorNeonGreen),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("refresh_music_library_button")
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Scan Library", fontSize = 11.sp, softWrap = false)
+                }
             }
-            OutlinedButton(
-                onClick = { viewModel.submitTextCommand("Set timer for 5 minutes") },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(1f).testTag("set_timer_shortcut")
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Timer 5 Mins")
+                OutlinedButton(
+                    onClick = { viewModel.controlMusic("PREVIOUS") },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("music_player_prev_button")
+                ) {
+                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous track", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Prev", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = { viewModel.controlMusic("PLAY_PAUSE") },
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1.2f).heightIn(min = 48.dp).testTag("music_player_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (musicUiState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (musicUiState.isPlaying) "Pause music" else "Play music",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (musicUiState.isPlaying) "Pause" else "Play", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.controlMusic("NEXT") },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("music_player_next_button")
+                ) {
+                    Icon(Icons.Default.SkipNext, contentDescription = "Next track", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Next", fontSize = 12.sp)
+                }
+            }
+
+            if (musicUiState.libraryTracks.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Local Tracks (Tap to Play via Media3)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                musicUiState.libraryTracks.take(8).forEach { track ->
+                    val isCurrent = curTrack?.id == track.id
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { viewModel.playMusicTrack(track) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = if (isCurrent) NexorNeonGreen else colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = track.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isCurrent) NexorNeonGreen else colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${track.artist} • ${track.album}",
+                                    fontSize = 11.sp,
+                                    color = colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (isCurrent) {
+                            CyberBadge(text = if (musicUiState.isPlaying) "PLAYING" else "LOADED", color = NexorNeonGreen)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Persistent Alarms & Reminders Engine
+        CyberCommandCard(modifier = Modifier.testTag("alarms_reminders_card")) {
+            CyberSectionHeader(
+                title = "PERSISTENT ALARMS & REMINDERS",
+                icon = Icons.Default.Alarm,
+                badgeText = "${scheduledReminders.count { it.isEnabled }} ACTIVE",
+                badgeColor = NexorNeonGreen
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (!permissionSnapshot.isExactAlarmsGranted) {
+                Text(
+                    text = "Exact Alarms permission is currently OFF on this OS version — alarms may fire inexactly during Doze until enabled.",
+                    fontSize = 11.sp,
+                    color = NexorAmber,
+                    lineHeight = 15.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(viewModel.createPermissionSettingsIntent(NexorPermissionEngine.PERM_EXACT_ALARMS))
+                    },
+                    border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("exact_alarm_settings_button")
+                ) {
+                    Text("Allow Exact Alarms in Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            if (alarmActionStatus != null) {
+                Text(
+                    text = alarmActionStatus.orEmpty(),
+                    fontSize = 11.sp,
+                    color = colorScheme.primary,
+                    lineHeight = 15.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        scheduleKind = "ALARM"
+                        scheduleTitle = "Morning Alarm"
+                        scheduleTimeText = "7:00 AM"
+                        scheduleParseError = null
+                        showScheduleDialog = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("create_alarm_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New Alarm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        scheduleKind = "REMINDER"
+                        scheduleTitle = ""
+                        scheduleTimeText = "in 15 minutes"
+                        scheduleParseError = null
+                        showScheduleDialog = true
+                    },
+                    border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.65f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorNeonGreen),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("create_reminder_button")
+                ) {
+                    Icon(Icons.Default.Notifications, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New Reminder", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.submitTextCommand("Set alarm for 6 AM") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("set_alarm_shortcut")
+                ) {
+                    Icon(Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Alarm 6:00 AM", fontSize = 12.sp)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.submitTextCommand("Set timer for 5 minutes") },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("set_timer_shortcut")
+                ) {
+                    Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Timer 5 Mins", fontSize = 12.sp)
+                }
+            }
+
+            if (scheduledReminders.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                scheduledReminders.take(10).forEach { item ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                CyberBadge(
+                                    text = item.kind,
+                                    color = if (item.kind == "ALARM") NexorNeonGreen else colorScheme.primary
+                                )
+                                if (item.isSnoozed) {
+                                    CyberBadge(text = "SNOOZED", color = NexorAmber)
+                                }
+                            }
+                            Text(
+                                text = NaturalTimeParser.formatTimestamp(item.triggerAtMillis) +
+                                    if (item.repeatDaysCsv.isNotBlank()) " • ${item.repeatDaysCsv}" else "",
+                                fontSize = 11.sp,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.snoozeReminder(item.id, 10) },
+                            modifier = Modifier.size(48.dp).testTag("snooze_reminder_${item.id}")
+                        ) {
+                            Icon(Icons.Default.Snooze, contentDescription = "Snooze 10 minutes", tint = NexorAmber)
+                        }
+                        Switch(
+                            checked = item.isEnabled,
+                            onCheckedChange = { checked -> viewModel.toggleReminder(item, checked) },
+                            modifier = Modifier.testTag("toggle_reminder_${item.id}")
+                        )
+                        IconButton(
+                            onClick = { viewModel.deleteReminder(item) },
+                            modifier = Modifier.size(48.dp).testTag("delete_reminder_${item.id}")
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete reminder", tint = NexorCrimson)
+                        }
+                    }
+                }
             }
         }
 

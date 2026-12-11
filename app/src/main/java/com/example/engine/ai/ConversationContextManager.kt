@@ -27,6 +27,13 @@ sealed class PendingClarification {
         val notificationKey: String? = null,
         val mediaUriString: String? = null
     ) : PendingClarification()
+
+    data class AlarmOrReminderTime(
+        val kind: String, // "ALARM" or "REMINDER"
+        val title: String,
+        val originalUtterance: String,
+        val slotName: String
+    ) : PendingClarification()
 }
 
 enum class ClarificationDecision {

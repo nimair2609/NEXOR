@@ -24,41 +24,122 @@ data class CachedWhatsAppThread(
     val mediaType: String? = null,
     val accessibleMediaUriString: String? = null,
     val hasInlineBitmap: Boolean = false,
-    val latestTimestamp: Long = System.currentTimeMillis()
+    val latestTimestamp: Long = System.currentTimeMillis(),
+    val packageName: String = "com.whatsapp",
+    val appName: String = "WhatsApp",
+    val contentHash: String = ""
 ) {
     val canInlineReply: Boolean
         get() = remoteInputAction?.remoteInputs?.isNotEmpty() == true && remoteInputAction.actionIntent != null
 }
 
+private data class RecentNotificationFingerprint(
+    val contentHash: String,
+    val postTime: Long,
+    val recordedAtMs: Long
+)
+
 /**
- * In-memory runtime cache of active WhatsApp StatusBarNotification capabilities:
- * MessagingStyle messages, RemoteInput inline reply actions, and media URI/Bitmap availability.
+ * In-memory runtime cache of active StatusBarNotification capabilities across WhatsApp and
+ * user-approved messaging apps:
+ * - MessagingStyle messages and plain/bigText fallbacks
+ * - Live Notification.Action + RemoteInput inline reply PendingIntents
+ * - Duplicate & notification-update tracking
+ * - Media URI / Bitmap availability
+ *
  * Android does not persist PendingIntents across process death; this cache mirrors live SBNs cleanly.
  */
 object WhatsAppNotificationCache {
 
-    private const val MAX_CACHED_THREADS = 60
+    private const val MAX_CACHED_THREADS = 80
+    private const val DUPLICATE_WINDOW_MS = 15_000L
+
     private val threadsByKey = ConcurrentHashMap<String, CachedWhatsAppThread>()
     private val inlineBitmapsByKey = ConcurrentHashMap<String, Bitmap>()
+    private val recentFingerprintsBySignature = ConcurrentHashMap<String, RecentNotificationFingerprint>()
 
-    fun putThread(thread: CachedWhatsAppThread, inlineBitmap: Bitmap? = null) {
-        if (threadsByKey.size >= MAX_CACHED_THREADS) {
+    enum class IngestionStatus {
+        NEW,
+        UPDATED,
+        DUPLICATE_IGNORED
+    }
+
+    fun computeContentHash(packageName: String, sender: String, messages: List<String>): String {
+        val body = messages.joinToString("|") { it.trim() }
+        return "${packageName.lowercase()}|${normalizeSenderName(sender).lowercase()}|$body".hashCode().toString()
+    }
+
+    /**
+     * Inserts or updates a live notification thread while classifying whether it is NEW, UPDATED,
+     * or an exact DUPLICATE that should not be re-announced or re-logged.
+     */
+    fun putThreadWithStatus(
+        thread: CachedWhatsAppThread,
+        inlineBitmap: Bitmap? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): IngestionStatus {
+        val effectiveHash = thread.contentHash.ifBlank {
+            computeContentHash(
+                thread.packageName,
+                thread.sender,
+                thread.messages.map { it.text }
+            )
+        }
+        val normalizedThread = if (thread.contentHash.isBlank()) {
+            thread.copy(contentHash = effectiveHash)
+        } else {
+            thread
+        }
+
+        val existing = threadsByKey[normalizedThread.notificationKey]
+        val contentSig = "${normalizedThread.packageName}|${normalizeSenderName(normalizedThread.sender).lowercase()}|$effectiveHash"
+        val recentSig = recentFingerprintsBySignature[contentSig]
+
+        val status = when {
+            existing != null && existing.contentHash == effectiveHash -> IngestionStatus.DUPLICATE_IGNORED
+            recentSig != null && (nowMs - recentSig.recordedAtMs) < DUPLICATE_WINDOW_MS -> IngestionStatus.DUPLICATE_IGNORED
+            existing != null -> IngestionStatus.UPDATED
+            else -> IngestionStatus.NEW
+        }
+
+        if (threadsByKey.size >= MAX_CACHED_THREADS && !threadsByKey.containsKey(normalizedThread.notificationKey)) {
             val oldestKey = threadsByKey.entries.minByOrNull { it.value.latestTimestamp }?.key
             if (oldestKey != null) {
                 threadsByKey.remove(oldestKey)
                 inlineBitmapsByKey.remove(oldestKey)
             }
         }
-        threadsByKey[thread.notificationKey] = thread
+        threadsByKey[normalizedThread.notificationKey] = normalizedThread
         if (inlineBitmap != null && !inlineBitmap.isRecycled) {
-            inlineBitmapsByKey[thread.notificationKey] = inlineBitmap
+            inlineBitmapsByKey[normalizedThread.notificationKey] = inlineBitmap
         }
+        recentFingerprintsBySignature[contentSig] = RecentNotificationFingerprint(
+            contentHash = effectiveHash,
+            postTime = normalizedThread.latestTimestamp,
+            recordedAtMs = nowMs
+        )
+        if (recentFingerprintsBySignature.size > 160) {
+            val expired = recentFingerprintsBySignature.entries
+                .filter { (nowMs - it.value.recordedAtMs) > DUPLICATE_WINDOW_MS * 4 }
+                .map { it.key }
+            expired.forEach { recentFingerprintsBySignature.remove(it) }
+        }
+        return status
+    }
+
+    fun putThread(thread: CachedWhatsAppThread, inlineBitmap: Bitmap? = null) {
+        putThreadWithStatus(thread, inlineBitmap)
     }
 
     fun removeByKey(notificationKey: String?) {
         if (notificationKey.isNullOrBlank()) return
         threadsByKey.remove(notificationKey)
         inlineBitmapsByKey.remove(notificationKey)
+    }
+
+    fun findByKey(notificationKey: String?): CachedWhatsAppThread? {
+        if (notificationKey.isNullOrBlank()) return null
+        return threadsByKey[notificationKey]
     }
 
     fun findBestThreadForSender(senderOrGroupQuery: String): CachedWhatsAppThread? {
@@ -86,6 +167,7 @@ object WhatsAppNotificationCache {
     fun clear() {
         threadsByKey.clear()
         inlineBitmapsByKey.clear()
+        recentFingerprintsBySignature.clear()
     }
 
     fun normalizeSenderName(raw: String): String {

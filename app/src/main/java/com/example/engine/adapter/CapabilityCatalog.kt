@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
+import com.example.alarm.NexorAlarmScheduler
+import com.example.data.repository.AlarmReminderRepository
 import com.example.data.repository.MemoryRepository
 import com.example.data.repository.NexorPreferencesRepository
 import com.example.data.repository.NoteRepository
@@ -19,6 +21,7 @@ import com.example.engine.task.CapabilityDescriptor
 import com.example.engine.task.CapabilityRegistry
 import com.example.engine.task.TaskRiskLevel
 import com.example.engine.task.VerificationMode
+import com.example.media.MusicPlayerController
 import com.example.service.NexorAccessibilityService
 import com.example.telecom.CallManager
 
@@ -37,14 +40,28 @@ object CapabilityCatalog {
         notificationRepository: NotificationRepository? = null,
         internetSearchEngine: InternetSearchEngine? = null,
         preferencesRepository: NexorPreferencesRepository? = null,
-        callManager: CallManager? = null
+        callManager: CallManager? = null,
+        musicPlayerController: MusicPlayerController? = null,
+        alarmReminderRepository: AlarmReminderRepository? = null,
+        nexorAlarmScheduler: NexorAlarmScheduler? = null
     ): CapabilityRegistry {
         val registry = CapabilityRegistry()
 
         val telecomContacts = TelecomContactsAdapter(context, phoneControl, callManager)
-        val mediaSystem = MediaSystemAdapter(context, phoneControl)
-        val calendarAlarm = CalendarAlarmAdapter(context, phoneControl, noteRepository)
-        val messagingNotif = MessagingNotificationAdapter(phoneControl, whatsAppController, notificationRepository)
+        val mediaSystem = MediaSystemAdapter(context, phoneControl, musicPlayerController)
+        val calendarAlarm = CalendarAlarmAdapter(
+            context = context,
+            phoneControl = phoneControl,
+            noteRepository = noteRepository,
+            alarmReminderRepository = alarmReminderRepository,
+            nexorAlarmScheduler = nexorAlarmScheduler
+        )
+        val messagingNotif = MessagingNotificationAdapter(
+            phoneControl = phoneControl,
+            whatsAppController = whatsAppController,
+            notificationRepository = notificationRepository,
+            androidContext = context
+        )
         val filesCameraNav = FilesCameraNavAdapter(
             context = context,
             phoneControl = phoneControl,
@@ -278,19 +295,71 @@ object CapabilityCatalog {
                 CapabilityDescriptor(
                     id = "alarm.set",
                     category = CapabilityCategory.ALARMS_REMINDERS,
-                    description = "Set an alarm for a specific hour and minute",
-                    parameterSchema = mapOf("hour" to "0..23", "minute" to "0..59", "label" to "string"),
+                    description = "Schedule a persistent alarm in Room & AlarmManager",
+                    parameterSchema = mapOf("hour" to "0..23", "minute" to "0..59", "label" to "string", "timeHint" to "string"),
                     requiredPermissions = listOf(Manifest.permission.SET_ALARM),
                     riskLevel = TaskRiskLevel.LOW,
-                    verificationMode = VerificationMode.INTENT_HANDOFF_ONLY,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = calendarAlarm
+                ),
+                CapabilityDescriptor(
+                    id = "alarm.list",
+                    category = CapabilityCategory.ALARMS_REMINDERS,
+                    description = "List saved NEXOR alarms",
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = calendarAlarm
+                ),
+                CapabilityDescriptor(
+                    id = "alarm.cancel",
+                    category = CapabilityCategory.ALARMS_REMINDERS,
+                    description = "Cancel an active NEXOR alarm",
+                    parameterSchema = mapOf("id" to "long", "query" to "string"),
+                    riskLevel = TaskRiskLevel.MEDIUM,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = calendarAlarm
+                ),
+                CapabilityDescriptor(
+                    id = "alarm.snooze",
+                    category = CapabilityCategory.ALARMS_REMINDERS,
+                    description = "Snooze an alarm by 10 minutes",
+                    parameterSchema = mapOf("minutes" to "int"),
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = calendarAlarm
+                ),
+                CapabilityDescriptor(
+                    id = "reminder.create",
+                    category = CapabilityCategory.ALARMS_REMINDERS,
+                    description = "Schedule a persistent encrypted reminder with AlarmManager",
+                    parameterSchema = mapOf("title" to "string", "timeHint" to "string", "triggerAtMillis" to "long"),
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = calendarAlarm
+                ),
+                CapabilityDescriptor(
+                    id = "reminder.list",
+                    category = CapabilityCategory.ALARMS_REMINDERS,
+                    description = "List scheduled NEXOR reminders",
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = calendarAlarm
+                ),
+                CapabilityDescriptor(
+                    id = "reminder.delete",
+                    category = CapabilityCategory.ALARMS_REMINDERS,
+                    description = "Delete a scheduled NEXOR reminder",
+                    parameterSchema = mapOf("id" to "long", "query" to "string"),
+                    riskLevel = TaskRiskLevel.MEDIUM,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
                     adapter = calendarAlarm
                 ),
                 CapabilityDescriptor(
                     id = "alarm.show",
                     category = CapabilityCategory.ALARMS_REMINDERS,
-                    description = "Show existing alarms in Clock app",
+                    description = "Show existing alarms in NEXOR or Clock app",
                     riskLevel = TaskRiskLevel.LOW,
-                    verificationMode = VerificationMode.INTENT_HANDOFF_ONLY,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
                     adapter = calendarAlarm
                 ),
                 CapabilityDescriptor(
@@ -357,6 +426,16 @@ object CapabilityCatalog {
                     description = "Summarize all unread WhatsApp messages",
                     riskLevel = TaskRiskLevel.MEDIUM,
                     verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = messagingNotif
+                ),
+                CapabilityDescriptor(
+                    id = "notifications.reply_active",
+                    category = CapabilityCategory.NOTIFICATIONS,
+                    description = "Reply inline using an active notification's RemoteInput PendingIntent",
+                    parameterSchema = mapOf("recipient" to "string", "message" to "string", "notificationKey" to "string"),
+                    riskLevel = TaskRiskLevel.HIGH,
+                    isExternallyVisibleSideEffect = true,
+                    verificationMode = VerificationMode.CALLBACK_OBSERVATION,
                     adapter = messagingNotif
                 ),
 
