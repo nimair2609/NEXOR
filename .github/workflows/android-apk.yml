@@ -126,10 +126,77 @@ jobs:
 
       - name: 5b. Secret Leak Guard (Source & Manifest)
         run: |
-          if grep -rnE "sk_[A-Za-z0-9_]{12,}|gsk_[A-Za-z0-9_]{12,}|AIza[0-9A-Za-z_-]{20,}|xi-api-key[\"']?\s*[:=]\s*[\"'][A-Za-z0-9]" app/src/main/; then
-            echo "::error::Potential hardcoded API secret detected in app/src/main!"
-            exit 1
-          fi
+          python3 - <<'EOF'
+          import os
+          import re
+          import sys
+
+          # Strict token-boundary secret patterns (never match snake_case identifiers like ask_before_answering_calls)
+          rules = [
+              ("openai_api_key", re.compile(r"(?<![A-Za-z0-9_])sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_])")),
+              ("elevenlabs_api_key", re.compile(r"(?<![A-Za-z0-9_])sk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_])")),
+              ("elevenlabs_xi_api_key", re.compile(r"(?<![A-Za-z0-9_-])xi-api-key[\"']?\s*[:=]\s*[\"'][A-Za-z0-9_-]{12,}[\"']", re.IGNORECASE)),
+              ("groq_api_key", re.compile(r"(?<![A-Za-z0-9_])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_])")),
+              ("gemini_api_key", re.compile(r"(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{20,}(?![A-Za-z0-9_])")),
+              ("github_pat", re.compile(r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})(?![A-Za-z0-9_])")),
+              ("supabase_service_role_key", re.compile(r"(?<![A-Za-z0-9_])(?:sb_secret_[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,})(?![A-Za-z0-9_])")),
+              ("supabase_service_role_assign", re.compile(r"(?<![A-Za-z0-9_])service_role(?:_key)?[\"']?\s*[:=]\s*[\"'][A-Za-z0-9._-]{20,}[\"']", re.IGNORECASE)),
+              ("firebase_private_credential", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----|\"type\"\s*:\s*\"service_account\"|\"private_key\"\s*:\s*\"-----BEGIN")),
+          ]
+          hardcoded_pw_rx = re.compile(
+              r"(?<![A-Za-z0-9_])(?:password|passwd|db_password|admin_password|keystore_password|api_secret|secret_key|private_token)\s*[:=]\s*[\"']([^\"'\n]{6,})[\"']",
+              re.IGNORECASE,
+          )
+          safe_pw_placeholders = {"android", "redacted", "changeme", "placeholder"}
+
+          scan_roots = ["app/src/main", ".github/workflows"]
+          scan_files = ["app/build.gradle.kts", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", ".env.example"]
+
+          findings = []
+
+          def scan_file(path, include_firebase_only=False):
+              try:
+                  with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                      for lineno, line in enumerate(fh, 1):
+                          active_rules = [r for r in rules if not include_firebase_only or r[0] == "firebase_private_credential"]
+                          for rule_name, rx in active_rules:
+                              if rx.search(line):
+                                  findings.append((path, lineno, rule_name))
+                          if not include_firebase_only:
+                              pw_match = hardcoded_pw_rx.search(line)
+                              if pw_match:
+                                  val = pw_match.group(1).strip()
+                                  low = val.lower()
+                                  if (
+                                      low not in safe_pw_placeholders
+                                      and not low.startswith(("your_", "replace_", "<", "${", "buildconfig"))
+                                  ):
+                                      findings.append((path, lineno, "hardcoded_password_or_secret"))
+              except OSError:
+                  pass
+
+          for root_dir in scan_roots:
+              if os.path.isdir(root_dir):
+                  for base, dirs, files in os.walk(root_dir):
+                      dirs[:] = [d for d in dirs if d not in {".git", ".gradle", "build"}]
+                      for name in files:
+                          scan_file(os.path.join(base, name))
+
+          for single in scan_files:
+              if os.path.isfile(single):
+                  scan_file(single)
+
+          # Check CI-restored google-services.json only for private service-account credentials
+          if os.path.isfile("app/google-services.json"):
+              scan_file("app/google-services.json", include_firebase_only=True)
+
+          if findings:
+              for path, lineno, rule_name in findings:
+                  print(f"::error file={path},line={lineno}::Secret Leak Guard [{rule_name}] triggered (value redacted)")
+              sys.exit(1)
+
+          print("Secret Leak Guard passed: 0 credential leaks detected across source, manifest, and build config.")
+          EOF
 
       - name: 6. Run Unit & Robolectric Tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
