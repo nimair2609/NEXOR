@@ -26,6 +26,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AssistantVisualState
 import com.example.engine.ai.NexorEmotion
 
+/**
+ * Pure face-only robotic companion avatar for NEXOR.
+ * Perfectly matches the reference identity:
+ * - Rounded white ceramic outer shell with mechanical side speaker pods.
+ * - Glossy black digital face screen.
+ * - Expressive cyan LED eyes and animated digital mouth.
+ * - No humanoid torso, arms, hands, or legs.
+ */
 @Composable
 fun EmotionalRobotAvatar(
     emotion: NexorEmotion = NexorEmotion.NEUTRAL,
@@ -34,33 +42,33 @@ fun EmotionalRobotAvatar(
     avatarSize: Dp = 190.dp,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "robotIdle")
-    
+    val infiniteTransition = rememberInfiniteTransition(label = "robotFaceIdle")
+
     val floatOffsetY by infiniteTransition.animateFloat(
-        initialValue = -6f,
-        targetValue = 6f,
+        initialValue = -5f,
+        targetValue = 5f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            animation = tween(1800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "floatingBob"
+        label = "floatingHeadBob"
     )
 
     val blinkAnim by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(3200),
+            animation = tween(3400),
             repeatMode = RepeatMode.Restart
         ),
         label = "blinking"
     )
 
     val pulseAnim by infiniteTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.18f,
+        initialValue = 0.82f,
+        targetValue = 1.20f,
         animationSpec = infiniteRepeatable(
-            animation = tween(520),
+            animation = tween(480),
             repeatMode = RepeatMode.Reverse
         ),
         label = "speakingPulse"
@@ -98,117 +106,115 @@ fun EmotionalRobotAvatar(
                 NexorEmotion.HAPPY, NexorEmotion.LAUGHING, NexorEmotion.EXCITED -> Color(0xFF00FFCC)
                 else -> Color(0xFF00E5FF)
             }
-            val robotWhite = Color(0xFFF2F5F8)
-            val screenBlack = Color(0xFF080C10)
+            val robotWhite = Color(0xFFF4F7FB)
+            val shellShadow = Color(0xFF101820)
+            val screenBlack = Color(0xFF06090E)
 
-            val headWidth = w * 0.82f
-            val headHeight = h * 0.58f
+            // Center the floating head
+            val headWidth = w * 0.86f
+            val headHeight = h * 0.72f
             val headLeft = (w - headWidth) / 2f
             val headTop = (h - headHeight) / 2f + floatOffsetY
 
-            // 1. Floating Arms & Legs (White rounded pods with glowing tips)
+            // 1. Mechanical Side Speaker Pods / Ear Modules
+            val podWidth = w * 0.12f
+            val podHeight = h * 0.32f
+            val podTop = headTop + (headHeight - podHeight) / 2f
+
+            // Left Pod
+            drawRoundRect(
+                color = shellShadow,
+                topLeft = Offset(headLeft - podWidth * 0.6f, podTop),
+                size = Size(podWidth * 1.2f, podHeight),
+                cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+            )
             drawRoundRect(
                 color = robotWhite,
-                topLeft = Offset(headLeft - w * 0.16f, headTop + headHeight * 0.35f),
-                size = Size(w * 0.18f, h * 0.18f),
-                cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                topLeft = Offset(headLeft - podWidth * 0.4f, podTop + 3.dp.toPx()),
+                size = Size(podWidth, podHeight - 6.dp.toPx()),
+                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
             )
             drawCircle(
                 color = cyanGlow,
                 radius = 3.dp.toPx(),
-                center = Offset(headLeft - w * 0.08f, headTop + headHeight * 0.52f)
+                center = Offset(headLeft, podTop + podHeight * 0.5f)
             )
 
+            // Right Pod
+            drawRoundRect(
+                color = shellShadow,
+                topLeft = Offset(headLeft + headWidth - podWidth * 0.6f, podTop),
+                size = Size(podWidth * 1.2f, podHeight),
+                cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+            )
             drawRoundRect(
                 color = robotWhite,
-                topLeft = Offset(headLeft + headWidth - w * 0.02f, headTop + headHeight * 0.35f),
-                size = Size(w * 0.18f, h * 0.18f),
-                cornerRadius = CornerRadius(16.dp.toPx(), 16.dp.toPx())
+                topLeft = Offset(headLeft + headWidth - podWidth * 0.8f, podTop + 3.dp.toPx()),
+                size = Size(podWidth, podHeight - 6.dp.toPx()),
+                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
             )
             drawCircle(
                 color = cyanGlow,
                 radius = 3.dp.toPx(),
-                center = Offset(headLeft + headWidth + w * 0.08f, headTop + headHeight * 0.52f)
+                center = Offset(headLeft + headWidth, podTop + podHeight * 0.5f)
             )
 
+            // 2. Rounded White Ceramic Main Head Shell
             drawRoundRect(
-                color = robotWhite,
-                topLeft = Offset(headLeft + headWidth * 0.22f, headTop + headHeight - 2.dp.toPx()),
-                size = Size(w * 0.20f, h * 0.22f),
-                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
+                color = shellShadow,
+                topLeft = Offset(headLeft, headTop + 4.dp.toPx()),
+                size = Size(headWidth, headHeight),
+                cornerRadius = CornerRadius(36.dp.toPx(), 36.dp.toPx())
             )
-            drawRect(
-                color = cyanGlow,
-                topLeft = Offset(headLeft + headWidth * 0.22f, headTop + headHeight + h * 0.18f),
-                size = Size(w * 0.20f, 3.dp.toPx())
-            )
-
-            drawRoundRect(
-                color = robotWhite,
-                topLeft = Offset(headLeft + headWidth * 0.58f, headTop + headHeight - 2.dp.toPx()),
-                size = Size(w * 0.20f, h * 0.22f),
-                cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx())
-            )
-            drawRect(
-                color = cyanGlow,
-                topLeft = Offset(headLeft + headWidth * 0.58f, headTop + headHeight + h * 0.18f),
-                size = Size(w * 0.20f, 3.dp.toPx())
-            )
-
-            // 2. Main Rounded Rectangular Head Shell
             drawRoundRect(
                 color = robotWhite,
                 topLeft = Offset(headLeft, headTop),
                 size = Size(headWidth, headHeight),
-                cornerRadius = CornerRadius(28.dp.toPx(), 28.dp.toPx())
+                cornerRadius = CornerRadius(36.dp.toPx(), 36.dp.toPx())
             )
+            // Subtle top highlight sheen
             drawRoundRect(
-                color = cyanGlow.copy(alpha = 0.35f),
-                topLeft = Offset(headLeft, headTop),
-                size = Size(headWidth, headHeight),
-                cornerRadius = CornerRadius(28.dp.toPx(), 28.dp.toPx()),
-                style = Stroke(width = 2.dp.toPx())
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.5f), Color.Transparent),
+                    startY = headTop,
+                    endY = headTop + headHeight * 0.35f
+                ),
+                topLeft = Offset(headLeft + 4.dp.toPx(), headTop + 2.dp.toPx()),
+                size = Size(headWidth - 8.dp.toPx(), headHeight * 0.35f),
+                cornerRadius = CornerRadius(32.dp.toPx(), 32.dp.toPx())
             )
 
-            // 3. Black Digital Display Screen
-            val screenWidth = headWidth * 0.82f
-            val screenHeight = headHeight * 0.68f
+            // 3. Glossy Black Digital Face Display Screen
+            val screenWidth = headWidth * 0.80f
+            val screenHeight = headHeight * 0.64f
             val screenLeft = headLeft + (headWidth - screenWidth) / 2f
-            val screenTop = headTop + (headHeight - screenHeight) / 2f
+            val screenTop = headTop + (headHeight - screenHeight) / 2f + 2.dp.toPx()
 
             drawRoundRect(
                 color = screenBlack,
                 topLeft = Offset(screenLeft, screenTop),
                 size = Size(screenWidth, screenHeight),
-                cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx())
+                cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+            )
+            drawRoundRect(
+                color = cyanGlow.copy(alpha = 0.3f),
+                topLeft = Offset(screenLeft, screenTop),
+                size = Size(screenWidth, screenHeight),
+                cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+                style = Stroke(width = 1.5.dp.toPx())
             )
 
-            // 4. Three Status Lights
-            val lightY = headTop + headHeight * 0.78f
-            val lightStartX = headLeft + headWidth * 0.70f
-            for (i in 0..2) {
-                val activeLight = when (effectiveEmotion) {
-                    NexorEmotion.THINKING -> ((thinkingOrbit + 1f) * 1.5f).toInt().coerceIn(0, 2) == i
-                    else -> true
-                }
-                drawCircle(
-                    color = if (activeLight) cyanGlow else cyanGlow.copy(alpha = 0.25f),
-                    radius = 2.5.dp.toPx(),
-                    center = Offset(lightStartX + i * 7.dp.toPx(), lightY)
-                )
-            }
-
-            // 5. Emotional Eyes + Reactive Digital Mouth
-            val eyeCenterY = screenTop + screenHeight * 0.39f
+            // 4. Emotional LED Eyes + Reactive Digital Mouth inside Face Screen
+            val eyeCenterY = screenTop + screenHeight * 0.38f
             val leftEyeCenterX = screenLeft + screenWidth * 0.32f
             val rightEyeCenterX = screenLeft + screenWidth * 0.68f
-            val blinkScale = if (blinkAnim > 0.94f) 0.14f else 1f
-            val eyeRadius = w * 0.082f * blinkScale
+            val blinkScale = if (blinkAnim > 0.94f) 0.12f else 1f
+            val eyeRadius = w * 0.080f * blinkScale
 
             val isSpeaking = visualState == AssistantVisualState.SPEAKING || audioRms > 0.08f
             val actualGlowColor = if (isSpeaking) cyanGlow.copy(alpha = 1f) else cyanGlow
 
-            drawRobotEyes(
+            drawRobotFaceEyes(
                 emotion = effectiveEmotion,
                 leftX = leftEyeCenterX,
                 rightX = rightEyeCenterX,
@@ -219,11 +225,11 @@ fun EmotionalRobotAvatar(
                 thinkingOffset = thinkingOrbit
             )
 
-            drawRobotMouth(
+            drawRobotFaceMouth(
                 emotion = effectiveEmotion,
                 centerX = screenLeft + screenWidth * 0.50f,
                 centerY = screenTop + screenHeight * 0.74f,
-                width = screenWidth * 0.42f,
+                width = screenWidth * 0.44f,
                 glowColor = actualGlowColor,
                 isSpeaking = isSpeaking,
                 audioRms = audioRms,
@@ -234,7 +240,7 @@ fun EmotionalRobotAvatar(
     }
 }
 
-private fun DrawScope.drawRobotEyes(
+private fun DrawScope.drawRobotFaceEyes(
     emotion: NexorEmotion,
     leftX: Float,
     rightX: Float,
@@ -250,11 +256,11 @@ private fun DrawScope.drawRobotEyes(
         NexorEmotion.HAPPY, NexorEmotion.LAUGHING, NexorEmotion.EXCITED -> {
             val pathLeft = Path().apply {
                 moveTo(leftX - adjustedRadius, y + adjustedRadius * 0.4f)
-                quadraticTo(leftX, y - adjustedRadius * 1.25f, leftX + adjustedRadius, y + adjustedRadius * 0.4f)
+                quadraticTo(leftX, y - adjustedRadius * 1.3f, leftX + adjustedRadius, y + adjustedRadius * 0.4f)
             }
             val pathRight = Path().apply {
                 moveTo(rightX - adjustedRadius, y + adjustedRadius * 0.4f)
-                quadraticTo(rightX, y - adjustedRadius * 1.25f, rightX + adjustedRadius, y + adjustedRadius * 0.4f)
+                quadraticTo(rightX, y - adjustedRadius * 1.3f, rightX + adjustedRadius, y + adjustedRadius * 0.4f)
             }
             drawPath(pathLeft, glowColor, style = Stroke(width = 4.dp.toPx()))
             drawPath(pathRight, glowColor, style = Stroke(width = 4.dp.toPx()))
@@ -262,17 +268,17 @@ private fun DrawScope.drawRobotEyes(
         NexorEmotion.ANGRY -> {
             drawCircle(glowColor, radius = adjustedRadius * 0.85f, center = Offset(leftX, y))
             drawCircle(glowColor, radius = adjustedRadius * 0.85f, center = Offset(rightX, y))
-            drawLine(Color(0xFF080C10), Offset(leftX - adjustedRadius, y - adjustedRadius), Offset(leftX + adjustedRadius, y - adjustedRadius * 0.25f), strokeWidth = 4.dp.toPx())
-            drawLine(Color(0xFF080C10), Offset(rightX - adjustedRadius, y - adjustedRadius * 0.25f), Offset(rightX + adjustedRadius, y - adjustedRadius), strokeWidth = 4.dp.toPx())
+            drawLine(Color(0xFF06090E), Offset(leftX - adjustedRadius, y - adjustedRadius), Offset(leftX + adjustedRadius, y - adjustedRadius * 0.25f), strokeWidth = 4.dp.toPx())
+            drawLine(Color(0xFF06090E), Offset(rightX - adjustedRadius, y - adjustedRadius * 0.25f), Offset(rightX + adjustedRadius, y - adjustedRadius), strokeWidth = 4.dp.toPx())
         }
         NexorEmotion.SAD -> {
             val pathLeft = Path().apply {
                 moveTo(leftX - adjustedRadius, y - adjustedRadius * 0.3f)
-                quadraticTo(leftX, y + adjustedRadius * 1.05f, leftX + adjustedRadius, y - adjustedRadius * 0.3f)
+                quadraticTo(leftX, y + adjustedRadius * 1.1f, leftX + adjustedRadius, y - adjustedRadius * 0.3f)
             }
             val pathRight = Path().apply {
                 moveTo(rightX - adjustedRadius, y - adjustedRadius * 0.3f)
-                quadraticTo(rightX, y + adjustedRadius * 1.05f, rightX + adjustedRadius, y - adjustedRadius * 0.3f)
+                quadraticTo(rightX, y + adjustedRadius * 1.1f, rightX + adjustedRadius, y - adjustedRadius * 0.3f)
             }
             drawPath(pathLeft, glowColor, style = Stroke(width = 3.5.dp.toPx()))
             drawPath(pathRight, glowColor, style = Stroke(width = 3.5.dp.toPx()))
@@ -280,12 +286,10 @@ private fun DrawScope.drawRobotEyes(
         NexorEmotion.CONCERNED -> {
             drawCircle(glowColor, radius = adjustedRadius * 0.9f, center = Offset(leftX, y))
             drawCircle(glowColor, radius = adjustedRadius * 0.9f, center = Offset(rightX, y))
-            // Raised inner worried brows
             drawLine(glowColor, Offset(leftX - adjustedRadius, y - adjustedRadius * 0.9f), Offset(leftX + adjustedRadius * 0.6f, y - adjustedRadius * 1.35f), strokeWidth = 2.5.dp.toPx())
             drawLine(glowColor, Offset(rightX - adjustedRadius * 0.6f, y - adjustedRadius * 1.35f), Offset(rightX + adjustedRadius, y - adjustedRadius * 0.9f), strokeWidth = 2.5.dp.toPx())
         }
         NexorEmotion.THINKING -> {
-            // Left eye slightly squinted, right eye scanning smoothly
             drawRoundRect(
                 color = glowColor,
                 topLeft = Offset(leftX - adjustedRadius, y - adjustedRadius * 0.35f),
@@ -298,13 +302,12 @@ private fun DrawScope.drawRobotEyes(
                 center = Offset(rightX + thinkingOffset * adjustedRadius * 0.35f, y - adjustedRadius * 0.25f)
             )
             drawCircle(
-                color = Color(0xFF080C10),
+                color = Color(0xFF06090E),
                 radius = adjustedRadius * 0.32f,
                 center = Offset(rightX + thinkingOffset * adjustedRadius * 0.55f, y - adjustedRadius * 0.3f)
             )
         }
         NexorEmotion.LISTENING -> {
-            // Focused concentric listening eyes
             drawCircle(glowColor.copy(alpha = 0.35f), radius = adjustedRadius * 1.35f, center = Offset(leftX, y))
             drawCircle(glowColor.copy(alpha = 0.35f), radius = adjustedRadius * 1.35f, center = Offset(rightX, y))
             drawCircle(glowColor, radius = adjustedRadius * 0.95f, center = Offset(leftX, y))
@@ -315,8 +318,8 @@ private fun DrawScope.drawRobotEyes(
         NexorEmotion.SURPRISED -> {
             drawCircle(glowColor, radius = adjustedRadius * 1.15f, center = Offset(leftX, y))
             drawCircle(glowColor, radius = adjustedRadius * 1.15f, center = Offset(rightX, y))
-            drawCircle(Color(0xFF080C10), radius = adjustedRadius * 0.45f, center = Offset(leftX, y))
-            drawCircle(Color(0xFF080C10), radius = adjustedRadius * 0.45f, center = Offset(rightX, y))
+            drawCircle(Color(0xFF06090E), radius = adjustedRadius * 0.45f, center = Offset(leftX, y))
+            drawCircle(Color(0xFF06090E), radius = adjustedRadius * 0.45f, center = Offset(rightX, y))
         }
         NexorEmotion.PLAYFUL, NexorEmotion.SARCASTIC -> {
             drawCircle(glowColor, radius = adjustedRadius * 0.9f, center = Offset(leftX, y))
@@ -354,7 +357,7 @@ private fun DrawScope.drawRobotEyes(
     }
 }
 
-private fun DrawScope.drawRobotMouth(
+private fun DrawScope.drawRobotFaceMouth(
     emotion: NexorEmotion,
     centerX: Float,
     centerY: Float,
@@ -366,7 +369,6 @@ private fun DrawScope.drawRobotMouth(
     thinkingOffset: Float
 ) {
     if (isSpeaking || emotion == NexorEmotion.SPEAKING) {
-        // Real-time multi-bar speech waveform mouth synced to audioRms & pulse
         val barCount = 5
         val spacing = width / barCount
         val energy = (audioRms.coerceIn(0.15f, 1f) * pulse).coerceIn(0.2f, 1.3f)
