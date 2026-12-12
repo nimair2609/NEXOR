@@ -13,12 +13,16 @@ import com.example.engine.task.TaskVerificationStatus
 import com.example.engine.task.VerificationOutcome
 import com.example.media.MusicPlayerController
 import com.example.media.NexorMusicLibrary
+import com.example.media.YouTubeIframeController
+import com.example.security.ScreenControlManager
 import kotlin.math.roundToInt
 
 class MediaSystemAdapter(
     private val context: Context,
     private val phoneControl: PhoneControlEngine,
-    private val musicPlayerController: MusicPlayerController? = null
+    private val musicPlayerController: MusicPlayerController? = null,
+    private val youTubeIframeController: YouTubeIframeController? = null,
+    private val screenControlManager: ScreenControlManager = ScreenControlManager(context)
 ) : ExecutionAdapter {
 
     override val adapterName: String = "MediaSystemAdapter"
@@ -91,6 +95,99 @@ class MediaSystemAdapter(
                         outputData = mapOf("command" to cmd)
                     )
                 }
+            }
+
+            "media.youtube_play" -> {
+                val query = (params["query"] ?: params["url"] ?: params["video"]).orEmpty().trim()
+                val yt = youTubeIframeController ?: YouTubeIframeController(this.context)
+                val (ok, msg) = yt.resolveAndPrepareVideo(query)
+                AdapterExecutionOutput(
+                    dispatched = ok,
+                    isManualHandoff = !ok,
+                    message = msg,
+                    outputData = mapOf(
+                        "query" to query,
+                        "videoId" to yt.uiState.value.videoId
+                    ),
+                    alreadyVerifiedStatus = if (ok) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                )
+            }
+
+            "media.shuffle" -> {
+                val cmd = when (params["state"]?.uppercase() ?: params["enabled"]?.uppercase()) {
+                    "ON", "TRUE" -> "SHUFFLE_ON"
+                    "OFF", "FALSE" -> "SHUFFLE_OFF"
+                    else -> "TOGGLE_SHUFFLE"
+                }
+                val ctrl = musicPlayerController
+                if (ctrl == null) {
+                    AdapterExecutionOutput(dispatched = false, message = "Music player controller unavailable.")
+                } else {
+                    val (ok, msg) = ctrl.controlPlayback(cmd)
+                    AdapterExecutionOutput(
+                        dispatched = ok,
+                        message = msg,
+                        alreadyVerifiedStatus = if (ok) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                    )
+                }
+            }
+
+            "media.repeat" -> {
+                val mode = when ((params["mode"] ?: params["command"]).orEmpty().uppercase()) {
+                    "ONE", "TRACK" -> "REPEAT_ONE"
+                    "ALL", "PLAYLIST" -> "REPEAT_ALL"
+                    "OFF", "NONE" -> "REPEAT_OFF"
+                    else -> "CYCLE_REPEAT"
+                }
+                val ctrl = musicPlayerController
+                if (ctrl == null) {
+                    AdapterExecutionOutput(dispatched = false, message = "Music player controller unavailable.")
+                } else {
+                    val (ok, msg) = ctrl.controlPlayback(mode)
+                    AdapterExecutionOutput(
+                        dispatched = ok,
+                        message = msg,
+                        alreadyVerifiedStatus = if (ok) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                    )
+                }
+            }
+
+            "system.lock_screen" -> {
+                val outcome = screenControlManager.lockScreen()
+                outcome.needsUserSetupIntent?.let { setupIntent ->
+                    try {
+                        this.context.startActivity(setupIntent)
+                    } catch (_: Exception) {
+                    }
+                }
+                AdapterExecutionOutput(
+                    dispatched = outcome.success || outcome.needsUserSetupIntent != null,
+                    isManualHandoff = outcome.needsUserSetupIntent != null,
+                    message = outcome.message,
+                    outputData = mapOf("methodUsed" to outcome.methodUsed),
+                    alreadyVerifiedStatus = if (outcome.success) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                )
+            }
+
+            "system.wake_screen" -> {
+                val outcome = screenControlManager.wakeScreen()
+                AdapterExecutionOutput(
+                    dispatched = outcome.success,
+                    message = outcome.message,
+                    outputData = mapOf("methodUsed" to outcome.methodUsed),
+                    alreadyVerifiedStatus = if (outcome.success) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                )
+            }
+
+            "system.unlock_assist" -> {
+                val outcome = screenControlManager.requestUnlockAssist(null)
+                AdapterExecutionOutput(
+                    dispatched = outcome.success || outcome.requiresForegroundActivityForUnlock,
+                    isManualHandoff = outcome.requiresForegroundActivityForUnlock,
+                    message = outcome.message,
+                    outputData = mapOf("methodUsed" to outcome.methodUsed),
+                    alreadyVerifiedStatus = if (outcome.success) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                )
             }
 
             "system.volume" -> executeVolume(params)

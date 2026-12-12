@@ -25,6 +25,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
+
 data class MusicPlaybackUiState(
     val hasMediaPermission: Boolean = false,
     val isConnectedToSession: Boolean = false,
@@ -36,6 +42,9 @@ data class MusicPlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val volumeFraction: Float = 1.0f,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val audioOutputRoute: String = "Phone Speaker",
     val statusNote: String = "Local music player standby"
 )
 
@@ -57,6 +66,7 @@ class MusicPlayerController(
     )
     val uiState: StateFlow<MusicPlaybackUiState> = _uiState.asStateFlow()
 
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var positionJob: Job? = null
@@ -240,11 +250,15 @@ class MusicPlayerController(
                 .build()
         }
 
+        requestPlaybackAudioFocus()
+        val routeLabel = detectAudioOutputRoute()
         val mc = ensureConnected()
         if (mc != null) {
             withTimeoutOrNull(1500L) {
                 withContext(Dispatchers.Main) {
                     mc.setMediaItems(mediaItems, safeIndex, 0L)
+                    mc.shuffleModeEnabled = _uiState.value.shuffleEnabled
+                    mc.repeatMode = _uiState.value.repeatMode
                     mc.prepare()
                     mc.play()
                 }
@@ -257,7 +271,8 @@ class MusicPlayerController(
                 currentQueueIndex = safeIndex,
                 durationMs = chosen.durationMs,
                 positionMs = 0L,
-                statusNote = "Playing ${chosen.title} — ${chosen.artist}"
+                audioOutputRoute = routeLabel,
+                statusNote = "Playing ${chosen.title} — ${chosen.artist} ($routeLabel)"
             )
         } else {
             // Keep queue state synced cleanly even in environments without a bound MediaSessionService (e.g. JVM)
@@ -268,10 +283,11 @@ class MusicPlayerController(
                 currentQueueIndex = safeIndex,
                 durationMs = chosen.durationMs,
                 positionMs = 0L,
-                statusNote = "Prepared ${chosen.title} — ${chosen.artist}"
+                audioOutputRoute = routeLabel,
+                statusNote = "Prepared ${chosen.title} — ${chosen.artist} ($routeLabel)"
             )
         }
-        return true to "Playing \"${chosen.title}\" by ${chosen.artist}."
+        return true to "Playing \"${chosen.title}\" by ${chosen.artist} on $routeLabel."
     }
 
     fun controlPlayback(command: String): Pair<Boolean, String> {
@@ -339,7 +355,87 @@ class MusicPlayerController(
                 _uiState.value = _uiState.value.copy(isPlaying = false, positionMs = 0L, statusNote = "Stopped")
                 true to "Stopped NEXOR music playback."
             }
+            "SHUFFLE_ON" -> setShuffleEnabled(true)
+            "SHUFFLE_OFF" -> setShuffleEnabled(false)
+            "TOGGLE_SHUFFLE", "SHUFFLE" -> setShuffleEnabled(!_uiState.value.shuffleEnabled)
+            "REPEAT_ONE" -> setRepeatMode(Player.REPEAT_MODE_ONE)
+            "REPEAT_ALL" -> setRepeatMode(Player.REPEAT_MODE_ALL)
+            "REPEAT_OFF" -> setRepeatMode(Player.REPEAT_MODE_OFF)
+            "CYCLE_REPEAT", "REPEAT" -> {
+                val next = when (_uiState.value.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                setRepeatMode(next)
+            }
             else -> false to "Unsupported media command \"$command\"."
+        }
+    }
+
+    fun setShuffleEnabled(enabled: Boolean): Pair<Boolean, String> {
+        mediaController?.shuffleModeEnabled = enabled
+        _uiState.value = _uiState.value.copy(shuffleEnabled = enabled)
+        return true to if (enabled) "Shuffle mode turned on, Boss." else "Shuffle mode turned off."
+    }
+
+    fun setRepeatMode(mode: Int): Pair<Boolean, String> {
+        val safe = when (mode) {
+            Player.REPEAT_MODE_ONE, Player.REPEAT_MODE_ALL -> mode
+            else -> Player.REPEAT_MODE_OFF
+        }
+        mediaController?.repeatMode = safe
+        _uiState.value = _uiState.value.copy(repeatMode = safe)
+        val label = when (safe) {
+            Player.REPEAT_MODE_ONE -> "Repeat current track enabled."
+            Player.REPEAT_MODE_ALL -> "Repeat playlist enabled."
+            else -> "Repeat turned off."
+        }
+        return true to label
+    }
+
+    fun detectAudioOutputRoute(): String {
+        val am = audioManager ?: return "Phone Speaker"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val outputs = try {
+                am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            } catch (_: Exception) {
+                emptyArray()
+            }
+            val bt = outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+            }
+            if (bt != null) return "Bluetooth (${bt.productName?.toString()?.ifBlank { "Audio" } ?: "Audio"})"
+            val wired = outputs.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+            if (wired != null) return "Wired Headset"
+        }
+        return "Phone Speaker"
+    }
+
+    private fun requestPlaybackAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .build()
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            }
+        } catch (_: Exception) {
         }
     }
 

@@ -104,6 +104,11 @@ class NexorAccessibilityService : AccessibilityService() {
                 false
             }
         }
+
+        fun lockScreen(): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return false
+            return performNavigationAction(GLOBAL_ACTION_LOCK_SCREEN)
+        }
     }
 
     override fun onServiceConnected() {

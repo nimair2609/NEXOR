@@ -14,7 +14,11 @@ enum class NexorEmotion {
     CURIOUS,
     CONFIDENT,
     PLAYFUL,
-    SARCASTIC
+    SARCASTIC,
+    THINKING,
+    LISTENING,
+    SPEAKING,
+    CONCERNED
 }
 
 data class EmotionResult(
@@ -32,6 +36,17 @@ class EmotionEngine {
         val lower = text.lowercase(Locale.ROOT)
 
         return when {
+            lower.contains("emergency") || lower.contains("hospital") || lower.contains("urgent") ||
+                lower.contains("crash") || lower.contains("warning") || lower.contains("failed") ||
+                lower.contains("worried") || lower.contains("problem") || lower.contains("alert") ->
+                EmotionResult(
+                    emotion = NexorEmotion.CONCERNED,
+                    confidence = 0.91f,
+                    facialExpression = "CONCERNED",
+                    speechRateModifier = 0.95f,
+                    pitchModifier = 0.97f,
+                    empatheticPrefix = "I'm on it right away, Boss. "
+                )
             lower.contains("joke") || lower.contains("haha") || lower.contains("lol") || lower.contains("dog driving") || lower.contains("funny") ->
                 EmotionResult(
                     emotion = NexorEmotion.LAUGHING,
@@ -76,6 +91,15 @@ class EmotionEngine {
                     speechRateModifier = 1.0f,
                     pitchModifier = 1.04f,
                     empatheticPrefix = "Excuse me, boss! "
+                )
+            lower.contains("analyze") || lower.contains("calculate") || lower.contains("compare") ||
+                lower.contains("plan") || lower.contains("think") || lower.contains("research") ->
+                EmotionResult(
+                    emotion = NexorEmotion.THINKING,
+                    confidence = 0.86f,
+                    facialExpression = "THINKING",
+                    speechRateModifier = 0.94f,
+                    pitchModifier = 0.99f
                 )
             lower.contains("why") || lower.contains("how") || lower.contains("what if") || lower.contains("curious") || lower.contains("explain") ->
                 EmotionResult(
@@ -122,5 +146,32 @@ class EmotionEngine {
                     pitchModifier = 1.02f
                 )
         }
+    }
+
+    fun prosodyFor(
+        emotion: NexorEmotion,
+        baseRate: Float,
+        basePitch: Float,
+        intensity: String
+    ): Pair<Float, Float> {
+        val weight = when (intensity.uppercase(Locale.ROOT)) {
+            "LOW" -> 0.45f
+            "HIGH" -> 1.35f
+            else -> 1.0f
+        }
+        val (rateMod, pitchMod) = when (emotion) {
+            NexorEmotion.HAPPY, NexorEmotion.LAUGHING, NexorEmotion.EXCITED -> 1.06f to 1.06f
+            NexorEmotion.SAD -> 0.88f to 0.94f
+            NexorEmotion.ANGRY -> 1.03f to 0.92f
+            NexorEmotion.CONCERNED -> 0.94f to 0.96f
+            NexorEmotion.THINKING -> 0.93f to 0.98f
+            NexorEmotion.SURPRISED -> 1.05f to 1.07f
+            NexorEmotion.CARING -> 0.92f to 0.99f
+            NexorEmotion.SPEAKING, NexorEmotion.LISTENING, NexorEmotion.CONFIDENT, NexorEmotion.NEUTRAL -> 1.0f to 1.0f
+            NexorEmotion.CURIOUS, NexorEmotion.PLAYFUL, NexorEmotion.SARCASTIC -> 1.0f to 1.03f
+        }
+        val rate = (baseRate * (1.0f + (rateMod - 1.0f) * weight)).coerceIn(0.65f, 1.45f)
+        val pitch = (basePitch * (1.0f + (pitchMod - 1.0f) * weight)).coerceIn(0.70f, 1.45f)
+        return rate to pitch
     }
 }

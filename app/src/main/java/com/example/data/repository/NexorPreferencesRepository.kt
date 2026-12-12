@@ -90,8 +90,15 @@ data class NexorSettings(
     val receptionistVoiceAnnouncementEnabled: Boolean = true,
     val voipSipEnabled: Boolean = false,
     val voipSipServer: String = "",
+    val voipSipPort: Int = 5060,
+    val voipSipTransport: String = "UDP", // UDP, TCP, TLS
     val voipSipUsername: String = "",
     val voipSipPassword: String = "",
+    val voipStunServer: String = "stun.l.google.com:19302",
+    val sipAnswerPolicy: String = "ALWAYS_ASK_BOSS", // ALWAYS_ASK_BOSS, AUTO_ANSWER_APPROVED_SIP, AUTO_ANSWER_UNKNOWN_SIP_AI
+    val sipApprovedCallersCsv: String = "",
+    val activeCallScriptProfile: String = "PERSONAL", // PERSONAL, BUSINESS
+    val wakeWordCalibrationCsv: String = "",
     // Real-Time Notification Assistant (Module 1) Privacy & Approved Apps
     val approvedNotificationPackagesCsv: String = DEFAULT_APPROVED_NOTIFICATION_PACKAGES,
     val realTimeNotificationVoiceAnnounce: Boolean = true,
@@ -110,6 +117,13 @@ data class NexorSettings(
         get() = approvedNotificationPackagesCsv
             .split(",")
             .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+    val sipApprovedCallers: Set<String>
+        get() = sipApprovedCallersCsv
+            .split(",")
+            .map { it.trim().lowercase() }
             .filter { it.isNotBlank() }
             .toSet()
 
@@ -197,8 +211,15 @@ class NexorPreferencesRepository(
         val RECEPTIONIST_VOICE_ANNOUNCEMENT = booleanPreferencesKey("receptionist_voice_announcement")
         val VOIP_SIP_ENABLED = booleanPreferencesKey("voip_sip_enabled")
         val VOIP_SIP_SERVER = stringPreferencesKey("voip_sip_server")
+        val VOIP_SIP_PORT = intPreferencesKey("voip_sip_port")
+        val VOIP_SIP_TRANSPORT = stringPreferencesKey("voip_sip_transport")
         val VOIP_SIP_USERNAME = stringPreferencesKey("voip_sip_username")
         val VOIP_SIP_PASSWORD = stringPreferencesKey("voip_sip_password")
+        val VOIP_STUN_SERVER = stringPreferencesKey("voip_stun_server")
+        val SIP_ANSWER_POLICY = stringPreferencesKey("sip_answer_policy")
+        val SIP_APPROVED_CALLERS = stringPreferencesKey("sip_approved_callers")
+        val ACTIVE_CALL_SCRIPT_PROFILE = stringPreferencesKey("active_call_script_profile")
+        val WAKE_WORD_CALIBRATION_CSV = stringPreferencesKey("wake_word_calibration_csv")
         val APPROVED_NOTIF_PACKAGES = stringPreferencesKey("approved_notif_packages")
         val REALTIME_NOTIF_VOICE_ANNOUNCE = booleanPreferencesKey("realtime_notif_voice_announce")
         val READ_NOTIF_ON_LOCKSCREEN = booleanPreferencesKey("read_notif_on_lockscreen")
@@ -321,8 +342,23 @@ class NexorPreferencesRepository(
             receptionistVoiceAnnouncementEnabled = prefs[Keys.RECEPTIONIST_VOICE_ANNOUNCEMENT] ?: true,
             voipSipEnabled = prefs[Keys.VOIP_SIP_ENABLED] ?: false,
             voipSipServer = prefs[Keys.VOIP_SIP_SERVER] ?: "",
+            voipSipPort = (prefs[Keys.VOIP_SIP_PORT] ?: 5060).coerceIn(1, 65535),
+            voipSipTransport = (prefs[Keys.VOIP_SIP_TRANSPORT] ?: "UDP").uppercase().let {
+                if (it in setOf("UDP", "TCP", "TLS")) it else "UDP"
+            },
             voipSipUsername = prefs[Keys.VOIP_SIP_USERNAME] ?: "",
             voipSipPassword = cryptoManager.decrypt(prefs[Keys.VOIP_SIP_PASSWORD] ?: ""),
+            voipStunServer = (prefs[Keys.VOIP_STUN_SERVER] ?: "stun.l.google.com:19302")
+                .ifBlank { "stun.l.google.com:19302" },
+            sipAnswerPolicy = (prefs[Keys.SIP_ANSWER_POLICY] ?: "ALWAYS_ASK_BOSS").uppercase().let {
+                if (it in setOf("ALWAYS_ASK_BOSS", "AUTO_ANSWER_APPROVED_SIP", "AUTO_ANSWER_UNKNOWN_SIP_AI")) it
+                else "ALWAYS_ASK_BOSS"
+            },
+            sipApprovedCallersCsv = prefs[Keys.SIP_APPROVED_CALLERS] ?: "",
+            activeCallScriptProfile = (prefs[Keys.ACTIVE_CALL_SCRIPT_PROFILE] ?: "PERSONAL").uppercase().let {
+                if (it == "BUSINESS") "BUSINESS" else "PERSONAL"
+            },
+            wakeWordCalibrationCsv = prefs[Keys.WAKE_WORD_CALIBRATION_CSV] ?: "",
             approvedNotificationPackagesCsv = (prefs[Keys.APPROVED_NOTIF_PACKAGES]
                 ?: NexorSettings.DEFAULT_APPROVED_NOTIFICATION_PACKAGES)
                 .ifBlank { NexorSettings.DEFAULT_APPROVED_NOTIFICATION_PACKAGES },
@@ -643,20 +679,55 @@ class NexorPreferencesRepository(
         voiceAnnouncementEnabled: Boolean? = null,
         voipSipEnabled: Boolean? = null,
         voipSipServer: String? = null,
+        voipSipPort: Int? = null,
+        voipSipTransport: String? = null,
         voipSipUsername: String? = null,
-        voipSipPassword: String? = null
+        voipSipPassword: String? = null,
+        voipStunServer: String? = null,
+        sipAnswerPolicy: String? = null,
+        sipApprovedCallersCsv: String? = null,
+        activeCallScriptProfile: String? = null
     ) {
         context.dataStore.edit { prefs ->
             ownerName?.let { prefs[Keys.RECEPTIONIST_OWNER_NAME] = it.trim().ifBlank { "Nimai" } }
             voiceAnnouncementEnabled?.let { prefs[Keys.RECEPTIONIST_VOICE_ANNOUNCEMENT] = it }
             voipSipEnabled?.let { prefs[Keys.VOIP_SIP_ENABLED] = it }
             voipSipServer?.let { prefs[Keys.VOIP_SIP_SERVER] = it.trim() }
+            voipSipPort?.let { prefs[Keys.VOIP_SIP_PORT] = it.coerceIn(1, 65535) }
+            voipSipTransport?.let {
+                val t = it.uppercase().trim()
+                prefs[Keys.VOIP_SIP_TRANSPORT] = if (t in setOf("UDP", "TCP", "TLS")) t else "UDP"
+            }
             voipSipUsername?.let { prefs[Keys.VOIP_SIP_USERNAME] = it.trim() }
             voipSipPassword?.let {
                 val trimmed = it.trim()
                 prefs[Keys.VOIP_SIP_PASSWORD] = if (trimmed.isEmpty()) "" else cryptoManager.encrypt(trimmed)
             }
+            voipStunServer?.let {
+                prefs[Keys.VOIP_STUN_SERVER] = it.trim().ifBlank { "stun.l.google.com:19302" }
+            }
+            sipAnswerPolicy?.let {
+                val policy = it.uppercase().trim()
+                prefs[Keys.SIP_ANSWER_POLICY] = if (policy in setOf(
+                        "ALWAYS_ASK_BOSS",
+                        "AUTO_ANSWER_APPROVED_SIP",
+                        "AUTO_ANSWER_UNKNOWN_SIP_AI"
+                    )
+                ) policy else "ALWAYS_ASK_BOSS"
+            }
+            sipApprovedCallersCsv?.let { prefs[Keys.SIP_APPROVED_CALLERS] = it.trim() }
+            activeCallScriptProfile?.let {
+                prefs[Keys.ACTIVE_CALL_SCRIPT_PROFILE] = if (it.uppercase().trim() == "BUSINESS") "BUSINESS" else "PERSONAL"
+            }
         }
+    }
+
+    suspend fun updateWakeWordSensitivity(sensitivity: Float) {
+        context.dataStore.edit { it[Keys.WAKE_WORD_SENSITIVITY] = sensitivity.coerceIn(0.35f, 0.95f) }
+    }
+
+    suspend fun updateWakeWordCalibrationCsv(csv: String) {
+        context.dataStore.edit { it[Keys.WAKE_WORD_CALIBRATION_CSV] = csv.trim() }
     }
 
     suspend fun updateNotificationAssistantSettings(

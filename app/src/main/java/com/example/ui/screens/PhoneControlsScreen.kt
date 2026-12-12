@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
+import android.webkit.WebView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,24 +41,30 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Snooze
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +85,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -84,9 +94,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
 import com.example.alarm.NaturalTimeParser
 import com.example.alarm.TimeParseResult
+import com.example.media.YouTubePlayerState
 import com.example.security.NexorPermissionEngine
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
@@ -107,10 +120,14 @@ fun PhoneControlsScreen(
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val musicUiState by viewModel.musicUiState.collectAsState()
+    val youTubeUiState by viewModel.youTubeUiState.collectAsState()
+    val screenControlStatus by viewModel.screenControlStatus.collectAsState()
+    val screenActionMessage by viewModel.screenActionMessage.collectAsState()
     val scheduledReminders by viewModel.scheduledReminders.collectAsState()
     val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val musicActionMessage by viewModel.musicActionMessage.collectAsState()
     val alarmActionStatus by viewModel.alarmActionStatus.collectAsState()
+    var ytQueryInput by remember { mutableStateOf("") }
 
     var pendingFlashCommand by remember { mutableStateOf<String?>(null) }
     var showCameraRationale by remember { mutableStateOf(false) }
@@ -393,6 +410,205 @@ fun PhoneControlsScreen(
                     Text("Query Network", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
             }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Embedded YouTube IFrame Player API Card (Part 6)
+        CyberCommandCard(
+            isHighlighted = youTubeUiState.isVisible,
+            accentColor = if (youTubeUiState.playerState == YouTubePlayerState.PLAYING) NexorNeonGreen else colorScheme.primary,
+            modifier = Modifier.testTag("youtube_player_card")
+        ) {
+            CyberSectionHeader(
+                title = "YOUTUBE EMBEDDED PLAYER",
+                icon = Icons.Default.PlayArrow,
+                badgeText = if (youTubeUiState.isVisible) youTubeUiState.playerState.label.uppercase() else "IFRAME API",
+                badgeColor = when (youTubeUiState.playerState) {
+                    YouTubePlayerState.PLAYING -> NexorNeonGreen
+                    YouTubePlayerState.ERROR -> NexorCrimson
+                    else -> colorScheme.primary
+                }
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = ytQueryInput,
+                    onValueChange = { ytQueryInput = it },
+                    label = { Text("Song, video query or YouTube link") },
+                    singleLine = true,
+                    colors = cyberOutlinedTextFieldColors(),
+                    modifier = Modifier.weight(1f).testTag("youtube_query_input")
+                )
+                Button(
+                    onClick = { viewModel.playYouTubeQuery(ytQueryInput) },
+                    colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary, contentColor = colorScheme.onPrimary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("youtube_play_query_btn")
+                ) {
+                    Text("Play", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (youTubeUiState.errorDetail.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = youTubeUiState.errorDetail,
+                    fontSize = 11.sp,
+                    color = NexorCrimson
+                )
+            }
+            if (youTubeUiState.isVisible && youTubeUiState.videoId.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "${youTubeUiState.queryTitle} (${youTubeUiState.videoId})",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            tag = youTubeUiState.videoId
+                            viewModel.youTubeController.configureWebView(this, youTubeUiState.videoId)
+                        }
+                    },
+                    update = { webView ->
+                        if (webView.tag != youTubeUiState.videoId) {
+                            webView.tag = youTubeUiState.videoId
+                            viewModel.youTubeController.configureWebView(webView, youTubeUiState.videoId)
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .testTag("youtube_iframe_webview")
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { viewModel.controlYouTube("PLAY") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("yt_play_btn")
+                    ) {
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Play YouTube", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Play", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.controlYouTube("PAUSE") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("yt_pause_btn")
+                    ) {
+                        Icon(Icons.Default.Pause, contentDescription = "Pause YouTube", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Pause", fontSize = 11.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.controlYouTube("STOP") },
+                        border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                        modifier = Modifier.weight(0.8f).heightIn(min = 48.dp).testTag("yt_close_btn")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close YouTube", modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Close", fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+        CyberHorizontalDivider()
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Compliant Screen Lock, Wake & Unlock Assist (Part 5)
+        CyberCommandCard(modifier = Modifier.testTag("screen_control_card")) {
+            CyberSectionHeader(
+                title = "COMPLIANT SCREEN CONTROL",
+                icon = Icons.Default.Lock,
+                badgeText = if (screenControlStatus.isDeviceLocked) "LOCKED" else "AWAKE",
+                badgeColor = if (screenControlStatus.isDeviceLocked) NexorAmber else NexorNeonGreen
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CyberBadge(
+                    text = if (screenControlStatus.accessibilityLockAvailable) "ACCESSIBILITY LOCK" else "NO ACC LOCK",
+                    color = if (screenControlStatus.accessibilityLockAvailable) NexorNeonGreen else NexorAmber
+                )
+                CyberBadge(
+                    text = if (screenControlStatus.deviceAdminLockAvailable) "ADMIN LOCK READY" else "ADMIN LOCK OFF",
+                    color = if (screenControlStatus.deviceAdminLockAvailable) NexorNeonGreen else colorScheme.primary
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.lockDeviceScreen() },
+                    border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("screen_lock_button")
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Lock", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.wakeDeviceScreen() },
+                    border = BorderStroke(1.dp, NexorNeonGreen.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorNeonGreen),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("screen_wake_button")
+                ) {
+                    Icon(Icons.Default.WbSunny, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Wake", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.unlockDeviceAssist(context as? Activity) },
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colorScheme.primary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1.1f).heightIn(min = 48.dp).testTag("screen_unlock_assist_button")
+                ) {
+                    Icon(Icons.Default.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Unlock UI", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (!screenActionMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = screenActionMessage.orEmpty(),
+                    fontSize = 11.sp,
+                    color = colorScheme.primary,
+                    lineHeight = 15.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Uses OS Accessibility/Device Admin & KeyguardManager; never bypasses PIN, pattern, or biometric locks.",
+                fontSize = 10.sp,
+                color = colorScheme.onSurfaceVariant,
+                lineHeight = 14.sp
+            )
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
         CyberHorizontalDivider()
@@ -726,6 +942,53 @@ fun PhoneControlsScreen(
                     Text("Next", fontSize = 12.sp)
                 }
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            val repeatLabel = when (musicUiState.repeatMode) {
+                Player.REPEAT_MODE_ONE -> "Repeat: ONE"
+                Player.REPEAT_MODE_ALL -> "Repeat: ALL"
+                else -> "Repeat: OFF"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { viewModel.controlMusic("TOGGLE_SHUFFLE") },
+                    border = BorderStroke(1.dp, if (musicUiState.shuffleEnabled) NexorNeonGreen else colorScheme.outline.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (musicUiState.shuffleEnabled) NexorNeonGreen else colorScheme.onSurface
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("music_shuffle_button")
+                ) {
+                    Icon(Icons.Default.Shuffle, contentDescription = "Toggle Shuffle", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (musicUiState.shuffleEnabled) "Shuffle: ON" else "Shuffle: OFF", fontSize = 11.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.controlMusic("CYCLE_REPEAT") },
+                    border = BorderStroke(
+                        1.dp,
+                        if (musicUiState.repeatMode != Player.REPEAT_MODE_OFF) NexorNeonGreen else colorScheme.outline.copy(alpha = 0.6f)
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (musicUiState.repeatMode != Player.REPEAT_MODE_OFF) NexorNeonGreen else colorScheme.onSurface
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("music_repeat_button")
+                ) {
+                    Icon(Icons.Default.Repeat, contentDescription = "Cycle Repeat Mode", modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(repeatLabel, fontSize = 11.sp, maxLines = 1)
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            CyberBadge(
+                text = "AUDIO OUTPUT: ${musicUiState.audioOutputRoute.uppercase()}",
+                color = colorScheme.primary
+            )
 
             if (musicUiState.libraryTracks.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))

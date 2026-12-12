@@ -2397,13 +2397,13 @@ fun SettingsScreen(
                 CyberSectionHeader(
                     title = "SYSTEM IDENTITY",
                     icon = Icons.Default.Info,
-                    badgeText = "v5 ROOM"
+                    badgeText = "v8 ROOM"
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 TelemetryRow("Application", "NEXOR (by NR Group)")
                 TelemetryRow("Target Device", "OPPO CPH2667")
                 TelemetryRow("Package ID", "com.aistudio.nexor.nrgp")
-                TelemetryRow("Encrypted DB", "Room v5 (1->2->3->4->5)")
+                TelemetryRow("Encrypted DB", "Room v8 (1->2->3->4->5->6->7->8)")
                 TelemetryRow("Search & AI", "Multi-Provider + Keyless HTTPS", NexorNeonGreen)
             }
 

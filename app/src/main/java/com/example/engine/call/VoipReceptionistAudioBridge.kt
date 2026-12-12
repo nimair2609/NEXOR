@@ -16,6 +16,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.engine.voice.TextToSpeechManager
 import com.example.service.NexorVoipConnectionService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,11 +33,28 @@ enum class CallTransportType {
 data class SipAccountConfig(
     val server: String = "",
     val port: Int = 5060,
+    val transport: SipTransportProtocol = SipTransportProtocol.UDP,
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
+    val stunServer: String = "stun.l.google.com:19302"
 ) {
     val isConfigured: Boolean
         get() = server.isNotBlank() && username.isNotBlank()
+
+    fun toEngineConfig(): SipEngineConfig {
+        val parts = stunServer.trim().split(":")
+        val stunHost = parts.getOrNull(0).orEmpty().ifBlank { "stun.l.google.com" }
+        val stunPort = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 65535) ?: 19302
+        return SipEngineConfig(
+            server = server.trim(),
+            port = port.coerceIn(1, 65535),
+            transport = transport,
+            username = username.trim(),
+            password = password,
+            stunServerHost = stunHost,
+            stunServerPort = stunPort
+        )
+    }
 }
 
 data class VoipBridgeStatus(
@@ -45,7 +63,10 @@ data class VoipBridgeStatus(
     val isMicCaptured: Boolean = false,
     val isSpeakerEnabled: Boolean = false,
     val sipConfigReady: Boolean = false,
-    val lastProbeMessage: String = "VoIP/SIP bridge ready for self-managed calls"
+    val sipRegistrationStatus: SipRegistrationStatus = SipRegistrationStatus.UNREGISTERED,
+    val publicNatEndpoint: String? = null,
+    val rtpActive: Boolean = false,
+    val lastProbeMessage: String = "VoIP/SIP bridge ready for self-managed & RFC-3261 calls"
 )
 
 /**
@@ -67,8 +88,14 @@ class VoipReceptionistAudioBridge(
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
 
+    val rtpAudioEngine: RtpAudioEngine = RtpAudioEngine()
+    val sipProtocolEngine: SipProtocolEngine = SipProtocolEngine(rtpAudioEngine)
+
     private val _bridgeStatus = MutableStateFlow(VoipBridgeStatus())
     val bridgeStatus: StateFlow<VoipBridgeStatus> = _bridgeStatus.asStateFlow()
+
+    val sipEngineState: StateFlow<SipEngineUiState> = sipProtocolEngine.state
+    val rtpTelemetry: StateFlow<RtpSessionTelemetry> = rtpAudioEngine.telemetry
 
     private var savedAudioMode: Int? = null
     private var savedSpeakerphoneOn: Boolean? = null
@@ -186,9 +213,13 @@ class VoipReceptionistAudioBridge(
         onDone: (() -> Unit)? = null
     ) {
         if (ttsManager == null || !ttsManager.isInitialized) {
+            sipProtocolEngine.streamSynthesizedSpeechOverRtp(text)
             onStart?.invoke()
             onDone?.invoke()
             return
+        }
+        if (sipProtocolEngine.state.value.activeSipCall != null) {
+            sipProtocolEngine.streamSynthesizedSpeechOverRtp(text)
         }
         ttsManager.speak(
             text = text,
@@ -198,6 +229,54 @@ class VoipReceptionistAudioBridge(
             onStart = onStart,
             onDone = onDone
         )
+    }
+
+    fun registerSipWithEngine(
+        config: SipAccountConfig,
+        scope: CoroutineScope,
+        onIncomingSipInvite: ((SipCallSession) -> Unit)? = null,
+        onRemoteBye: ((String) -> Unit)? = null
+    ): Pair<Boolean, String> {
+        if (!config.isConfigured) {
+            return false to "SIP server & username are required."
+        }
+        val engineCfg = config.toEngineConfig()
+        val nat = sipProtocolEngine.discoverNatMapping(engineCfg.stunServerHost, engineCfg.stunServerPort)
+        sipProtocolEngine.setCallbacks(
+            onIncomingInvite = { session -> onIncomingSipInvite?.invoke(session) },
+            onRemoteBye = { callId -> onRemoteBye?.invoke(callId) }
+        )
+        val (ok, msg) = sipProtocolEngine.startAndRegister(engineCfg, scope)
+        _bridgeStatus.value = _bridgeStatus.value.copy(
+            sipConfigReady = ok,
+            sipRegistrationStatus = sipProtocolEngine.state.value.registrationStatus,
+            publicNatEndpoint = if (nat.success && nat.publicIp != null) "${nat.publicIp}:${nat.publicPort}" else null,
+            lastProbeMessage = msg
+        )
+        return ok to msg
+    }
+
+    fun unregisterSip() {
+        sipProtocolEngine.stop()
+        _bridgeStatus.value = _bridgeStatus.value.copy(
+            sipConfigReady = false,
+            sipRegistrationStatus = SipRegistrationStatus.UNREGISTERED,
+            rtpActive = false,
+            lastProbeMessage = "SIP engine unregistered cleanly."
+        )
+    }
+
+    fun holdActiveSipCall(hold: Boolean): Pair<Boolean, String> {
+        rtpAudioEngine.setHoldMuted(hold)
+        return if (sipProtocolEngine.state.value.activeSipCall != null) {
+            sipProtocolEngine.sendHoldReInvite(hold)
+        } else {
+            true to if (hold) "Muted local VoIP audio bridge for hold." else "Resumed local VoIP audio bridge."
+        }
+    }
+
+    fun transferActiveSipCall(targetUri: String): Pair<Boolean, String> {
+        return sipProtocolEngine.sendReferTransfer(targetUri)
     }
 
     /**
@@ -239,13 +318,15 @@ class VoipReceptionistAudioBridge(
     }
 
     /**
-     * Tests real SIP OPTIONS/REGISTER UDP reachability to a user-configured SIP server.
+     * Tests real SIP OPTIONS + STUN reachability to a user-configured SIP server.
      * Never fakes success if the server is unconfigured or unreachable.
      */
     fun probeSipServerReachability(config: SipAccountConfig): Pair<Boolean, String> {
         if (!config.isConfigured) {
             return false to "SIP server & username are not configured. Enter your SIP details or use Self-Managed VoIP Session mode."
         }
+        val engineCfg = config.toEngineConfig()
+        val nat = sipProtocolEngine.discoverNatMapping(engineCfg.stunServerHost, engineCfg.stunServerPort)
         return try {
             val address = InetAddress.getByName(config.server.trim())
             val socket = DatagramSocket()
@@ -253,7 +334,7 @@ class VoipReceptionistAudioBridge(
             val branch = "z9hG4bK${UUID.randomUUID().toString().take(8)}"
             val sipOptions = buildString {
                 append("OPTIONS sip:${config.username}@${config.server}:${config.port} SIP/2.0\r\n")
-                append("Via: SIP/2.0/UDP localhost:$portStub;branch=$branch\r\n")
+                append("Via: SIP/2.0/${config.transport.name} localhost:${config.port};branch=$branch\r\n")
                 append("Max-Forwards: 70\r\n")
                 append("To: <sip:${config.username}@${config.server}>\r\n")
                 append("From: <sip:${config.username}@${config.server}>;tag=nexor1\r\n")
@@ -270,18 +351,18 @@ class VoipReceptionistAudioBridge(
             socket.close()
             _bridgeStatus.value = _bridgeStatus.value.copy(
                 sipConfigReady = reply.startsWith("SIP/2.0"),
-                lastProbeMessage = "SIP server responded: $reply"
+                publicNatEndpoint = if (nat.success && nat.publicIp != null) "${nat.publicIp}:${nat.publicPort}" else null,
+                lastProbeMessage = "SIP server responded: $reply${if (nat.success) " (${nat.detail})" else ""}"
             )
             true to "SIP server reachable: $reply"
         } catch (e: Exception) {
             val msg = "SIP probe did not receive a SIP/2.0 reply: ${e.localizedMessage ?: "Timeout"}"
             _bridgeStatus.value = _bridgeStatus.value.copy(
                 sipConfigReady = false,
+                publicNatEndpoint = if (nat.success && nat.publicIp != null) "${nat.publicIp}:${nat.publicPort}" else null,
                 lastProbeMessage = msg
             )
             false to msg
         }
     }
-
-    private val portStub: Int = 5060
 }

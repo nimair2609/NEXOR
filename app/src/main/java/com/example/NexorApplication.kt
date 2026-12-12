@@ -5,6 +5,7 @@ import com.example.alarm.NexorAlarmScheduler
 import com.example.data.local.NexorDatabase
 import com.example.data.repository.AlarmReminderRepository
 import com.example.data.repository.BackupManager
+import com.example.data.repository.CallScriptRepository
 import com.example.data.repository.CallSummaryRepository
 import com.example.data.repository.ChatRepository
 import com.example.data.repository.MemoryRepository
@@ -14,6 +15,7 @@ import com.example.data.repository.NotificationRepository
 import com.example.data.repository.PrivacyAuditRepository
 import com.example.data.repository.VoiceAuthRepository
 import com.example.engine.NexorOrchestrator
+import com.example.engine.PriorityInterruptionEngine
 import com.example.engine.ai.LiteRtLmEngine
 import com.example.engine.call.CallAiAssistantController
 import com.example.engine.call.CallReceptionistController
@@ -22,7 +24,9 @@ import com.example.engine.call.VoipReceptionistAudioBridge
 import com.example.engine.search.InternetSearchEngine
 import com.example.engine.task.TaskHistoryRepository
 import com.example.media.MusicPlayerController
+import com.example.media.YouTubeIframeController
 import com.example.security.NexorCryptoManager
+import com.example.security.ScreenControlManager
 import com.example.telecom.CallManager
 import com.example.telecom.CallNotificationManager
 import com.example.telecom.DialerRoleManager
@@ -49,7 +53,11 @@ class NexorApplication : Application() {
     val taskHistoryRepository by lazy { TaskHistoryRepository(database.taskHistoryDao(), cryptoManager) }
     val alarmReminderRepository by lazy { AlarmReminderRepository(database.scheduledReminderDao(), cryptoManager) }
     val nexorAlarmScheduler by lazy { NexorAlarmScheduler(this) }
+    val priorityInterruptionEngine by lazy { PriorityInterruptionEngine() }
+    val screenControlManager by lazy { ScreenControlManager(this) }
+    val callScriptRepository by lazy { CallScriptRepository(database.callScriptDao(), cryptoManager) }
     val musicPlayerController by lazy { MusicPlayerController(this, applicationScope) }
+    val youTubeIframeController by lazy { YouTubeIframeController(this) }
     val liteRtLmEngine by lazy { LiteRtLmEngine(this) }
     val internetSearchEngine by lazy { InternetSearchEngine() }
 
@@ -87,7 +95,10 @@ class NexorApplication : Application() {
             callManager = callManager,
             musicPlayerController = musicPlayerController,
             alarmReminderRepository = alarmReminderRepository,
-            nexorAlarmScheduler = nexorAlarmScheduler
+            nexorAlarmScheduler = nexorAlarmScheduler,
+            youTubeIframeController = youTubeIframeController,
+            screenControlManager = screenControlManager,
+            priorityInterruptionEngine = priorityInterruptionEngine
         )
     }
 
@@ -104,13 +115,18 @@ class NexorApplication : Application() {
             privacyAuditRepository = privacyAuditRepository,
             callNotificationManager = callNotificationManager,
             ttsProvider = { orchestrator.ttsManager },
-            voiceListenCallback = { onResult -> orchestrator.listenOnceForReceptionist(onResult) }
+            voiceListenCallback = { onResult -> orchestrator.listenOnceForReceptionist(onResult) },
+            callScriptRepository = callScriptRepository,
+            priorityEngine = priorityInterruptionEngine
         )
     }
 
     override fun onCreate() {
         super.onCreate()
         orchestrator.initialize()
+        applicationScope.launch(Dispatchers.IO) {
+            callScriptRepository.ensureDefaultsSeeded()
+        }
         applicationScope.launch {
             preferencesRepository.settingsFlow.collect { settings ->
                 callAiAssistantController.syncSettings(settings)

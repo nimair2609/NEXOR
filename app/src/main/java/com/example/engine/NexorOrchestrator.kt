@@ -68,8 +68,11 @@ import com.example.engine.voice.SpeakerVerifier
 import com.example.engine.voice.SpeechRecognitionManager
 import com.example.engine.voice.TextToSpeechManager
 import com.example.engine.voice.WakeWordDetector
+import com.example.engine.voice.WakeWordDiagnostics
 import com.example.media.MusicPlayerController
+import com.example.media.YouTubeIframeController
 import com.example.security.NexorCryptoManager
+import com.example.security.ScreenControlManager
 import com.example.telecom.CallManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -102,7 +105,10 @@ class NexorOrchestrator(
     private val callManager: CallManager? = null,
     private val musicPlayerController: MusicPlayerController? = null,
     private val alarmReminderRepository: AlarmReminderRepository? = null,
-    private val nexorAlarmScheduler: NexorAlarmScheduler? = null
+    private val nexorAlarmScheduler: NexorAlarmScheduler? = null,
+    private val youTubeIframeController: YouTubeIframeController? = null,
+    private val screenControlManager: ScreenControlManager? = null,
+    val priorityInterruptionEngine: PriorityInterruptionEngine = PriorityInterruptionEngine()
 ) {
     private val TAG = "NexorOrchestrator"
 
@@ -142,7 +148,9 @@ class NexorOrchestrator(
             callManager = callManager,
             musicPlayerController = musicPlayerController,
             alarmReminderRepository = alarmReminderRepository,
-            nexorAlarmScheduler = nexorAlarmScheduler
+            nexorAlarmScheduler = nexorAlarmScheduler,
+            youTubeIframeController = youTubeIframeController,
+            screenControlManager = screenControlManager
         )
     }
     val approvalEngine = ApprovalEngine()
@@ -361,6 +369,10 @@ class NexorOrchestrator(
                     )
                 )
                 wakeWordDetector?.setMuted(settings.emergencyMicMute)
+                wakeWordDetector?.updateSensitivity(settings.wakeWordSensitivity)
+                if (settings.wakeWordCalibrationCsv.isNotBlank()) {
+                    wakeWordDetector?.applyCalibrationCsv(settings.wakeWordCalibrationCsv)
+                }
                 if (settings.emergencyMicMute) {
                     stopAllAudioProcessing()
                 } else if (settings.wakeWordEnabled && !settings.emergencyMicMute) {
@@ -405,23 +417,42 @@ class NexorOrchestrator(
             }
         }
 
-        // Module 1: Real-time Notification Voice Announcement Flow
+        // Module 1: Real-time Notification Voice Announcement Flow + Priority Engine arbitration
         scope.launch {
             NotificationAssistantEngine.incomingEvents.collect { event ->
                 val settings = getSettingsFast()
                 val decision = NotificationAssistantEngine.evaluateAnnouncementPolicy(context, event, settings)
                 if (!decision.shouldAnnounce) return@collect
+                if (priorityInterruptionEngine.hasHigherOrEqualActive(PriorityTier.EXPLICIT_BOSS_COMMAND)) {
+                    return@collect
+                }
                 if (isInCallMode || isAnyTtsSpeaking() ||
                     _assistantStatus.value.visualState == AssistantVisualState.LISTENING ||
                     _assistantStatus.value.visualState == AssistantVisualState.SPEAKING
                 ) {
                     return@collect
                 }
+                val wasMusicPlaying = musicPlayerController?.uiState?.value?.isPlaying == true
+                if (wasMusicPlaying) {
+                    priorityInterruptionEngine.acquire("music_player", PriorityTier.MUSIC_ENTERTAINMENT, "Music playback")
+                }
+                val action = priorityInterruptionEngine.acquire(
+                    "notif_announce",
+                    PriorityTier.IMPORTANT_NOTIFICATION,
+                    "Incoming ${event.appName} message from ${event.sender}"
+                )
+                if (action == InterruptionAction.DUCK_OR_PAUSE_MUSIC) {
+                    musicPlayerController?.controlPlayback("PAUSE")
+                }
                 contextManager.recordWhatsAppThread(
                     sender = event.sender,
                     incomingContext = "${event.appName}: ${event.messageText}"
                 )
                 speakAndDisplayResponse(decision.announcementText, "NOTIFICATION_ANNOUNCE")
+                val shouldResumeMusic = priorityInterruptionEngine.release("notif_announce")
+                if (shouldResumeMusic && wasMusicPlaying) {
+                    musicPlayerController?.controlPlayback("RESUME")
+                }
             }
         }
     }
@@ -1785,6 +1816,38 @@ class NexorOrchestrator(
                 )
                 return true
             }
+        }
+
+        // Chronological notification queue navigation commands (even if reading session ended or between messages)
+        if (lower in setOf("read the next message", "next message", "read next", "next notification", "agla message", "agla padho")) {
+            val next = NotificationAssistantEngine.advanceToNextUnread()
+            if (next != null) {
+                speakAndDisplayResponse(
+                    "Next message from ${next.sender} on ${next.appName}: \"${next.messageText}\". Would you like me to reply or read the next one?",
+                    "NOTIFICATION_NEXT"
+                )
+            } else {
+                speakAndDisplayResponse("Boss, there are no more unread messages in the queue.", "NOTIFICATION_QUEUE_EMPTY")
+            }
+            return true
+        }
+        if (lower in setOf("read the full message", "read full message", "full message", "poora message", "read entire message")) {
+            val full = NotificationAssistantEngine.readFullActiveMessage()
+            if (full != null) {
+                speakAndDisplayResponse(full, "NOTIFICATION_READ_FULL")
+            } else {
+                speakAndDisplayResponse("Boss, there isn't an active message selected to read in full right now.", "NOTIFICATION_NONE")
+            }
+            return true
+        }
+        if (lower in setOf("stop reading", "stop reading notifications", "padhna band karo")) {
+            val remaining = NotificationAssistantEngine.stopReadingAndClearCursor()
+            speakAndDisplayResponse(
+                if (remaining > 0) "Stopped reading notifications, Boss. $remaining unread message${if (remaining == 1) "" else "s"} left."
+                else "Stopped reading notifications, Boss.",
+                "NOTIFICATION_STOP_READING"
+            )
+            return true
         }
 
         // 3. Contextual follow-ups for an active announced notification

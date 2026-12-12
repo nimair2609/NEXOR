@@ -22,6 +22,8 @@ import com.example.engine.task.CapabilityRegistry
 import com.example.engine.task.TaskRiskLevel
 import com.example.engine.task.VerificationMode
 import com.example.media.MusicPlayerController
+import com.example.media.YouTubeIframeController
+import com.example.security.ScreenControlManager
 import com.example.service.NexorAccessibilityService
 import com.example.telecom.CallManager
 
@@ -43,12 +45,20 @@ object CapabilityCatalog {
         callManager: CallManager? = null,
         musicPlayerController: MusicPlayerController? = null,
         alarmReminderRepository: AlarmReminderRepository? = null,
-        nexorAlarmScheduler: NexorAlarmScheduler? = null
+        nexorAlarmScheduler: NexorAlarmScheduler? = null,
+        youTubeIframeController: YouTubeIframeController? = null,
+        screenControlManager: ScreenControlManager? = null
     ): CapabilityRegistry {
         val registry = CapabilityRegistry()
 
         val telecomContacts = TelecomContactsAdapter(context, phoneControl, callManager)
-        val mediaSystem = MediaSystemAdapter(context, phoneControl, musicPlayerController)
+        val mediaSystem = MediaSystemAdapter(
+            context = context,
+            phoneControl = phoneControl,
+            musicPlayerController = musicPlayerController,
+            youTubeIframeController = youTubeIframeController,
+            screenControlManager = screenControlManager ?: ScreenControlManager(context)
+        )
         val calendarAlarm = CalendarAlarmAdapter(
             context = context,
             phoneControl = phoneControl,
@@ -197,6 +207,57 @@ object CapabilityCatalog {
                     parameterSchema = mapOf("command" to "PLAY|PAUSE|NEXT|PREVIOUS|STOP"),
                     riskLevel = TaskRiskLevel.LOW,
                     verificationMode = VerificationMode.OS_STATE_QUERY,
+                    adapter = mediaSystem
+                ),
+                CapabilityDescriptor(
+                    id = "media.youtube_play",
+                    category = CapabilityCategory.MEDIA,
+                    description = "Play a song or video inside NEXOR's embedded YouTube IFrame Player API view",
+                    parameterSchema = mapOf("query" to "string", "url" to "string"),
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.CALLBACK_OBSERVATION,
+                    adapter = mediaSystem
+                ),
+                CapabilityDescriptor(
+                    id = "media.shuffle",
+                    category = CapabilityCategory.MEDIA,
+                    description = "Toggle or set music shuffle mode",
+                    parameterSchema = mapOf("state" to "ON|OFF|TOGGLE"),
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.OS_STATE_QUERY,
+                    adapter = mediaSystem
+                ),
+                CapabilityDescriptor(
+                    id = "media.repeat",
+                    category = CapabilityCategory.MEDIA,
+                    description = "Set music repeat mode (OFF, ONE, ALL, CYCLE)",
+                    parameterSchema = mapOf("mode" to "OFF|ONE|ALL|CYCLE"),
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.OS_STATE_QUERY,
+                    adapter = mediaSystem
+                ),
+                CapabilityDescriptor(
+                    id = "system.lock_screen",
+                    category = CapabilityCategory.SYSTEM,
+                    description = "Lock device screen using Accessibility global lock or active Device Admin",
+                    riskLevel = TaskRiskLevel.MEDIUM,
+                    verificationMode = VerificationMode.CALLBACK_OBSERVATION,
+                    adapter = mediaSystem
+                ),
+                CapabilityDescriptor(
+                    id = "system.wake_screen",
+                    category = CapabilityCategory.SYSTEM,
+                    description = "Wake device display using Android PowerManager within OS limits",
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.OS_STATE_QUERY,
+                    adapter = mediaSystem
+                ),
+                CapabilityDescriptor(
+                    id = "system.unlock_assist",
+                    category = CapabilityCategory.SYSTEM,
+                    description = "Trigger OS Keyguard authentication prompt (PIN/pattern/biometric) cleanly",
+                    riskLevel = TaskRiskLevel.MEDIUM,
+                    verificationMode = VerificationMode.CALLBACK_OBSERVATION,
                     adapter = mediaSystem
                 ),
                 CapabilityDescriptor(
@@ -436,6 +497,30 @@ object CapabilityCatalog {
                     riskLevel = TaskRiskLevel.HIGH,
                     isExternallyVisibleSideEffect = true,
                     verificationMode = VerificationMode.CALLBACK_OBSERVATION,
+                    adapter = messagingNotif
+                ),
+                CapabilityDescriptor(
+                    id = "notifications.next",
+                    category = CapabilityCategory.NOTIFICATIONS,
+                    description = "Advance and read the next chronological unread notification in queue",
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = messagingNotif
+                ),
+                CapabilityDescriptor(
+                    id = "notifications.read_full",
+                    category = CapabilityCategory.NOTIFICATIONS,
+                    description = "Read the complete active notification or conversation thread",
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
+                    adapter = messagingNotif
+                ),
+                CapabilityDescriptor(
+                    id = "notifications.stop_reading",
+                    category = CapabilityCategory.NOTIFICATIONS,
+                    description = "Stop notification reading queue and release focus cleanly",
+                    riskLevel = TaskRiskLevel.LOW,
+                    verificationMode = VerificationMode.LOCAL_DB_READBACK,
                     adapter = messagingNotif
                 ),
 

@@ -130,6 +130,12 @@ object NotificationAssistantEngine {
     private val _activeContext = MutableStateFlow<ActiveNotificationContext?>(null)
     val activeContext: StateFlow<ActiveNotificationContext?> = _activeContext.asStateFlow()
 
+    private val _unreadQueue = MutableStateFlow<List<ActiveNotificationContext>>(emptyList())
+    val unreadQueue: StateFlow<List<ActiveNotificationContext>> = _unreadQueue.asStateFlow()
+
+    @Volatile
+    private var readingActive: Boolean = false
+
     fun isPackageApproved(packageName: String, settings: NexorSettings): Boolean {
         val pkg = packageName.trim()
         if (pkg.isBlank()) return false
@@ -204,7 +210,7 @@ object NotificationAssistantEngine {
     }
 
     fun publishIncomingEvent(event: IncomingNotificationEvent) {
-        _activeContext.value = ActiveNotificationContext(
+        val ctx = ActiveNotificationContext(
             notificationKey = event.notificationKey,
             packageName = event.packageName,
             appName = event.appName,
@@ -216,7 +222,69 @@ object NotificationAssistantEngine {
             awaitingReplyBody = false,
             pendingReplyDraft = null
         )
+        _activeContext.value = ctx
+        enqueueChronological(ctx)
         _incomingEvents.tryEmit(event)
+    }
+
+    private fun enqueueChronological(ctx: ActiveNotificationContext) {
+        val filtered = _unreadQueue.value.filterNot { it.notificationKey == ctx.notificationKey }
+        val updated = (filtered + ctx).sortedBy { it.receivedAtMs }.takeLast(40)
+        _unreadQueue.value = updated
+    }
+
+    fun getUnreadQueueCount(): Int = _unreadQueue.value.size
+
+    fun advanceToNextUnread(): ActiveNotificationContext? {
+        val list = _unreadQueue.value.sortedBy { it.receivedAtMs }
+        if (list.isEmpty()) {
+            _activeContext.value = null
+            readingActive = false
+            return null
+        }
+        val currentKey = _activeContext.value?.notificationKey
+        val next = if (currentKey != null && list.any { it.notificationKey == currentKey }) {
+            val remaining = list.filterNot { it.notificationKey == currentKey }
+            _unreadQueue.value = remaining
+            remaining.firstOrNull()
+        } else {
+            val head = list.first()
+            _unreadQueue.value = list.drop(1)
+            head
+        }
+        _activeContext.value = next
+        readingActive = next != null
+        return next
+    }
+
+    fun readFullActiveMessage(): String? {
+        val ctx = _activeContext.value ?: _unreadQueue.value.minByOrNull { it.receivedAtMs } ?: return null
+        _activeContext.value = ctx
+        readingActive = true
+        val thread = WhatsAppNotificationCache.findByKey(ctx.notificationKey)
+        return if (thread != null && thread.messages.size > 1) {
+            val allLines = thread.messages.joinToString(". ") { msg ->
+                if (thread.isGroup && msg.sender.isNotBlank()) "${msg.sender}: ${msg.text}" else msg.text
+            }
+            "Full conversation from ${ctx.sender} on ${ctx.appName}: $allLines"
+        } else {
+            "Message from ${ctx.sender} on ${ctx.appName}: ${ctx.messageText}"
+        }
+    }
+
+    fun stopReadingAndClearCursor(): Int {
+        readingActive = false
+        val remaining = _unreadQueue.value.size
+        _activeContext.value = null
+        return remaining
+    }
+
+    fun isCurrentlyReadingQueue(): Boolean = readingActive
+
+    fun clearQueueForTests() {
+        _unreadQueue.value = emptyList()
+        _activeContext.value = null
+        readingActive = false
     }
 
     fun setActiveContext(context: ActiveNotificationContext?) {
@@ -238,7 +306,12 @@ object NotificationAssistantEngine {
     }
 
     fun clearActiveContext() {
+        val currentKey = _activeContext.value?.notificationKey
+        if (currentKey != null) {
+            _unreadQueue.value = _unreadQueue.value.filterNot { it.notificationKey == currentKey }
+        }
         _activeContext.value = null
+        readingActive = false
     }
 
     /**

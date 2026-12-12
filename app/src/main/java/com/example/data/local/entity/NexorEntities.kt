@@ -147,3 +147,24 @@ data class ScheduledReminderEntity(
     val requestCode: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "call_scripts")
+data class CallScriptEntity(
+    @PrimaryKey
+    val profileId: String, // PERSONAL or BUSINESS
+    val profileDisplayName: String,
+    val companyName: String, // Encrypted via NexorCryptoManager
+    val language: String = "AUTO",
+    val greetingScript: String, // Encrypted
+    val introScript: String, // Encrypted
+    val callerIdScript: String, // Encrypted
+    val purposeScript: String, // Encrypted
+    val generalQuestionsScript: String, // Encrypted
+    val emergencyScript: String, // Encrypted
+    val holdScript: String, // Encrypted
+    val transferScript: String, // Encrypted
+    val unavailableScript: String, // Encrypted
+    val closingScript: String, // Encrypted
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isCustomized: Boolean = false
+)

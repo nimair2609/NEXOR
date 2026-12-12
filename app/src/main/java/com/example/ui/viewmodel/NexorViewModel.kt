@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import android.Manifest
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.Intent
@@ -24,9 +25,14 @@ import com.example.data.local.entity.NotificationRecordEntity
 import com.example.data.local.entity.PrivacyAuditEntity
 import com.example.data.local.entity.ScheduledReminderEntity
 import com.example.data.local.entity.VoiceProfileEntity
+import com.example.data.repository.CallScriptProfile
+import com.example.data.repository.CallScriptTemplate
+import com.example.engine.PriorityStateSnapshot
 import com.example.media.LocalAudioTrack
 import com.example.media.MusicPlaybackUiState
 import com.example.media.NexorMusicLibrary
+import com.example.media.YouTubeIframeController
+import com.example.media.YouTubePlaybackUiState
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
@@ -34,9 +40,13 @@ import com.example.data.model.PermissionPromptRequest
 import com.example.data.repository.NexorSettings
 import com.example.engine.call.CallAiUiState
 import com.example.engine.call.ReceptionistUiState
+import com.example.engine.call.RtpSessionTelemetry
 import com.example.engine.call.SipAccountConfig
+import com.example.engine.call.SipEngineUiState
+import com.example.engine.call.SipTransportProtocol
 import com.example.engine.call.VoipBridgeStatus
 import com.example.engine.voice.SpeakerVerifier
+import com.example.engine.voice.WakeWordDiagnostics
 import com.example.service.NexorAccessibilityService
 import com.example.service.NexorVoiceService
 import android.net.Uri
@@ -54,6 +64,7 @@ import com.example.engine.voice.ElevenLabsTtsEngine
 import com.example.security.NexorPermissionEngine
 import com.example.security.PermissionSnapshot
 import com.example.security.PermissionState
+import com.example.security.ScreenControlStatus
 import com.example.service.NexorNotificationListenerService
 import com.example.telecom.DialerRoleStatus
 import com.example.telecom.TelecomUiState
@@ -129,7 +140,9 @@ data class DiagnosticsReport(
     val dialerPermissionState: PermissionState = PermissionState.NOT_GRANTED,
     val notificationListenerPermissionState: PermissionState = PermissionState.NOT_GRANTED,
     val accessibilityPermissionState: PermissionState = PermissionState.NOT_GRANTED,
-    val hasRestrictedSettingsGuideNeeded: Boolean = false
+    val hasRestrictedSettingsGuideNeeded: Boolean = false,
+    val hasDeviceAdminLock: Boolean = false,
+    val hasBluetoothConnectPermission: Boolean = false
 )
 
 class NexorViewModel(application: Application) : AndroidViewModel(application) {
@@ -175,7 +188,16 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
     val callAiUiState: StateFlow<CallAiUiState> = callAiController.uiState
     val receptionistState: StateFlow<ReceptionistUiState> = app.callReceptionistController.uiState
     val voipBridgeStatus: StateFlow<VoipBridgeStatus> = app.voipReceptionistAudioBridge.bridgeStatus
+    val sipEngineState: StateFlow<SipEngineUiState> = app.voipReceptionistAudioBridge.sipEngineState
+    val rtpTelemetry: StateFlow<RtpSessionTelemetry> = app.voipReceptionistAudioBridge.rtpTelemetry
+    val priorityState: StateFlow<PriorityStateSnapshot> = app.priorityInterruptionEngine.state
     val musicUiState: StateFlow<MusicPlaybackUiState> = musicController.uiState
+    val youTubeController: YouTubeIframeController = app.youTubeIframeController
+    val youTubeUiState: StateFlow<YouTubePlaybackUiState> = app.youTubeIframeController.uiState
+    val wakeWordDiagnostics: StateFlow<WakeWordDiagnostics> =
+        orchestrator.wakeWordDetector?.diagnostics ?: MutableStateFlow(WakeWordDiagnostics()).asStateFlow()
+    val callScripts: StateFlow<List<CallScriptTemplate>> = app.callScriptRepository.observeAllProfiles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val scheduledReminders: StateFlow<List<ScheduledReminderEntity>> = alarmReminderRepo.allRemindersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val registeredCapabilitiesCount: Int
@@ -261,6 +283,12 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _permissionSnapshot = MutableStateFlow(PermissionSnapshot())
     val permissionSnapshot: StateFlow<PermissionSnapshot> = _permissionSnapshot.asStateFlow()
+
+    private val _screenControlStatus = MutableStateFlow(app.screenControlManager.getStatus())
+    val screenControlStatus: StateFlow<ScreenControlStatus> = _screenControlStatus.asStateFlow()
+
+    private val _screenActionMessage = MutableStateFlow<String?>(null)
+    val screenActionMessage: StateFlow<String?> = _screenActionMessage.asStateFlow()
 
     private val _modelImportState = MutableStateFlow(ModelImportUiState())
     val modelImportState: StateFlow<ModelImportUiState> = _modelImportState.asStateFlow()
@@ -976,6 +1004,7 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
         callAiController.refreshFeasibility()
 
+        _screenControlStatus.value = app.screenControlManager.getStatus()
         _diagnostics.value = DiagnosticsReport(
             hasMicPermission = snapshot.isMicGranted,
             hasNotificationPermission = snapshot.isPostNotificationsGranted,
@@ -994,7 +1023,9 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
             dialerPermissionState = snapshot.itemFor(NexorPermissionEngine.PERM_DEFAULT_DIALER)?.state ?: PermissionState.NOT_GRANTED,
             notificationListenerPermissionState = snapshot.itemFor(NexorPermissionEngine.PERM_NOTIFICATION_LISTENER)?.state ?: PermissionState.NOT_GRANTED,
             accessibilityPermissionState = snapshot.itemFor(NexorPermissionEngine.PERM_ACCESSIBILITY)?.state ?: PermissionState.NOT_GRANTED,
-            hasRestrictedSettingsGuideNeeded = snapshot.hasRestrictedSettingsGuideNeeded
+            hasRestrictedSettingsGuideNeeded = snapshot.hasRestrictedSettingsGuideNeeded,
+            hasDeviceAdminLock = snapshot.isDeviceAdminGranted,
+            hasBluetoothConnectPermission = snapshot.isBluetoothConnectGranted
         )
     }
 
@@ -1821,8 +1852,14 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
         voiceAnnouncementEnabled: Boolean? = null,
         voipSipEnabled: Boolean? = null,
         voipSipServer: String? = null,
+        voipSipPort: Int? = null,
+        voipSipTransport: String? = null,
         voipSipUsername: String? = null,
-        voipSipPassword: String? = null
+        voipSipPassword: String? = null,
+        voipStunServer: String? = null,
+        sipAnswerPolicy: String? = null,
+        sipApprovedCallersCsv: String? = null,
+        activeCallScriptProfile: String? = null
     ) {
         viewModelScope.launch {
             prefsRepo.updateReceptionistConfig(
@@ -1830,25 +1867,104 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
                 voiceAnnouncementEnabled = voiceAnnouncementEnabled,
                 voipSipEnabled = voipSipEnabled,
                 voipSipServer = voipSipServer,
+                voipSipPort = voipSipPort,
+                voipSipTransport = voipSipTransport,
                 voipSipUsername = voipSipUsername,
-                voipSipPassword = voipSipPassword
+                voipSipPassword = voipSipPassword,
+                voipStunServer = voipStunServer,
+                sipAnswerPolicy = sipAnswerPolicy,
+                sipApprovedCallersCsv = sipApprovedCallersCsv,
+                activeCallScriptProfile = activeCallScriptProfile
             )
         }
     }
 
-    fun testSipReachability(server: String, port: Int, username: String, password: String) {
-        _sipTestStatus.value = "Probing SIP server…"
+    fun testSipReachability(
+        server: String,
+        port: Int,
+        username: String,
+        password: String,
+        transport: SipTransportProtocol = SipTransportProtocol.UDP,
+        stunServer: String = "stun.l.google.com:19302"
+    ) {
+        _sipTestStatus.value = "Probing SIP & STUN endpoints…"
         viewModelScope.launch(Dispatchers.IO) {
             val (_, msg) = app.voipReceptionistAudioBridge.probeSipServerReachability(
                 SipAccountConfig(
                     server = server,
                     port = port,
+                    transport = transport,
                     username = username,
-                    password = password
+                    password = password,
+                    stunServer = stunServer
                 )
             )
             _sipTestStatus.value = msg
         }
+    }
+
+    fun registerSipEngine(config: SipAccountConfig) {
+        _sipTestStatus.value = "Registering SIP (${config.transport.name}) with ${config.server}:${config.port}…"
+        viewModelScope.launch(Dispatchers.IO) {
+            val (_, msg) = app.voipReceptionistAudioBridge.registerSipWithEngine(
+                config = config,
+                scope = viewModelScope,
+                onIncomingSipInvite = { sipSession ->
+                    app.callReceptionistController.launchVoipReceptionistIncomingSession(
+                        callerName = sipSession.remoteDisplayName,
+                        phoneNumber = sipSession.remoteUri
+                    )
+                },
+                onRemoteBye = { _ ->
+                    app.callReceptionistController.endCallAndPrepareBossReport()
+                }
+            )
+            _sipTestStatus.value = msg
+            privacyAuditRepo.logEvent("SIP_REGISTRATION_ATTEMPT", "SIP registration executed (${config.transport.name} ${config.server}:${config.port}).")
+        }
+    }
+
+    fun unregisterSipEngine() {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.voipReceptionistAudioBridge.unregisterSip()
+            _sipTestStatus.value = "SIP endpoint unregistered cleanly."
+        }
+    }
+
+    // Boss Live Call Intervention Controls (Part 12)
+    fun bossLetNexorContinue() {
+        app.callReceptionistController.onBossInterruptLetNexorContinue()
+    }
+
+    fun bossHoldCaller(hold: Boolean) {
+        app.callReceptionistController.onBossHoldCaller(hold)
+    }
+
+    fun bossTransferCall(target: String) {
+        app.callReceptionistController.onBossTransferCall(target)
+    }
+
+    fun bossAskCallerWhatHappened() {
+        app.callReceptionistController.onBossAskCallerWhatHappened()
+    }
+
+    // Call Script Center (Part 11)
+    fun saveCallScriptTemplate(template: CallScriptTemplate) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.callScriptRepository.saveTemplate(template)
+            privacyAuditRepo.logEvent("CALL_SCRIPT_SAVED", "Saved ${template.profileDisplayName} AI Call Script.")
+        }
+    }
+
+    fun restoreDefaultCallScript(profile: CallScriptProfile, language: String = "AUTO") {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.callScriptRepository.restoreDefaults(profile, language)
+            privacyAuditRepo.logEvent("CALL_SCRIPT_RESET", "Restored default ${profile.displayName} call script.")
+        }
+    }
+
+    fun switchCallScriptProfile(profile: CallScriptProfile) {
+        updateReceptionistConfig(activeCallScriptProfile = profile.id)
     }
 
     // ==========================================
@@ -1924,6 +2040,66 @@ class NexorViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearMusicActionMessage() {
         _musicActionMessage.value = null
+    }
+
+    // YouTube Embedded IFrame Controls (Part 6)
+    fun playYouTubeQuery(query: String) {
+        viewModelScope.launch {
+            val (_, msg) = app.youTubeIframeController.resolveAndPrepareVideo(query)
+            _musicActionMessage.value = msg
+        }
+    }
+
+    fun controlYouTube(command: String) {
+        when (command.uppercase()) {
+            "PLAY" -> app.youTubeIframeController.playVideo()
+            "PAUSE" -> app.youTubeIframeController.pauseVideo()
+            "STOP", "CLOSE" -> app.youTubeIframeController.stopAndClose()
+        }
+    }
+
+    // Compliant Screen Lock / Wake / Unlock Assist Controls (Part 5)
+    fun lockDeviceScreen() {
+        val outcome = app.screenControlManager.lockScreen()
+        outcome.needsUserSetupIntent?.let { setupIntent ->
+            try {
+                app.applicationContext.startActivity(setupIntent)
+            } catch (_: Exception) {
+            }
+        }
+        _screenControlStatus.value = app.screenControlManager.getStatus()
+        _screenActionMessage.value = outcome.message
+    }
+
+    fun wakeDeviceScreen() {
+        val outcome = app.screenControlManager.wakeScreen()
+        _screenControlStatus.value = app.screenControlManager.getStatus()
+        _screenActionMessage.value = outcome.message
+    }
+
+    fun unlockDeviceAssist(activity: Activity?) {
+        val outcome = app.screenControlManager.requestUnlockAssist(activity) { _, msg ->
+            _screenActionMessage.value = msg
+            _screenControlStatus.value = app.screenControlManager.getStatus()
+        }
+        _screenActionMessage.value = outcome.message
+    }
+
+    fun clearScreenActionMessage() {
+        _screenActionMessage.value = null
+    }
+
+    fun updateWakeWordSensitivity(sensitivity: Float) {
+        viewModelScope.launch {
+            prefsRepo.updateWakeWordSensitivity(sensitivity)
+        }
+    }
+
+    fun resetWakeWordCalibration() {
+        viewModelScope.launch {
+            prefsRepo.updateWakeWordCalibrationCsv("")
+            orchestrator.wakeWordDetector?.applyCalibrationCsv("")
+        }
     }
 
     // ==========================================

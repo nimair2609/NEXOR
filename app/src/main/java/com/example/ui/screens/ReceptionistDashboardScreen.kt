@@ -29,18 +29,24 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SupportAgent
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,7 +79,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.entity.CallSummaryEntity
+import com.example.data.repository.CallScriptProfile
+import com.example.data.repository.CallScriptRepository
+import com.example.data.repository.CallScriptSection
 import com.example.engine.call.ReceptionistStage
+import com.example.engine.call.SipAccountConfig
+import com.example.engine.call.SipRegistrationStatus
+import com.example.engine.call.SipTransportProtocol
 import com.example.ui.components.CyberBadge
 import com.example.ui.components.CyberCommandCard
 import com.example.ui.components.CyberHorizontalDivider
@@ -100,11 +112,15 @@ fun ReceptionistDashboardScreen(
     val callAiUiState by viewModel.callAiUiState.collectAsState()
     val summaries by viewModel.callSummaries.collectAsState()
     val sipTestStatus by viewModel.sipTestStatus.collectAsState()
+    val sipEngineState by viewModel.sipEngineState.collectAsState()
+    val rtpTelemetry by viewModel.rtpTelemetry.collectAsState()
+    val callScripts by viewModel.callScripts.collectAsState()
 
     var showVoipLauncherDialog by remember { mutableStateOf(false) }
     var showConfigDialog by remember { mutableStateOf(false) }
     var editingSummary by remember { mutableStateOf<CallSummaryEntity?>(null) }
     var callerUtteranceInput by remember { mutableStateOf("") }
+    var transferTargetInput by remember { mutableStateOf("100") }
 
     if (showVoipLauncherDialog) {
         var callerNameInput by remember { mutableStateOf("Rohan Verma") }
@@ -194,11 +210,20 @@ fun ReceptionistDashboardScreen(
         var sipServerInput by remember(settings.voipSipServer) {
             mutableStateOf(settings.voipSipServer)
         }
+        var sipPortInput by remember(settings.voipSipPort) {
+            mutableStateOf(settings.voipSipPort.toString())
+        }
+        var sipTransportSelected by remember(settings.voipSipTransport) {
+            mutableStateOf(SipTransportProtocol.fromString(settings.voipSipTransport))
+        }
         var sipUserInput by remember(settings.voipSipUsername) {
             mutableStateOf(settings.voipSipUsername)
         }
         var sipPassInput by remember(settings.voipSipPassword) {
             mutableStateOf(settings.voipSipPassword)
+        }
+        var stunServerInput by remember(settings.voipStunServer) {
+            mutableStateOf(settings.voipStunServer)
         }
         val tfColors = cyberOutlinedTextFieldColors()
 
@@ -207,7 +232,7 @@ fun ReceptionistDashboardScreen(
             containerColor = colorScheme.surface,
             title = {
                 Text(
-                    text = "Receptionist & VoIP/SIP Setup",
+                    text = "Receptionist & RFC-3261 SIP Setup",
                     fontWeight = FontWeight.Bold,
                     color = colorScheme.primary
                 )
@@ -254,7 +279,7 @@ fun ReceptionistDashboardScreen(
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text("Enable VoIP / SIP Account Mode", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "App-owned SIP channel for full two-way AI call audio.",
+                                "Real RFC-3261 SIP + STUN + G.711 RTP two-way call audio.",
                                 fontSize = 11.sp,
                                 color = colorScheme.onSurfaceVariant
                             )
@@ -267,14 +292,58 @@ fun ReceptionistDashboardScreen(
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = sipServerInput,
-                        onValueChange = { sipServerInput = it },
-                        label = { Text("SIP Domain / Host (e.g. sip.example.com)") },
-                        singleLine = true,
-                        colors = tfColors,
-                        modifier = Modifier.fillMaxWidth().testTag("config_sip_server_input")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = sipServerInput,
+                            onValueChange = { sipServerInput = it },
+                            label = { Text("SIP Domain / Host") },
+                            singleLine = true,
+                            colors = tfColors,
+                            modifier = Modifier.weight(0.68f).testTag("config_sip_server_input")
+                        )
+                        OutlinedTextField(
+                            value = sipPortInput,
+                            onValueChange = { sipPortInput = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Port") },
+                            singleLine = true,
+                            colors = tfColors,
+                            modifier = Modifier.weight(0.32f).testTag("config_sip_port_input")
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("SIP Transport Protocol", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SipTransportProtocol.entries.forEach { proto ->
+                            val selected = sipTransportSelected == proto
+                            Surface(
+                                color = if (selected) colorScheme.primary.copy(alpha = 0.2f) else colorScheme.surface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { sipTransportSelected = proto }
+                                    .testTag("config_sip_transport_${proto.name}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = proto.name,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) colorScheme.primary else colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = sipUserInput,
@@ -294,23 +363,82 @@ fun ReceptionistDashboardScreen(
                         colors = tfColors,
                         modifier = Modifier.fillMaxWidth().testTag("config_sip_pass_input")
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedTextField(
+                        value = stunServerInput,
+                        onValueChange = { stunServerInput = it },
+                        label = { Text("STUN Server (host:port)") },
+                        singleLine = true,
+                        colors = tfColors,
+                        modifier = Modifier.fillMaxWidth().testTag("config_sip_stun_input")
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.testSipReachability(
-                                server = sipServerInput,
-                                port = 5060,
-                                username = sipUserInput,
-                                password = sipPassInput
-                            )
-                        },
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("config_test_sip_btn")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Test SIP Reachability", fontWeight = FontWeight.SemiBold)
+                        val parsedPort = sipPortInput.toIntOrNull()?.coerceIn(1, 65535) ?: 5060
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.testSipReachability(
+                                    server = sipServerInput,
+                                    port = parsedPort,
+                                    username = sipUserInput,
+                                    password = sipPassInput,
+                                    transport = sipTransportSelected,
+                                    stunServer = stunServerInput
+                                )
+                            },
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.6f)),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("config_test_sip_btn")
+                        ) {
+                            Text("Test STUN/SIP", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.registerSipEngine(
+                                    SipAccountConfig(
+                                        server = sipServerInput,
+                                        port = parsedPort,
+                                        transport = sipTransportSelected,
+                                        username = sipUserInput,
+                                        password = sipPassInput,
+                                        stunServer = stunServerInput
+                                    )
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = Color.Black),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("config_register_sip_btn")
+                        ) {
+                            Text("Register SIP", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (sipEngineState.registrationStatus == SipRegistrationStatus.REGISTERED) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { viewModel.unregisterSipEngine() },
+                            border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("config_unregister_sip_btn")
+                        ) {
+                            Text("Unregister Active SIP Endpoint", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "SIP State: ${sipEngineState.registrationStatus.name} • ${sipEngineState.lastStatusMessage}",
+                        fontSize = 11.sp,
+                        color = if (sipEngineState.registrationStatus == SipRegistrationStatus.REGISTERED) NexorNeonGreen else colorScheme.onSurfaceVariant
+                    )
+                    if (!sipEngineState.publicMappedIp.isNullOrBlank()) {
+                        Text(
+                            text = "STUN Public NAT: ${sipEngineState.publicMappedIp}:${sipEngineState.publicMappedPort}",
+                            fontSize = 10.sp,
+                            color = colorScheme.primary
+                        )
                     }
                     if (!sipTestStatus.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = sipTestStatus ?: "",
                             fontSize = 11.sp,
@@ -320,6 +448,7 @@ fun ReceptionistDashboardScreen(
                 }
             },
             confirmButton = {
+                val parsedPort = sipPortInput.toIntOrNull()?.coerceIn(1, 65535) ?: 5060
                 Button(
                     onClick = {
                         viewModel.updateReceptionistConfig(
@@ -327,11 +456,14 @@ fun ReceptionistDashboardScreen(
                             voiceAnnouncementEnabled = voiceAnnounceEnabled,
                             voipSipEnabled = voipSipEnabled,
                             voipSipServer = sipServerInput,
+                            voipSipPort = parsedPort,
+                            voipSipTransport = sipTransportSelected.name,
                             voipSipUsername = sipUserInput,
-                            voipSipPassword = sipPassInput
+                            voipSipPassword = sipPassInput,
+                            voipStunServer = stunServerInput
                         )
                         showConfigDialog = false
-                        Toast.makeText(context, "Receptionist settings updated", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Receptionist & SIP settings updated", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("save_receptionist_config_btn")
                 ) {
@@ -593,16 +725,39 @@ fun ReceptionistDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CyberBadge(
-                            text = "SIM AI: ${callAiUiState.feasibilityReport.overallTwoWayAiStatus.name}",
+                            text = "SIM: ${callAiUiState.feasibilityReport.overallTwoWayAiStatus.name}",
                             color = if (callAiUiState.feasibilityReport.canRunTwoWayAiCall()) NexorNeonGreen else NexorAmber
                         )
+                        val sipBadgeColor = when (sipEngineState.registrationStatus) {
+                            SipRegistrationStatus.REGISTERED -> NexorNeonGreen
+                            SipRegistrationStatus.REGISTERING -> NexorAmber
+                            SipRegistrationStatus.AUTH_FAILED,
+                            SipRegistrationStatus.NETWORK_ERROR -> NexorCrimson
+                            SipRegistrationStatus.UNREGISTERED -> colorScheme.primary
+                        }
                         CyberBadge(
-                            text = if (bridgeStatus.sipConfigReady) "SIP READY" else "VOIP TWO-WAY READY",
-                            color = NexorNeonGreen
+                            text = "SIP: ${sipEngineState.registrationStatus.name}",
+                            color = sipBadgeColor
                         )
                         CyberBadge(
-                            text = "NO AUTO-ANSWER",
-                            color = colorScheme.primary
+                            text = if (rtpTelemetry.isActive) "RTP ${rtpTelemetry.txPackets}/${rtpTelemetry.rxPackets}" else "SIM AUTO OFF",
+                            color = if (rtpTelemetry.isActive) NexorNeonGreen else colorScheme.primary
+                        )
+                    }
+                    if (!sipEngineState.publicMappedIp.isNullOrBlank() || rtpTelemetry.isActive) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = buildString {
+                                if (!sipEngineState.publicMappedIp.isNullOrBlank()) {
+                                    append("NAT: ${sipEngineState.publicMappedIp}:${sipEngineState.publicMappedPort} (${sipEngineState.transport.name})  ")
+                                }
+                                if (rtpTelemetry.isActive) {
+                                    append("RTP ${rtpTelemetry.codecName} TX=${rtpTelemetry.txPackets} RX=${rtpTelemetry.rxPackets}")
+                                    if (rtpTelemetry.onHoldMuted) append(" [HOLD]")
+                                }
+                            },
+                            fontSize = 10.sp,
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
 
@@ -939,6 +1094,374 @@ fun ReceptionistDashboardScreen(
                                 ) {
                                     Text("No, Save Quietly", fontWeight = FontWeight.SemiBold)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 2B: Live Emergency Escalation & Boss Call Intervention Controls (Part 12)
+            val escalation = receptionistState.emergencyEscalation
+            if (escalation?.active == true || receptionistState.stage == ReceptionistStage.CONVERSING) {
+                item {
+                    val isEmergency = escalation?.active == true
+                    CyberCommandCard(
+                        isHighlighted = true,
+                        accentColor = if (isEmergency) NexorCrimson else colorScheme.primary,
+                        modifier = Modifier.testTag("boss_live_intervention_card")
+                    ) {
+                        CyberSectionHeader(
+                            title = if (isEmergency) "URGENT ESCALATION — BOSS INTERVENTION" else "BOSS LIVE CALL CONTROLS",
+                            icon = Icons.Default.Warning,
+                            badgeText = if (isEmergency) escalation!!.severity else if (receptionistState.isCallerOnHold) "ON HOLD" else "LIVE",
+                            badgeColor = if (isEmergency) NexorCrimson else if (receptionistState.isCallerOnHold) NexorAmber else NexorNeonGreen
+                        )
+                        if (isEmergency) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Boss, urgent call alert from ${escalation!!.callerName.ifBlank { escalation.callerNumber }}: ${escalation.reason}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NexorCrimson,
+                                lineHeight = 18.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = { viewModel.receptionistAnswerMyself(receptionistState.activeCallId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = Color.Black),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("intervention_answer_myself_btn")
+                            ) {
+                                Text("Answer Myself", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.bossLetNexorContinue() },
+                                border = BorderStroke(1.dp, colorScheme.primary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("intervention_let_continue_btn")
+                            ) {
+                                Text("Let Continue", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.bossHoldCaller(!receptionistState.isCallerOnHold) },
+                                border = BorderStroke(1.dp, NexorAmber),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("intervention_hold_btn")
+                            ) {
+                                Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(if (receptionistState.isCallerOnHold) "Resume" else "Hold", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = transferTargetInput,
+                                onValueChange = { transferTargetInput = it },
+                                label = { Text("Transfer SIP Ext / Number") },
+                                singleLine = true,
+                                colors = cyberOutlinedTextFieldColors(),
+                                modifier = Modifier.weight(1f).testTag("intervention_transfer_target_input")
+                            )
+                            OutlinedButton(
+                                onClick = { viewModel.bossTransferCall(transferTargetInput) },
+                                border = BorderStroke(1.dp, colorScheme.primary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("intervention_transfer_btn")
+                            ) {
+                                Text("Transfer", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { viewModel.bossAskCallerWhatHappened() },
+                                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("intervention_ask_btn")
+                            ) {
+                                Text("Ask Caller Details", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.receptionistDecline(receptionistState.activeCallId) },
+                                border = BorderStroke(1.dp, NexorCrimson),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(0.75f).heightIn(min = 48.dp).testTag("intervention_decline_btn")
+                            ) {
+                                Text("Decline", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 3: SIP Answer Policy & Carrier SIM Safety Lock (Part 9)
+            item {
+                var approvedCsvInput by remember(settings.sipApprovedCallersCsv) {
+                    mutableStateOf(settings.sipApprovedCallersCsv)
+                }
+                CyberCommandCard(modifier = Modifier.testTag("sip_answer_policy_card")) {
+                    CyberSectionHeader(
+                        title = "CALL ANSWER POLICY & SIP RULES",
+                        icon = Icons.Default.Lock,
+                        badgeText = "SIM AUTO OFF",
+                        badgeColor = NexorAmber
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Carrier SIM auto-answer is permanently locked OFF — all incoming carrier calls ask Boss first. Below rules apply strictly to VoIP/SIP calls when SIP mode is enabled:",
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val policies = listOf(
+                        "ALWAYS_ASK_BOSS" to "Always Ask Boss First",
+                        "AUTO_ANSWER_APPROVED_SIP" to "Auto-Handle Approved SIP",
+                        "AUTO_ANSWER_UNKNOWN_SIP_AI" to "Auto-Screen Unknown SIP"
+                    )
+                    policies.forEach { (policyKey, label) ->
+                        val selected = settings.sipAnswerPolicy.equals(policyKey, ignoreCase = true)
+                        Surface(
+                            color = if (selected) colorScheme.primary.copy(alpha = 0.16f) else colorScheme.surface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (selected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { viewModel.updateReceptionistConfig(sipAnswerPolicy = policyKey) }
+                                .testTag("sip_policy_$policyKey")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) colorScheme.primary else colorScheme.onSurface
+                                )
+                                if (selected) {
+                                    Icon(Icons.Default.Check, contentDescription = "Selected", tint = colorScheme.primary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = approvedCsvInput,
+                            onValueChange = { approvedCsvInput = it },
+                            label = { Text("Approved SIP Callers / Extensions CSV") },
+                            singleLine = true,
+                            colors = cyberOutlinedTextFieldColors(),
+                            modifier = Modifier.weight(1f).testTag("sip_approved_callers_input")
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.updateReceptionistConfig(sipApprovedCallersCsv = approvedCsvInput)
+                                Toast.makeText(context, "Approved SIP list saved", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("save_sip_approved_callers_btn")
+                        ) {
+                            Text("Save", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Editable AI Call Script Center (Part 11)
+            item {
+                var selectedProfile by remember(settings.activeCallScriptProfile) {
+                    mutableStateOf(
+                        if (settings.activeCallScriptProfile.equals(CallScriptProfile.BUSINESS.id, ignoreCase = true)) {
+                            CallScriptProfile.BUSINESS
+                        } else {
+                            CallScriptProfile.PERSONAL
+                        }
+                    )
+                }
+                val baseTemplate = remember(callScripts, selectedProfile) {
+                    callScripts.firstOrNull { it.profileId.equals(selectedProfile.id, ignoreCase = true) }
+                        ?: CallScriptRepository.defaultTemplate(selectedProfile, settings.aiCallLanguage)
+                }
+                var draftTemplate by remember(baseTemplate) { mutableStateOf(baseTemplate) }
+                var previewRendered by remember { mutableStateOf(false) }
+                var expandedScriptEditor by remember { mutableStateOf(false) }
+
+                CyberCommandCard(modifier = Modifier.testTag("call_script_center_card")) {
+                    CyberSectionHeader(
+                        title = "EDITABLE CALL SCRIPT CENTER",
+                        icon = Icons.Default.Edit,
+                        badgeText = selectedProfile.displayName.uppercase(),
+                        badgeColor = NexorNeonGreen
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Placeholders: {ownerName}, {callerName}, {companyName}, {callerNumber}, {time}. Hot-applies cleanly to new incoming calls.",
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        lineHeight = 15.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CallScriptProfile.entries.forEach { profile ->
+                            val isSelected = selectedProfile == profile
+                            Button(
+                                onClick = {
+                                    selectedProfile = profile
+                                    viewModel.switchCallScriptProfile(profile)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) colorScheme.primary else colorScheme.surface,
+                                    contentColor = if (isSelected) colorScheme.onPrimary else colorScheme.onSurface
+                                ),
+                                border = if (isSelected) null else BorderStroke(1.dp, colorScheme.outline.copy(alpha = 0.5f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("script_profile_${profile.id}")
+                            ) {
+                                Text(profile.displayName, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { expandedScriptEditor = !expandedScriptEditor },
+                            border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("toggle_script_editor_btn")
+                        ) {
+                            Text(
+                                text = if (expandedScriptEditor) "Collapse 10 Sections" else "Edit 10 Script Sections",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { previewRendered = !previewRendered },
+                            border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(0.85f).heightIn(min = 48.dp).testTag("toggle_script_preview_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (previewRendered) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (previewRendered) "Edit Mode" else "Preview", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (expandedScriptEditor || previewRendered) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        val tfColors = cyberOutlinedTextFieldColors()
+                        OutlinedTextField(
+                            value = draftTemplate.companyName,
+                            onValueChange = { draftTemplate = draftTemplate.copy(companyName = it, isCustomized = true) },
+                            label = { Text("Company / Brand Name ({companyName})") },
+                            singleLine = true,
+                            colors = tfColors,
+                            modifier = Modifier.fillMaxWidth().testTag("script_company_input")
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        CallScriptSection.entries.forEach { section ->
+                            if (previewRendered) {
+                                val rendered = draftTemplate.render(
+                                    section = section,
+                                    ownerName = settings.receptionistOwnerName,
+                                    callerName = "Rahul Verma",
+                                    callerNumber = "+91 9876543210"
+                                )
+                                Text(
+                                    text = section.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colorScheme.primary
+                                )
+                                Text(
+                                    text = rendered,
+                                    fontSize = 12.sp,
+                                    color = colorScheme.onSurface,
+                                    lineHeight = 16.sp,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                            } else {
+                                OutlinedTextField(
+                                    value = draftTemplate.valueFor(section),
+                                    onValueChange = { updated -> draftTemplate = draftTemplate.withSection(section, updated) },
+                                    label = { Text(section.label) },
+                                    minLines = 2,
+                                    colors = tfColors,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp)
+                                        .testTag("script_section_${section.key}")
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    viewModel.saveCallScriptTemplate(draftTemplate)
+                                    Toast.makeText(context, "${selectedProfile.displayName} call script saved", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = Color.Black),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_call_script_btn")
+                            ) {
+                                Text("Save Script", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.restoreDefaultCallScript(selectedProfile, settings.aiCallLanguage)
+                                    Toast.makeText(context, "Restored default ${selectedProfile.displayName} script", Toast.LENGTH_SHORT).show()
+                                },
+                                border = BorderStroke(1.dp, NexorCrimson.copy(alpha = 0.7f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorCrimson),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("restore_call_script_btn")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Restore Defaults", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }

@@ -45,5 +45,7 @@
     <string name="call_assistant_title">NEXOR Call Assistant</string>
     <string name="incoming_call_channel_name">Incoming Calls</string>
     <string name="ongoing_call_channel_name">Active Phone Calls</string>
+    <string name="device_admin_label">NEXOR Screen Lock Control</string>
+    <string name="device_admin_description">Allows NEXOR to lock your screen immediately when you ask.</string>
 </resources>
 

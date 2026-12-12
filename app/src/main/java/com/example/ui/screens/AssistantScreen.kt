@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import android.webkit.WebView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,6 +102,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.model.AssistantStatus
 import com.example.data.model.AssistantVisualState
 import com.example.data.model.PendingConfirmationAction
@@ -134,6 +137,8 @@ fun AssistantScreen(
     val recentMessages by viewModel.recentMessages.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val currentEmotion by viewModel.currentEmotion.collectAsState()
+    val receptionistState by viewModel.receptionistState.collectAsState()
+    val youTubeUiState by viewModel.youTubeUiState.collectAsState()
     val uriHandler = LocalUriHandler.current
 
     var inputText by remember { mutableStateOf("") }
@@ -316,6 +321,140 @@ fun AssistantScreen(
                             contentDescription = "Open NEXOR Menu & Settings",
                             tint = colorScheme.primary,
                             modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            // Live Emergency Call Escalation Banner (Part 12)
+            val escalation = receptionistState.emergencyEscalation
+            if (escalation?.active == true) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = NexorCrimson.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, NexorCrimson),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_emergency_escalation_banner")
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Warning, contentDescription = null, tint = NexorCrimson, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "URGENT CALL (${escalation.severity}) • ${escalation.callerName.ifBlank { escalation.callerNumber }}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = NexorCrimson
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = escalation.reason,
+                            fontSize = 11.sp,
+                            color = primaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Button(
+                                onClick = { viewModel.receptionistAnswerMyself(receptionistState.activeCallId) },
+                                colors = ButtonDefaults.buttonColors(containerColor = NexorNeonGreen, contentColor = Color.Black),
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp).testTag("home_esc_answer_btn")
+                            ) {
+                                Text("Answer", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.bossLetNexorContinue() },
+                                border = BorderStroke(1.dp, colorScheme.primary),
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp).testTag("home_esc_continue_btn")
+                            ) {
+                                Text("Let Continue", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { viewModel.bossHoldCaller(!receptionistState.isCallerOnHold) },
+                                border = BorderStroke(1.dp, NexorAmber),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                                modifier = Modifier.weight(0.9f).heightIn(min = 40.dp).testTag("home_esc_hold_btn")
+                            ) {
+                                Text(if (receptionistState.isCallerOnHold) "Resume" else "Hold", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Compact Embedded YouTube IFrame Player Bar (Part 6)
+            if (youTubeUiState.isVisible && youTubeUiState.videoId.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = colorScheme.surface,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_youtube_player_card")
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "YouTube • ${youTubeUiState.queryTitle} (${youTubeUiState.playerState.label})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                IconButton(
+                                    onClick = { viewModel.controlYouTube("PLAY") },
+                                    modifier = Modifier.size(36.dp).testTag("home_yt_play_btn")
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Play YouTube", tint = NexorNeonGreen, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.controlYouTube("PAUSE") },
+                                    modifier = Modifier.size(36.dp).testTag("home_yt_pause_btn")
+                                ) {
+                                    Icon(Icons.Default.Pause, contentDescription = "Pause YouTube", tint = NexorAmber, modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(
+                                    onClick = { viewModel.controlYouTube("STOP") },
+                                    modifier = Modifier.size(36.dp).testTag("home_yt_close_btn")
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Close YouTube", tint = NexorCrimson, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    tag = youTubeUiState.videoId
+                                    viewModel.youTubeController.configureWebView(this, youTubeUiState.videoId)
+                                }
+                            },
+                            update = { webView ->
+                                if (webView.tag != youTubeUiState.videoId) {
+                                    webView.tag = youTubeUiState.videoId
+                                    viewModel.youTubeController.configureWebView(webView, youTubeUiState.videoId)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .testTag("assistant_youtube_webview")
                         )
                     }
                 }

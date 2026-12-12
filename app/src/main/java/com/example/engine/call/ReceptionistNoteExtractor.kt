@@ -1,5 +1,7 @@
 package com.example.engine.call
 
+import com.example.data.repository.CallScriptSection
+import com.example.data.repository.CallScriptTemplate
 import com.example.data.repository.NexorSettings
 import com.example.engine.ai.MultiProviderAiEngine
 import org.json.JSONObject
@@ -9,6 +11,13 @@ data class ReceptionistTurn(
     val speaker: String, // "CALLER" or "NEXOR"
     val text: String,
     val timestampMs: Long = System.currentTimeMillis()
+)
+
+data class EmergencyEscalationResult(
+    val isEmergency: Boolean,
+    val severity: String, // CRITICAL, HIGH, NONE
+    val matchedSignals: List<String>,
+    val reasonSummary: String
 )
 
 data class StructuredReceptionistNote(
@@ -173,24 +182,102 @@ object ReceptionistNoteExtractor {
         }
     }
 
+    fun classifyLiveEmergency(
+        callerText: String,
+        priorTurns: List<ReceptionistTurn> = emptyList()
+    ): EmergencyEscalationResult {
+        val recentCallerText = (priorTurns.filter { it.speaker == "CALLER" }.map { it.text } + callerText)
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+            .trim()
+        val currentLower = callerText.lowercase(Locale.ROOT).trim()
+
+        val criticalSignals = listOf(
+            "hospital", "accident", "ambulance", "icu", "bleeding", "injured",
+            "heart attack", "unconscious", "fire", "police", "medical emergency",
+            "serious emergency", "life threatening", "collapsed", "er "
+        )
+        val highSignals = listOf(
+            "emergency", "urgent", "immediately", "asap", "right now", "jaldi",
+            "turant", "bahut zaroori", "critical", "transfer me", "connect me to boss",
+            "speak to nimai", "deadline today", "server down", "outage"
+        )
+
+        val matchedCritical = criticalSignals.filter { currentLower.contains(it) || recentCallerText.contains(it) }
+        if (matchedCritical.isNotEmpty()) {
+            return EmergencyEscalationResult(
+                isEmergency = true,
+                severity = "CRITICAL",
+                matchedSignals = matchedCritical,
+                reasonSummary = "Critical urgency signal detected (${matchedCritical.take(3).joinToString(", ")}): ${callerText.take(120)}"
+            )
+        }
+
+        val matchedHigh = highSignals.filter { currentLower.contains(it) }
+        if (matchedHigh.isNotEmpty()) {
+            return EmergencyEscalationResult(
+                isEmergency = true,
+                severity = "HIGH",
+                matchedSignals = matchedHigh,
+                reasonSummary = "Urgent caller escalation (${matchedHigh.take(3).joinToString(", ")}): ${callerText.take(120)}"
+            )
+        }
+
+        return EmergencyEscalationResult(
+            isEmergency = false,
+            severity = "NONE",
+            matchedSignals = emptyList(),
+            reasonSummary = ""
+        )
+    }
+
     suspend fun generateAiReceptionistReply(
         callerText: String,
         priorTurns: List<ReceptionistTurn>,
         ownerName: String,
         settings: NexorSettings,
-        aiEngine: MultiProviderAiEngine?
+        aiEngine: MultiProviderAiEngine?,
+        scriptTemplate: CallScriptTemplate? = null,
+        isEmergencyTurn: Boolean = false
     ): String {
-        val fallback = generateLocalReceptionistReply(
-            callerText = callerText,
-            priorTurns = priorTurns,
-            ownerName = ownerName,
-            preferredLanguage = settings.aiCallLanguage
-        )
+        val clean = callerText.lowercase(Locale.ROOT).trim()
+        val templateHint = when {
+            isEmergencyTurn && scriptTemplate != null -> scriptTemplate.render(
+                section = CallScriptSection.EMERGENCY,
+                ownerName = ownerName,
+                callerName = "there"
+            )
+            (clean.contains("thank") || clean.contains("bye") || clean.contains("that's all")) && scriptTemplate != null ->
+                scriptTemplate.render(CallScriptSection.CLOSING, ownerName = ownerName, callerName = "there")
+            else -> null
+        }
+
+        val fallback = if (!templateHint.isNullOrBlank()) {
+            templateHint
+        } else {
+            generateLocalReceptionistReply(
+                callerText = callerText,
+                priorTurns = priorTurns,
+                ownerName = ownerName,
+                preferredLanguage = settings.aiCallLanguage
+            )
+        }
+
         if (!settings.aiCallCloudProcessingAllowed || aiEngine == null) {
             return fallback
         }
 
         val transcriptWindow = priorTurns.takeLast(6).joinToString("\n") { "${it.speaker}: ${it.text}" }
+        val scriptGuidance = scriptTemplate?.let { tpl ->
+            """
+            Active Call Script Profile: ${tpl.profileDisplayName} (${tpl.companyName})
+            - Unavailable style: "${tpl.render(CallScriptSection.UNAVAILABLE, ownerName, "Caller")}"
+            - General questions guidance: "${tpl.render(CallScriptSection.GENERAL_QUESTIONS, ownerName, "Caller")}"
+            - Emergency guidance: "${tpl.render(CallScriptSection.EMERGENCY, ownerName, "Caller")}"
+            Adapt the tone and facts naturally from this script without sounding robotic.
+            """.trimIndent()
+        }.orEmpty()
+
         val prompt = """
             You are NEXOR, the AI phone receptionist assisting $ownerName (referred to as Boss internally, but refer to him politely as "$ownerName" with callers).
             Strict rules:
@@ -199,6 +286,7 @@ object ReceptionistNoteExtractor {
             - Ask concise, polite follow-up questions (1-2 sentences) to clarify reason for calling, preferred time/date, amounts, urgency, and requests.
             - Respond naturally in the caller's language (English, Hindi, or Hinglish).
             - Never invent details.
+            $scriptGuidance
 
             Conversation so far:
             $transcriptWindow

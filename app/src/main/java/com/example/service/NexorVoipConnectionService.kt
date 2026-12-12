@@ -77,6 +77,9 @@ class NexorVoipConnectionService : ConnectionService() {
             override fun onAnswer() {
                 super.onAnswer()
                 setActive()
+                app?.voipReceptionistAudioBridge?.sipProtocolEngine?.state?.value?.activeSipCall?.let {
+                    app.voipReceptionistAudioBridge.sipProtocolEngine.answerIncomingCall(it)
+                }
                 app?.callManager?.updateManagedCallState(callId, NexorCallState.ACTIVE)
             }
 
@@ -84,6 +87,7 @@ class NexorVoipConnectionService : ConnectionService() {
                 super.onReject()
                 setDisconnected(DisconnectCause(DisconnectCause.REJECTED))
                 destroy()
+                app?.voipReceptionistAudioBridge?.sipProtocolEngine?.rejectIncomingCall()
                 app?.callManager?.unregisterCallById(callId)
             }
 
@@ -91,18 +95,21 @@ class NexorVoipConnectionService : ConnectionService() {
                 super.onDisconnect()
                 setDisconnected(DisconnectCause(DisconnectCause.LOCAL))
                 destroy()
+                app?.voipReceptionistAudioBridge?.sipProtocolEngine?.sendByeAndTerminate()
                 app?.callManager?.unregisterCallById(callId)
             }
 
             override fun onHold() {
                 super.onHold()
                 setOnHold()
+                app?.voipReceptionistAudioBridge?.holdActiveSipCall(true)
                 app?.callManager?.updateManagedCallState(callId, NexorCallState.HOLDING)
             }
 
             override fun onUnhold() {
                 super.onUnhold()
                 setActive()
+                app?.voipReceptionistAudioBridge?.holdActiveSipCall(false)
                 app?.callManager?.updateManagedCallState(callId, NexorCallState.ACTIVE)
             }
         }

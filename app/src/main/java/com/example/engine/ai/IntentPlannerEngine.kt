@@ -431,6 +431,68 @@ class IntentPlannerEngine(
             )
         }
 
+        // Compliant Screen Lock / Wake / Unlock Assist
+        if (lower.contains("lock screen") || lower.contains("lock my phone") || lower.contains("lock the phone") ||
+            lower.contains("lock device") || lower.contains("screen lock karo") || lower.contains("phone lock karo")
+        ) {
+            return TaskStep(stepId, "system.lock_screen", "Lock device screen", emptyMap())
+        }
+        if (lower.contains("wake screen") || lower.contains("wake up screen") || lower.contains("wake the screen")) {
+            return TaskStep(stepId, "system.wake_screen", "Wake device screen", emptyMap())
+        }
+        if (lower.contains("unlock phone") || lower.contains("unlock my phone") || lower.contains("unlock screen") ||
+            lower.contains("unlock device") || lower.contains("phone unlock karo")
+        ) {
+            return TaskStep(stepId, "system.unlock_assist", "Prompt secure device unlock", emptyMap())
+        }
+
+        // Embedded YouTube IFrame Player API playback
+        val ytPlayRegex = Regex(
+            "(?:play\\s+(.+?)\\s+on\\s+youtube|(?:play\\s+)?youtube\\s+(.+))",
+            RegexOption.IGNORE_CASE
+        )
+        ytPlayRegex.find(clean)?.let { m ->
+            val q = (m.groupValues[1].ifBlank { m.groupValues[2] }).trim()
+            if (q.isNotBlank()) {
+                return TaskStep(stepId, "media.youtube_play", "Play on YouTube: $q", mapOf("query" to q))
+            }
+        }
+
+        // Media Shuffle & Repeat controls
+        if (lower.contains("shuffle on") || lower.contains("turn on shuffle") || lower.contains("shuffle chalu")) {
+            return TaskStep(stepId, "media.shuffle", "Turn shuffle ON", mapOf("state" to "ON"))
+        }
+        if (lower.contains("shuffle off") || lower.contains("turn off shuffle") || lower.contains("shuffle band")) {
+            return TaskStep(stepId, "media.shuffle", "Turn shuffle OFF", mapOf("state" to "OFF"))
+        }
+        if (lower == "shuffle" || lower.contains("toggle shuffle")) {
+            return TaskStep(stepId, "media.shuffle", "Toggle shuffle", mapOf("state" to "TOGGLE"))
+        }
+        if (lower.contains("repeat one") || lower.contains("repeat this song") || lower.contains("repeat current")) {
+            return TaskStep(stepId, "media.repeat", "Repeat current track", mapOf("mode" to "ONE"))
+        }
+        if (lower.contains("repeat all") || lower.contains("repeat playlist")) {
+            return TaskStep(stepId, "media.repeat", "Repeat playlist", mapOf("mode" to "ALL"))
+        }
+        if (lower.contains("repeat off") || lower.contains("stop repeat")) {
+            return TaskStep(stepId, "media.repeat", "Turn repeat OFF", mapOf("mode" to "OFF"))
+        }
+
+        // Chronological Notification Queue Navigation
+        if (lower.contains("next message") || lower.contains("next notification") ||
+            lower.contains("read the next") || lower.contains("agla message")
+        ) {
+            return TaskStep(stepId, "notifications.next", "Read next unread message", emptyMap())
+        }
+        if (lower.contains("full message") || lower.contains("read full") || lower.contains("poora message") ||
+            lower.contains("entire message")
+        ) {
+            return TaskStep(stepId, "notifications.read_full", "Read full active message", emptyMap())
+        }
+        if (lower.contains("stop reading") || lower.contains("padhna band")) {
+            return TaskStep(stepId, "notifications.stop_reading", "Stop reading notifications", emptyMap())
+        }
+
         if (onlyExpandedUniversalClauses) return null
 
         // --- General clauses usable inside Multi-Step Plans ("Turn on torch and set volume to 50%", etc.) ---

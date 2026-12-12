@@ -17,6 +17,7 @@ import android.os.UserManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.core.content.ContextCompat
+import com.example.receiver.NexorDeviceAdminReceiver
 import com.example.service.NexorAccessibilityService
 import com.example.service.NexorNotificationListenerService
 import com.example.telecom.DialerRoleManager
@@ -62,7 +63,9 @@ data class PermissionSnapshot(
     val isAnswerPhoneCallsGranted: Boolean = false,
     val isBatteryOptimizedIgnored: Boolean = false,
     val isExactAlarmsGranted: Boolean = false,
-    val isMediaAudioGranted: Boolean = false
+    val isMediaAudioGranted: Boolean = false,
+    val isDeviceAdminGranted: Boolean = false,
+    val isBluetoothConnectGranted: Boolean = true
 ) {
     fun itemFor(id: String): PermissionAuditItem? = items.firstOrNull { it.id == id }
 }
@@ -76,6 +79,7 @@ object NexorPermissionEngine {
     const val PERM_DEFAULT_DIALER = "default_dialer"
     const val PERM_NOTIFICATION_LISTENER = "notification_listener"
     const val PERM_ACCESSIBILITY = "accessibility_service"
+    const val PERM_DEVICE_ADMIN = "device_admin_lock"
     const val PERM_MICROPHONE = "record_audio"
     const val PERM_POST_NOTIFICATIONS = "post_notifications"
     const val PERM_CONTACTS = "read_contacts"
@@ -83,6 +87,7 @@ object NexorPermissionEngine {
     const val PERM_CAMERA = "camera"
     const val PERM_READ_PHONE_STATE = "read_phone_state"
     const val PERM_ANSWER_PHONE_CALLS = "answer_phone_calls"
+    const val PERM_BLUETOOTH_CONNECT = "bluetooth_connect"
     const val PERM_BATTERY_EXEMPTION = "battery_optimization"
     const val PERM_EXACT_ALARMS = "exact_alarms"
     const val PERM_MEDIA_AUDIO = "read_media_audio"
@@ -243,6 +248,19 @@ object NexorPermissionEngine {
             )
         }
 
+        val bluetoothConnectEval = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            evalRuntimePermission(appContext, pm, userManager, Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            RuntimeEval(PermissionState.GRANTED, null, "Auto-granted below Android 12")
+        }
+
+        val deviceAdminGranted = try {
+            dpm?.isAdminActive(NexorDeviceAdminReceiver.componentName(appContext)) == true
+        } catch (_: Exception) {
+            false
+        }
+        val deviceAdminState = if (deviceAdminGranted) PermissionState.GRANTED else PermissionState.NOT_GRANTED
+
         val items = listOf(
             PermissionAuditItem(
                 id = PERM_DEFAULT_DIALER,
@@ -276,6 +294,18 @@ object NexorPermissionEngine {
                 diagnosticDetail = "$accBindingLabel • Verified via AccessibilityManager & Settings.Secure",
                 lastVerifiedTimestampMs = nowMs,
                 supportsRestrictedSettingsUnlock = !accEffectiveGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            ),
+            PermissionAuditItem(
+                id = PERM_DEVICE_ADMIN,
+                title = "Device Admin Lock Control",
+                purpose = "Optional fallback policy permitting instant voice-triggered screen locking.",
+                state = deviceAdminState,
+                diagnosticDetail = if (deviceAdminGranted) {
+                    "Active Device Admin (force-lock enabled)"
+                } else {
+                    "Optional — Enable Accessibility or Device Admin for voice screen lock"
+                },
+                lastVerifiedTimestampMs = nowMs
             ),
             PermissionAuditItem(
                 id = PERM_MICROPHONE,
@@ -376,6 +406,15 @@ object NexorPermissionEngine {
                 restrictedReason = mediaAudioEval.restrictedReason,
                 diagnosticDetail = mediaAudioEval.detail,
                 lastVerifiedTimestampMs = nowMs
+            ),
+            PermissionAuditItem(
+                id = PERM_BLUETOOTH_CONNECT,
+                title = "Bluetooth Audio Routing (BLUETOOTH_CONNECT)",
+                purpose = "Detects Bluetooth headset/speaker routing for calls and music playback.",
+                state = bluetoothConnectEval.state,
+                restrictedReason = bluetoothConnectEval.restrictedReason,
+                diagnosticDetail = bluetoothConnectEval.detail,
+                lastVerifiedTimestampMs = nowMs
             )
         )
 
@@ -404,7 +443,9 @@ object NexorPermissionEngine {
             isAnswerPhoneCallsGranted = answerCallsEval.state == PermissionState.GRANTED,
             isBatteryOptimizedIgnored = batteryIgnored,
             isExactAlarmsGranted = exactAlarmsGranted,
-            isMediaAudioGranted = mediaAudioEval.state == PermissionState.GRANTED
+            isMediaAudioGranted = mediaAudioEval.state == PermissionState.GRANTED,
+            isDeviceAdminGranted = deviceAdminGranted,
+            isBluetoothConnectGranted = bluetoothConnectEval.state == PermissionState.GRANTED
         )
     }
 
@@ -578,6 +619,7 @@ object NexorPermissionEngine {
             PERM_DEFAULT_DIALER -> dialerRoleManager.createDefaultAppsSettingsIntent()
             PERM_NOTIFICATION_LISTENER -> createNotificationListenerSettingsIntent(context)
             PERM_ACCESSIBILITY -> createAccessibilitySettingsIntent(context)
+            PERM_DEVICE_ADMIN -> ScreenControlManager(context).createEnableDeviceAdminIntent()
             PERM_BATTERY_EXEMPTION -> createBatteryOptimizationIntent(context)
             PERM_EXACT_ALARMS -> createExactAlarmSettingsIntent(context)
             else -> createAppInfoSettingsIntent(context)

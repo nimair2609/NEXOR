@@ -97,6 +97,7 @@ fun CallAssistantSettingsScreen(
     val roleStatus by viewModel.dialerRoleStatus.collectAsState()
     val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val aiState by viewModel.callAiUiState.collectAsState()
+    val sipEngineState by viewModel.sipEngineState.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
 
     DisposableEffect(lifecycleOwner) {
@@ -579,7 +580,38 @@ fun CallAssistantSettingsScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+                CyberHorizontalDivider()
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("call_settings_sip_summary")
+                ) {
+                    Text(
+                        text = "SIP ENGINE, ANSWER POLICY & SCRIPT CENTER",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.primary,
+                        letterSpacing = 0.8.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "SIP: ${sipEngineState.registrationStatus.name} • Policy: ${settings.sipAnswerPolicy} • Script: ${settings.activeCallScriptProfile}",
+                        fontSize = 11.sp,
+                        color = colorScheme.onSurface,
+                        lineHeight = 16.sp
+                    )
+                    Text(
+                        text = "Configure RFC-3261 SIP domain/port/transport, STUN NAT, SIP answer rules, and 10-section Personal/Business call scripts inside the Receptionist Dashboard.",
+                        fontSize = 10.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        lineHeight = 14.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Button(
                     onClick = onOpenReceptionistDashboard,
@@ -595,7 +627,7 @@ fun CallAssistantSettingsScreen(
                 ) {
                     Icon(Icons.Default.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Open AI Call Receptionist Dashboard", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Configure SIP, Policy & Call Scripts", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
 

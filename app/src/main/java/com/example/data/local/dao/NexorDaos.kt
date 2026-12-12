@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.example.data.local.entity.CallScriptEntity
 import com.example.data.local.entity.CallSummaryEntity
 import com.example.data.local.entity.ChatMessageEntity
 import com.example.data.local.entity.MemoryEntity
@@ -226,4 +227,22 @@ interface ScheduledReminderDao {
 
     @Query("DELETE FROM scheduled_reminders")
     suspend fun clearAll()
+}
+
+@Dao
+interface CallScriptDao {
+    @Query("SELECT * FROM call_scripts ORDER BY profileId ASC")
+    fun observeAllFlow(): Flow<List<CallScriptEntity>>
+
+    @Query("SELECT * FROM call_scripts WHERE profileId = :profileId LIMIT 1")
+    fun observeProfile(profileId: String): Flow<CallScriptEntity?>
+
+    @Query("SELECT * FROM call_scripts WHERE profileId = :profileId LIMIT 1")
+    suspend fun getProfile(profileId: String): CallScriptEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: CallScriptEntity)
+
+    @Query("DELETE FROM call_scripts WHERE profileId = :profileId")
+    suspend fun deleteProfile(profileId: String)
 }

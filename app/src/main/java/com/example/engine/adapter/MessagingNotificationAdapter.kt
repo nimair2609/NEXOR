@@ -160,6 +160,44 @@ class MessagingNotificationAdapter(
                 )
             }
 
+            "notifications.next" -> {
+                val next = com.example.engine.control.NotificationAssistantEngine.advanceToNextUnread()
+                val speech = if (next == null) {
+                    "Boss, there are no more unread notifications in the queue."
+                } else {
+                    "Next message from ${next.sender} on ${next.appName}: ${next.messageText}. Would you like me to reply or read the next one?"
+                }
+                AdapterExecutionOutput(
+                    dispatched = true,
+                    message = speech,
+                    outputData = mapOf("hasNext" to (next != null).toString()),
+                    alreadyVerifiedStatus = TaskVerificationStatus.VERIFIED_SUCCESS
+                )
+            }
+
+            "notifications.read_full" -> {
+                val full = com.example.engine.control.NotificationAssistantEngine.readFullActiveMessage()
+                val speech = full ?: "Boss, there is no active message selected to read in full right now."
+                AdapterExecutionOutput(
+                    dispatched = full != null,
+                    message = speech,
+                    alreadyVerifiedStatus = if (full != null) TaskVerificationStatus.VERIFIED_SUCCESS else null
+                )
+            }
+
+            "notifications.stop_reading" -> {
+                val remaining = com.example.engine.control.NotificationAssistantEngine.stopReadingAndClearCursor()
+                AdapterExecutionOutput(
+                    dispatched = true,
+                    message = if (remaining > 0) {
+                        "Stopped reading notifications, Boss. $remaining unread message${if (remaining == 1) "" else "s"} remain in queue."
+                    } else {
+                        "Stopped reading notifications, Boss."
+                    },
+                    alreadyVerifiedStatus = TaskVerificationStatus.VERIFIED_SUCCESS
+                )
+            }
+
             else -> AdapterExecutionOutput(
                 dispatched = false,
                 message = "Unsupported messaging/notification capability: $capabilityId"

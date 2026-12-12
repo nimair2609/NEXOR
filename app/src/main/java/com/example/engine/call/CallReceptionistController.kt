@@ -3,9 +3,15 @@ package com.example.engine.call
 import android.content.Context
 import android.util.Log
 import com.example.data.local.entity.CallSummaryEntity
+import com.example.data.repository.CallScriptProfile
+import com.example.data.repository.CallScriptRepository
+import com.example.data.repository.CallScriptSection
+import com.example.data.repository.CallScriptTemplate
 import com.example.data.repository.CallSummaryRepository
 import com.example.data.repository.NexorSettings
 import com.example.data.repository.PrivacyAuditRepository
+import com.example.engine.PriorityInterruptionEngine
+import com.example.engine.PriorityTier
 import com.example.engine.ai.MultiProviderAiEngine
 import com.example.engine.voice.TextToSpeechManager
 import com.example.telecom.CallManager
@@ -20,6 +26,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.Locale
+
+data class EmergencyEscalationAlert(
+    val active: Boolean = false,
+    val severity: String = "NONE", // CRITICAL, HIGH, NONE
+    val reason: String = "",
+    val callerName: String = "",
+    val callerNumber: String = "",
+    val triggeredAtMs: Long = System.currentTimeMillis(),
+    val bossResponded: Boolean = false,
+    val actionTaken: String = ""
+)
 
 enum class ReceptionistStage {
     IDLE,
@@ -56,25 +73,22 @@ data class ReceptionistUiState(
     val pendingReportSummary: StructuredReceptionistNote? = null,
     val reportPromptText: String = "",
     val lastBossDecisionNote: String? = null,
-    val bridgeStatus: VoipBridgeStatus = VoipBridgeStatus()
+    val bridgeStatus: VoipBridgeStatus = VoipBridgeStatus(),
+    val emergencyEscalation: EmergencyEscalationAlert? = null,
+    val isCallerOnHold: Boolean = false,
+    val activeScriptProfile: String = CallScriptProfile.PERSONAL.id
 )
 
 /**
  * Core End-to-End Personal AI Call Receptionist Controller integrated into NEXOR.
  *
  * Implements Nimai's 6-stage workflow inside the existing Telecom + AI + Room Vault architecture:
- * 1. Incoming Call Detection -> contacts lookup -> voice prompt to Boss
- * 2. Explicit Owner Decision -> Answer Myself / NEXOR Handle / Decline (never auto-AI)
- * 3. AI Introduction ("Hello! This is NEXOR, the AI assistant of Nimai...") + Recording Consent Gate
- * 4. Multi-Turn Two-Way VoIP Conversation + Non-Fabricating Entity Extraction (EN / HI / Hinglish)
+ * 1. Incoming Call Detection -> contacts lookup -> SIP answer policy or voice prompt to Boss
+ * 2. Explicit Owner Decision -> Answer Myself / NEXOR Handle / Decline (carrier SIM auto-answer permanently OFF)
+ * 3. AI Introduction from editable Call Script Center + Recording Consent Gate
+ * 4. Multi-Turn Two-Way VoIP/SIP Conversation + Live Emergency Escalation + Boss Intervention Controls
  * 5. Call End -> Structured Note Encrypted Persistence linked to Call History
  * 6. Report Back to Boss ("Boss, your call with [Name] is finished... Would you like me to read it?")
- *
- * Platform Honesty Guarantee:
- * - Standard carrier SIM calls cannot run third-party two-way downlink/uplink audio on stock Android.
- *   Choosing "NEXOR Handle" on a carrier SIM call truthfully transitions to SIM_BLOCKED with clear guidance,
- *   never faking voice injection or fabricated notes.
- * - VoIP / SIP self-managed calls execute the full two-way audio bridge cleanly.
  */
 class CallReceptionistController(
     private val context: Context,
@@ -88,7 +102,9 @@ class CallReceptionistController(
     private val privacyAuditRepository: PrivacyAuditRepository? = null,
     private val callNotificationManager: CallNotificationManager? = null,
     private val ttsProvider: () -> TextToSpeechManager? = { null },
-    private val voiceListenCallback: ((onResult: (String) -> Unit) -> Unit)? = null
+    private val voiceListenCallback: ((onResult: (String) -> Unit) -> Unit)? = null,
+    private val callScriptRepository: CallScriptRepository? = null,
+    private val priorityEngine: PriorityInterruptionEngine? = null
 ) {
     companion object {
         private const val TAG = "CallReceptionistCtrl"
@@ -105,28 +121,112 @@ class CallReceptionistController(
     @Volatile
     private var sessionStartMs: Long = 0L
 
+    @Volatile
+    private var activeCallScriptSnapshot: CallScriptTemplate? = null
+
+    @Volatile
+    private var cachedPersonalScript: CallScriptTemplate? = null
+
+    @Volatile
+    private var cachedBusinessScript: CallScriptTemplate? = null
+
+    @Volatile
+    private var lastEscalationCallId: String? = null
+
+    @Volatile
+    private var lastEscalationSeverity: String = "NONE"
+
     private val sessionTurns = mutableListOf<ReceptionistTurn>()
+
+    init {
+        callScriptRepository?.let { repo ->
+            scope.launch(Dispatchers.IO) {
+                repo.observeAllProfiles().collect { profiles ->
+                    profiles.forEach { tpl ->
+                        when (tpl.profileId.uppercase(Locale.ROOT)) {
+                            CallScriptProfile.BUSINESS.id -> cachedBusinessScript = tpl
+                            else -> cachedPersonalScript = tpl
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fun syncSettings(settings: NexorSettings) {
         currentSettings = settings
-        _uiState.value = _uiState.value.copy(bridgeStatus = voipBridge.bridgeStatus.value)
+        _uiState.value = _uiState.value.copy(
+            bridgeStatus = voipBridge.bridgeStatus.value,
+            activeScriptProfile = settings.activeCallScriptProfile
+        )
+    }
+
+    private fun resolveActiveScriptTemplateForNewCall(): CallScriptTemplate {
+        val profile = if (currentSettings.activeCallScriptProfile.equals(CallScriptProfile.BUSINESS.id, ignoreCase = true)) {
+            CallScriptProfile.BUSINESS
+        } else {
+            CallScriptProfile.PERSONAL
+        }
+        val cached = if (profile == CallScriptProfile.BUSINESS) cachedBusinessScript else cachedPersonalScript
+        return cached ?: CallScriptRepository.defaultTemplate(profile, currentSettings.aiCallLanguage)
     }
 
     /**
-     * Stage 1: Incoming Call Detection & Voice Announcement to Boss.
-     * Never automatically answers or engages AI handling without explicit Owner consent.
+     * Stage 1: Incoming Call Detection, SIP Policy Gate, & Voice Announcement to Boss.
+     * Carrier SIM calls NEVER auto-answer regardless of policy.
      */
     fun onIncomingCallDetected(call: ManagedCallUiModel) {
         if (!call.isIncoming || call.isEmergency) return
 
         sessionTurns.clear()
         sessionStartMs = System.currentTimeMillis()
+        lastEscalationCallId = null
+        lastEscalationSeverity = "NONE"
+        activeCallScriptSnapshot = resolveActiveScriptTemplateForNewCall()
+
         val callerKnown = call.callerName?.takeIf { it.isNotBlank() }
         val spokenName = callerKnown ?: "an unknown number"
         val spokenNumber = call.phoneNumber.ifBlank { "unknown number" }
+        val transport = if (call.isVoipSession) CallTransportType.VOIP_SIP else CallTransportType.CELLULAR_SIM
+
+        priorityEngine?.acquire(
+            sourceId = "call_${call.callId}",
+            tier = PriorityTier.ACTIVE_CALL_OR_BOSS_INTERRUPT,
+            reason = "Incoming call from $spokenName"
+        )
+
+        // Part 9: SIP auto-answer policy applies strictly to SIP/VoIP calls ONLY (SIM stays permanently locked OFF)
+        if (call.isVoipSession) {
+            val policy = currentSettings.sipAnswerPolicy.uppercase(Locale.ROOT)
+            val isApprovedCaller = isSipCallerApproved(callerKnown.orEmpty(), spokenNumber, currentSettings.sipApprovedCallers)
+            val shouldAutoAi = when (policy) {
+                "AUTO_ANSWER_APPROVED_SIP" -> isApprovedCaller
+                "AUTO_ANSWER_UNKNOWN_SIP_AI" -> true
+                else -> false
+            }
+            if (shouldAutoAi) {
+                scope.launch(Dispatchers.IO) {
+                    privacyAuditRepository?.logEvent(
+                        "SIP_AUTO_ANSWER_AI",
+                        "SIP call from ${callerKnown ?: spokenNumber} auto-handled by NEXOR AI ($policy)."
+                    )
+                }
+                _uiState.value = ReceptionistUiState(
+                    stage = ReceptionistStage.ANNOUNCING_TO_BOSS,
+                    activeCallId = call.callId,
+                    callerName = callerKnown ?: "Unknown Number",
+                    callerNumber = spokenNumber,
+                    callTransport = transport,
+                    bossDecision = "NEXOR_HANDLE",
+                    bridgeStatus = voipBridge.bridgeStatus.value,
+                    activeScriptProfile = activeCallScriptSnapshot?.profileId ?: currentSettings.activeCallScriptProfile
+                )
+                onOwnerChooseNexorHandle(call.callId)
+                return
+            }
+        }
 
         val announcement = "Hi Boss, incoming call from $spokenName. The number is $spokenNumber. Should I answer, or should I handle the call?"
-        val transport = if (call.isVoipSession) CallTransportType.VOIP_SIP else CallTransportType.CELLULAR_SIM
 
         _uiState.value = ReceptionistUiState(
             stage = ReceptionistStage.ANNOUNCING_TO_BOSS,
@@ -141,7 +241,8 @@ class CallReceptionistController(
             ownerPromptText = announcement,
             statusHeadline = "Incoming Call from ${callerKnown ?: spokenNumber}",
             statusDetail = announcement,
-            bridgeStatus = voipBridge.bridgeStatus.value
+            bridgeStatus = voipBridge.bridgeStatus.value,
+            activeScriptProfile = activeCallScriptSnapshot?.profileId ?: currentSettings.activeCallScriptProfile
         )
 
         if (currentSettings.receptionistVoiceAnnouncementEnabled) {
@@ -175,6 +276,18 @@ class CallReceptionistController(
         }
     }
 
+    private fun isSipCallerApproved(callerName: String, phoneNumber: String, approvedSet: Set<String>): Boolean {
+        if (approvedSet.isEmpty()) return false
+        val nameLower = callerName.lowercase(Locale.ROOT).trim()
+        val numLower = phoneNumber.lowercase(Locale.ROOT).trim()
+        val digitsOnly = phoneNumber.filter { it.isDigit() }
+        return approvedSet.any { entry ->
+            (nameLower.isNotBlank() && (nameLower == entry || nameLower.contains(entry))) ||
+                (numLower.isNotBlank() && (numLower == entry || numLower.contains(entry))) ||
+                (digitsOnly.isNotBlank() && digitsOnly.endsWith(entry.filter { it.isDigit() }.ifBlank { "___none___" }))
+        }
+    }
+
     fun handleOwnerVoiceDecision(spokenText: String) {
         when (ReceptionistNoteExtractor.parseOwnerVoiceDecision(spokenText)) {
             OwnerVoiceDecision.ANSWER_MYSELF -> onOwnerChooseAnswerMyself(_uiState.value.activeCallId)
@@ -190,14 +303,21 @@ class CallReceptionistController(
     fun onOwnerChooseAnswerMyself(callId: String? = _uiState.value.activeCallId): Boolean {
         val targetId = callId ?: callManager.uiState.value.primaryCall?.callId
         ttsProvider()?.stop()
+        voipBridge.holdActiveSipCall(false)
         voipBridge.endCommunicationSession()
         callAiController.stopAi()
 
+        val escalated = _uiState.value.emergencyEscalation?.copy(
+            bossResponded = true,
+            actionTaken = "ANSWER_MYSELF"
+        )
         _uiState.value = _uiState.value.copy(
             stage = ReceptionistStage.OWNER_ANSWERING,
             bossDecision = "ANSWER_MYSELF",
             isAiSpeaking = false,
             isAiListening = false,
+            isCallerOnHold = false,
+            emergencyEscalation = escalated,
             statusHeadline = "Answered by Boss",
             statusDetail = "AI receptionist stopped cleanly. Normal call conversation active.",
             lastBossDecisionNote = "Boss chose Answer Myself"
@@ -288,8 +408,26 @@ class CallReceptionistController(
         sessionStartMs = System.currentTimeMillis()
         sessionTurns.clear()
 
+        val script = activeCallScriptSnapshot ?: resolveActiveScriptTemplateForNewCall().also {
+            activeCallScriptSnapshot = it
+        }
         val ownerName = currentSettings.receptionistOwnerName.ifBlank { "Nimai" }
-        val introGreeting = "Hello! This is NEXOR, the AI assistant of $ownerName. Boss is busy right now, so I'm handling the call. How can I help you?"
+        val renderedIntro = script.render(
+            section = CallScriptSection.INTRO,
+            ownerName = ownerName,
+            callerName = activeCall.displayLabel,
+            callerNumber = activeCall.phoneNumber
+        )
+        val introGreeting = if (renderedIntro.startsWith("Hello!", ignoreCase = true) ||
+            renderedIntro.startsWith("Main ", ignoreCase = true) ||
+            renderedIntro.startsWith("नमस्ते") ||
+            renderedIntro.startsWith("मैं ") ||
+            script.isCustomized
+        ) {
+            renderedIntro
+        } else {
+            "Hello! $renderedIntro"
+        }
         val consentQuestion = "Before we continue, may I transcribe and summarize this call for $ownerName's private notes? Please say yes or no."
 
         sessionTurns.add(ReceptionistTurn(speaker = "NEXOR", text = introGreeting))
@@ -307,6 +445,8 @@ class CallReceptionistController(
             recordingConsentStatus = "NOT_ASKED",
             isAiSpeaking = true,
             isAiListening = false,
+            isCallerOnHold = false,
+            activeScriptProfile = script.profileId,
             statusHeadline = "NEXOR Handling Call (${activeCall.displayLabel})",
             statusDetail = "$introGreeting\n$consentQuestion",
             liveTurns = sessionTurns.toList(),
@@ -416,6 +556,43 @@ class CallReceptionistController(
         val consentGranted = _uiState.value.recordingConsentStatus == "GRANTED"
         sessionTurns.add(ReceptionistTurn(speaker = "CALLER", text = clean))
 
+        // Part 12: Continuous Live Emergency Detection without spamming alerts
+        val emergencyCheck = ReceptionistNoteExtractor.classifyLiveEmergency(clean, sessionTurns.toList())
+        val callIdKey = cur.activeCallId ?: cur.callerNumber
+        if (emergencyCheck.isEmergency &&
+            (lastEscalationCallId != callIdKey ||
+                (emergencyCheck.severity == "CRITICAL" && lastEscalationSeverity != "CRITICAL"))
+        ) {
+            lastEscalationCallId = callIdKey
+            lastEscalationSeverity = emergencyCheck.severity
+            priorityEngine?.acquire(
+                sourceId = "emergency_$callIdKey",
+                tier = PriorityTier.EMERGENCY_CALL_ESCALATION,
+                reason = emergencyCheck.reasonSummary
+            )
+            val alert = EmergencyEscalationAlert(
+                active = true,
+                severity = emergencyCheck.severity,
+                reason = emergencyCheck.reasonSummary,
+                callerName = cur.callerName,
+                callerNumber = cur.callerNumber,
+                triggeredAtMs = System.currentTimeMillis(),
+                bossResponded = false
+            )
+            _uiState.value = _uiState.value.copy(emergencyEscalation = alert)
+            callNotificationManager?.showReceptionistNoteNotification(
+                callerName = cur.callerName,
+                reason = "URGENT LIVE CALL: ${emergencyCheck.severity}",
+                urgency = emergencyCheck.severity
+            )
+            scope.launch(Dispatchers.IO) {
+                privacyAuditRepository?.logEvent(
+                    "LIVE_CALL_EMERGENCY_ESCALATION",
+                    "Escalated active call (${emergencyCheck.severity}) for Boss intervention."
+                )
+            }
+        }
+
         callAiController.transitionTo(CallAiState.PROCESSING, "Understanding caller message…")
         _uiState.value = _uiState.value.copy(
             stage = ReceptionistStage.CONVERSING,
@@ -425,13 +602,16 @@ class CallReceptionistController(
             liveTurns = if (consentGranted) sessionTurns.toList() else emptyList()
         )
 
+        val scriptSnap = activeCallScriptSnapshot
         scope.launch(Dispatchers.Main) {
             val aiReply = ReceptionistNoteExtractor.generateAiReceptionistReply(
                 callerText = clean,
                 priorTurns = sessionTurns.toList(),
                 ownerName = ownerName,
                 settings = currentSettings,
-                aiEngine = multiProviderAiEngine
+                aiEngine = multiProviderAiEngine,
+                scriptTemplate = scriptSnap,
+                isEmergencyTurn = emergencyCheck.isEmergency
             )
             sessionTurns.add(ReceptionistTurn(speaker = "NEXOR", text = aiReply))
 
@@ -452,7 +632,7 @@ class CallReceptionistController(
                 languageCode = ttsLang,
                 onDone = {
                     val nowState = _uiState.value
-                    if (nowState.stage == ReceptionistStage.CONVERSING) {
+                    if (nowState.stage == ReceptionistStage.CONVERSING && !nowState.isCallerOnHold) {
                         _uiState.value = nowState.copy(isAiSpeaking = false, isAiListening = true)
                         callAiController.transitionTo(CallAiState.LISTENING, "Listening to caller…")
                         voiceListenCallback?.invoke { callerReply ->
@@ -465,10 +645,104 @@ class CallReceptionistController(
     }
 
     /**
+     * Part 12 Boss Live Intervention Controls during an active or escalated call.
+     */
+    fun onBossInterruptLetNexorContinue() {
+        val alert = _uiState.value.emergencyEscalation?.copy(
+            active = false,
+            bossResponded = true,
+            actionTaken = "LET_NEXOR_CONTINUE"
+        )
+        _uiState.value = _uiState.value.copy(
+            emergencyEscalation = alert,
+            lastBossDecisionNote = "Boss instructed NEXOR to continue handling the call."
+        )
+    }
+
+    fun onBossHoldCaller(hold: Boolean) {
+        val cur = _uiState.value
+        val ownerName = currentSettings.receptionistOwnerName.ifBlank { "Nimai" }
+        val script = activeCallScriptSnapshot ?: resolveActiveScriptTemplateForNewCall()
+        val holdMsg = if (hold) {
+            script.render(CallScriptSection.HOLD, ownerName, cur.callerName, cur.callerNumber)
+        } else {
+            "Thank you for holding. I'm back on the line with you."
+        }
+        voipBridge.holdActiveSipCall(hold)
+        val alert = cur.emergencyEscalation?.copy(
+            bossResponded = true,
+            actionTaken = if (hold) "CALL_HOLD" else "CALL_RESUMED"
+        )
+        _uiState.value = cur.copy(
+            isCallerOnHold = hold,
+            emergencyEscalation = alert,
+            statusHeadline = if (hold) "Caller On Hold (${cur.callerName})" else "Call Resumed (${cur.callerName})",
+            statusDetail = holdMsg,
+            lastBossDecisionNote = if (hold) "Boss placed caller on hold." else "Boss resumed caller audio."
+        )
+        voipBridge.speakOverBridge(ttsProvider(), holdMsg)
+    }
+
+    fun onBossTransferCall(target: String) {
+        val cur = _uiState.value
+        val cleanTarget = target.trim().ifBlank { currentSettings.receptionistOwnerName.ifBlank { "boss" } }
+        val ownerName = currentSettings.receptionistOwnerName.ifBlank { "Nimai" }
+        val script = activeCallScriptSnapshot ?: resolveActiveScriptTemplateForNewCall()
+        val transferMsg = script.render(CallScriptSection.TRANSFER, ownerName, cur.callerName, cur.callerNumber)
+        val (transferred, sipNote) = voipBridge.transferActiveSipCall(cleanTarget)
+        val alert = cur.emergencyEscalation?.copy(
+            active = false,
+            bossResponded = true,
+            actionTaken = "TRANSFER_CALL"
+        )
+        _uiState.value = cur.copy(
+            emergencyEscalation = alert,
+            statusHeadline = if (transferred) "Transferring Call -> $cleanTarget" else "Transfer Status",
+            statusDetail = if (transferred) "$transferMsg ($sipNote)" else sipNote,
+            lastBossDecisionNote = "Boss requested transfer to $cleanTarget ($sipNote)"
+        )
+        voipBridge.speakOverBridge(ttsProvider(), transferMsg)
+    }
+
+    fun onBossAskCallerWhatHappened() {
+        val cur = _uiState.value
+        val ownerName = currentSettings.receptionistOwnerName.ifBlank { "Nimai" }
+        val promptCaller = "Please tell me briefly what happened and how urgent this is for $ownerName so I can relay it immediately."
+        sessionTurns.add(ReceptionistTurn(speaker = "NEXOR", text = promptCaller))
+        _uiState.value = cur.copy(
+            isAiSpeaking = true,
+            statusHeadline = "Asking Caller for Emergency Details",
+            statusDetail = promptCaller,
+            emergencyEscalation = cur.emergencyEscalation?.copy(
+                bossResponded = true,
+                actionTaken = "ASK_DETAILS"
+            ),
+            liveTurns = if (cur.recordingConsentStatus == "GRANTED") sessionTurns.toList() else emptyList(),
+            lastBossDecisionNote = "Boss asked NEXOR to clarify what happened."
+        )
+        voipBridge.speakOverBridge(
+            ttsManager = ttsProvider(),
+            text = promptCaller,
+            onDone = {
+                val now = _uiState.value
+                if (now.stage == ReceptionistStage.CONVERSING) {
+                    _uiState.value = now.copy(isAiSpeaking = false, isAiListening = true)
+                    voiceListenCallback?.invoke { reply -> onCallerSpeechTurn(reply) }
+                }
+            }
+        )
+    }
+
+    /**
      * Stage 5 & Stage 6: Call Ends -> Save Structured Note -> Report Back to Boss via Voice.
      */
     fun endCallAndPrepareBossReport(endedRecord: EndedCallRecord? = null) {
         val cur = _uiState.value
+        cur.activeCallId?.let { cid ->
+            priorityEngine?.release("call_$cid")
+            priorityEngine?.release("emergency_$cid")
+        }
+        voipBridge.holdActiveSipCall(false)
         voipBridge.endCommunicationSession()
         callAiController.onAllCallsEnded(endedRecord)
 

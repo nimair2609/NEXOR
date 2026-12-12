@@ -36,14 +36,18 @@ import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
@@ -56,6 +60,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -107,6 +112,9 @@ fun DeviceDiagnosticsScreen(
     val diagnostics by viewModel.diagnostics.collectAsState()
     val permissionSnapshot by viewModel.permissionSnapshot.collectAsState()
     val modelState by viewModel.modelImportState.collectAsState()
+    val sipEngineState by viewModel.sipEngineState.collectAsState()
+    val wakeWordDiagnostics by viewModel.wakeWordDiagnostics.collectAsState()
+    val settings by viewModel.settings.collectAsState()
     var showFullTrace by remember { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -803,6 +811,100 @@ fun DeviceDiagnosticsScreen(
                 }
             }
         )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val deviceAdminItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_DEVICE_ADMIN)
+        DiagnosticCheckItem(
+            title = "Device Admin Screen Lock (Optional)",
+            description = deviceAdminItem?.diagnosticDetail
+                ?: "Enables lockScreen() fallback via DevicePolicyManager if Accessibility lock is off.",
+            state = deviceAdminItem?.state
+                ?: if (diagnostics.hasDeviceAdminLock) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            icon = Icons.Default.Lock,
+            modifier = Modifier.testTag("diag_device_admin_card"),
+            onFixClick = {
+                context.startActivity(viewModel.createPermissionSettingsIntent(NexorPermissionEngine.PERM_DEVICE_ADMIN))
+            }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val btItem = permissionSnapshot.itemFor(NexorPermissionEngine.PERM_BLUETOOTH_CONNECT)
+        DiagnosticCheckItem(
+            title = "Bluetooth Audio Connect (Android 12+)",
+            description = btItem?.diagnosticDetail
+                ?: "Detects Bluetooth headset output routing for Music & VoIP Receptionist audio.",
+            state = btItem?.state
+                ?: if (diagnostics.hasBluetoothConnectPermission) PermissionState.GRANTED else PermissionState.NOT_GRANTED,
+            icon = Icons.Default.Bluetooth,
+            modifier = Modifier.testTag("diag_bluetooth_connect_card"),
+            onFixClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    runtimePermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                } else {
+                    context.startActivity(viewModel.createAppInfoSettingsIntent())
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // SIP & VoIP Readiness Summary Card
+        CyberCommandCard(modifier = Modifier.testTag("diag_sip_readiness_card")) {
+            CyberSectionHeader(
+                title = "SIP & VOIP READINESS",
+                icon = Icons.Default.PhoneInTalk,
+                badgeText = sipEngineState.registrationStatus.name,
+                badgeColor = if (sipEngineState.registrationStatus == com.example.engine.call.SipRegistrationStatus.REGISTERED) NexorNeonGreen else colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            DiagnosticRow("SIP Mode Enabled", if (settings.voipSipEnabled) "YES (${settings.voipSipTransport} :${settings.voipSipPort})" else "Standby / Self-Managed VoIP")
+            DiagnosticRow("Registration Status", sipEngineState.lastStatusMessage)
+            DiagnosticRow("STUN Public Mapping", sipEngineState.publicMappedIp?.let { "$it:${sipEngineState.publicMappedPort}" } ?: "Not probed yet")
+            DiagnosticRow("Carrier SIM Auto-Answer", "Permanently Locked OFF", NexorNeonGreen)
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Wake-Word Offline KWS Diagnostics Card (Part 8)
+        CyberCommandCard(modifier = Modifier.testTag("wake_word_kws_diagnostics_card")) {
+            CyberSectionHeader(
+                title = "WAKE-WORD OFFLINE KWS",
+                icon = Icons.Default.GraphicEq,
+                badgeText = if (wakeWordDiagnostics.isListening) "LISTENING" else "IDLE",
+                badgeColor = if (wakeWordDiagnostics.isListening) NexorNeonGreen else colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            DiagnosticRow("Detector Engine", wakeWordDiagnostics.engineModeLabel)
+            DiagnosticRow("Sample Rate / DSP", "${wakeWordDiagnostics.sampleRateHz} Hz • AEC=${wakeWordDiagnostics.echoCancelerActive} • NS=${wakeWordDiagnostics.noiseSuppressorActive}")
+            DiagnosticRow("KWS Score / Threshold", "${"%.2f".format(wakeWordDiagnostics.lastKwsScore)} / ${"%.2f".format(wakeWordDiagnostics.activeThreshold)}")
+            DiagnosticRow("Triggers (OK / Rejected)", "${wakeWordDiagnostics.acceptedTriggers} accepted • ${wakeWordDiagnostics.rejectedFalseTriggers} rejected")
+            DiagnosticRow("Owner Calibration", if (wakeWordDiagnostics.hasCustomCalibration) "Calibrated Signature Active" else "Default \"Hey NR\" Profile")
+
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Wake-Word Sensitivity: ${"%.2f".format(settings.wakeWordSensitivity)}",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colorScheme.onSurface
+            )
+            Slider(
+                value = settings.wakeWordSensitivity,
+                onValueChange = { viewModel.updateWakeWordSensitivity(it) },
+                valueRange = 0.35f..0.95f,
+                modifier = Modifier.testTag("diag_wake_word_sensitivity_slider")
+            )
+            OutlinedButton(
+                onClick = { viewModel.resetWakeWordCalibration() },
+                border = BorderStroke(1.dp, NexorAmber.copy(alpha = 0.7f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = NexorAmber),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("diag_reset_wake_calibration_btn")
+            ) {
+                Text("Reset Wake-Word Calibration", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
 
         Spacer(modifier = Modifier.height(14.dp))
 
